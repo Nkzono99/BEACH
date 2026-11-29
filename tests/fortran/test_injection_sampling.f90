@@ -10,7 +10,7 @@ program test_injection_sampling
     seed_rng, sample_uniform_positions, sample_shifted_maxwell_velocities, &
     compute_inflow_flux_from_drifting_maxwellian, compute_face_area_from_bounds, &
     compute_macro_particles_for_batch, sample_reservoir_face_particle_counter, sample_photo_ray_slot, &
-    photo_ray_macro_weight
+    photo_ray_macro_weight, sample_tabulated_face_particle_counter
   use bem_status_codes, only: collision_query_ok, collision_query_image_limit
   use bem_random_stream, only: random_uniform
   use test_support, only: test_init, test_begin, test_end, test_summary, &
@@ -33,7 +33,7 @@ program test_injection_sampling
                          7.550262411946499e-17_dp, 7.474560254589328e-25_dp, 1.4605201169845548e-34_dp &
                          ]
 
-  call test_init(20)
+  call test_init(21)
 
   call seed_rng()
 
@@ -154,6 +154,10 @@ program test_injection_sampling
     k_boltzmann, 1.0d0, 0.0d0, 2.5d0, x, v &
     )
   call assert_true(all(v(1, :) >= 2.5d0), 'reservoir vmin_normal should raise the normal speed floor')
+  call test_end()
+
+  call test_begin('tabulated_face_spectrum_follows_bin_fluxes')
+  call check_tabulated_face_spectrum()
   call test_end()
 
   tri_v0(:, 1) = [0.0d0, 0.0d0, 0.05d0]
@@ -324,6 +328,39 @@ program test_injection_sampling
   call test_summary()
 
 contains
+
+  !> 遠方エネルギーの bin 表からの面注入（外部モデルが置き換えて戻す電子）が、bin ごとの数流束の割合、bin 内で一様な
+  !! 遠方エネルギー、障壁で写した法線速度 v_n^2 = 2E/m - barrier を再現することを確かめる。
+  !! 負の遠方エネルギー（遠方に存在しない、面より上で折り返す電子）も、障壁が負（加速）なら面へ届く。
+  subroutine check_tabulated_face_spectrum()
+    integer, parameter :: n = 20000
+    real(dp), parameter :: mass = 2.0_dp, barrier = -6.0_dp
+    real(dp), parameter :: edges(4) = [-1.0_dp, 0.0_dp, 0.5_dp, 2.0_dp], flux(3) = [1.0_dp, 3.0_dp, 0.0_dp]
+    real(dp) :: cumulative(3), position(3), velocity(3), energy, counts(3), mean_low_bin
+    integer :: k, bin
+
+    cumulative = [1.0_dp, 4.0_dp, 4.0_dp]/4.0_dp
+    counts = 0.0_dp
+    mean_low_bin = 0.0_dp
+    do k = 1, n
+      call sample_tabulated_face_particle_counter( &
+        [0.0_dp, 0.0_dp, 0.0_dp], [1.0_dp, 2.0_dp, 3.0_dp], 'z_high', [0.0_dp, 0.0_dp, 3.0_dp], &
+        [1.0_dp, 2.0_dp, 3.0_dp], [0.0_dp, 0.0_dp, -1.0_dp], mass, 0.0_dp, edges, cumulative, barrier, &
+        rng_seed, int([7, k], i64), position, velocity &
+        )
+      call assert_true(velocity(3) < 0.0_dp .and. position(3) == nearest(3.0_dp, -1.0_dp), &
+                       'tabulated injection must start inward on the face')
+      call assert_true(all(velocity(1:2) == 0.0_dp), 'cold tabulated injection keeps the tangential drift')
+      energy = 0.5_dp*mass*velocity(3)**2 + 0.5_dp*mass*barrier
+      bin = count(energy >= edges(2:3)) + 1
+      counts(bin) = counts(bin) + 1.0_dp
+      if (bin == 1) mean_low_bin = mean_low_bin + energy
+    end do
+    call assert_close_dp(counts(1)/real(n, dp), 0.25_dp, 0.015_dp, 'low bin must carry its flux fraction')
+    call assert_close_dp(counts(2)/real(n, dp), 0.75_dp, 0.015_dp, 'middle bin must carry its flux fraction')
+    call assert_close_dp(counts(3), 0.0_dp, 0.0_dp, 'an empty bin must not be sampled')
+    call assert_close_dp(mean_low_bin/counts(1), -0.5_dp, 0.02_dp, 'far energy must be uniform inside the bin')
+  end subroutine check_tabulated_face_spectrum
 
   !> 公開 sampler が箱全体・Maxwell 分布の各軸モーメントを再現することを独立な期待値で確かめる。
   !! 全標本を箱の中心や drift に置く実装、温度から sigma への換算や cutoff の取り違えを検出する。

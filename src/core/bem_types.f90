@@ -121,6 +121,9 @@ module bem_types
     real(dp) :: electron_inward_flux_m2_s = 0.0_dp
     real(dp) :: ion_inward_flux_m2_s = 0.0_dp
     real(dp) :: electron_access_potential_v = 0.0_dp
+    !> 外向きに抜けた放出電子・反射電子の外部障壁の電位。Zhao モデルでは electron_access_potential_v と同じで、
+    !! 固定入射モデルの B_out・B_nw では準中性接合点の帯。再開時は外部根から作り直すので読み戻さない。
+    real(dp) :: photoelectron_barrier_potential_v = 0.0_dp
     !> 外部根へ与えた外側源。H 外向きの放出電子束と平均法線エネルギー、そのうち反射して抜けた上流電子の束。
     real(dp) :: photoelectron_outward_flux_m2_s = 0.0_dp
     real(dp) :: photoelectron_mean_normal_energy_ev = 0.0_dp
@@ -131,6 +134,8 @@ module bem_types
     real(dp) :: photoelectron_spectrum_m2_s(outflow_spectrum_bins) = 0.0_dp
     integer(i32) :: iterations = 0_i32
     real(dp) :: residual = 0.0_dp
+    !> 外部根の枝（Zhao は A / B / C、固定入射モデルは閉じ方の枝）。固定入射モデルの再開はこの枝から解き直す。
+    character(len=5) :: outer_branch = ''
     real(dp) :: secondary_share = 0.0_dp
     real(dp) :: secondary_budget_residual_a_m2 = 0.0_dp
   end type matching_plane_stats

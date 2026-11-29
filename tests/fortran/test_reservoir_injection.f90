@@ -6,6 +6,7 @@ program test_reservoir_injection
                             species_from_defaults, seed_particles_from_config, init_particle_batch_from_config
   use bem_app_config_runtime, only: particle_source_plan_type, build_particle_source_plan, &
                                     batch_injection_layout_type, build_batch_injection_layout, make_boundary_inflow_spec, &
+                                    generate_batch_slot, slot_kind_replaced_return, &
                                     compute_face_average_potential, compute_wall_box_potential_statistics, &
                                     reservoir_face_velocity_correction
   use bem_app_config_types, only: particle_inflow_reservoir, particle_species_spec
@@ -15,7 +16,8 @@ program test_reservoir_injection
   use bem_types, only: particles_soa, injection_state
   use bem_types, only: mesh_type
   use bem_mesh, only: init_mesh
-  use bem_constants, only: eps0, kelvin_per_ev
+  use bem_constants, only: eps0, kelvin_per_ev, qe
+  use bem_surface_closure_contract, only: surface_closure_contract_type
   use bem_electrostatic_snapshot, only: electrostatic_snapshot_type
   use test_support, only: test_init, test_begin, test_end, test_summary, &
                           assert_true, assert_equal_i32, assert_close_dp, delete_file_if_exists
@@ -31,7 +33,7 @@ program test_reservoir_injection
   real(dp) :: gamma1, area1, expected_w1
   real(dp) :: inward_normal(3)
 
-  call test_init(9)
+  call test_init(10)
 
   call test_begin('snapshot_infinity_barrier')
   call test_snapshot_infinity_barrier()
@@ -43,6 +45,10 @@ program test_reservoir_injection
 
   call test_begin('face_potential_statistics_share_sampling_pass')
   call test_face_potential_statistics_share_sampling_pass()
+  call test_end()
+
+  call test_begin('replaced_return_follows_the_closure_spectrum')
+  call test_replaced_return_layout()
   call test_end()
 
   call test_begin('boundary_inflow_full_faces_and_volume_source')
@@ -267,6 +273,101 @@ contains
     call assert_close_dp(barrier_normal, 1.0_dp, 1.0e-14_dp, 'face-average barrier mismatch')
     call assert_close_dp(vmin_normal, 1.0_dp, 1.0e-14_dp, 'face-average cutoff mismatch')
   end subroutine test_face_potential_statistics_share_sampling_pass
+
+  !> 外部モデルが置き換えて戻す電子（closure の replaced_return）は、kinetic face から bin 表の数流束 × 面積 × バッチ幅 /
+  !! 重みの期待数で入る。端数は確率的に丸めるので各バッチは floor か floor+1 で、平均は期待数になる。面での法線運動
+  !! エネルギーは遠方エネルギー + e*面平均電位（電子）で、遠方エネルギーは表の範囲に収まり平均は流束重みの bin 中点になる。
+  subroutine test_replaced_return_layout()
+    integer(i32), parameter :: batches = 400_i32
+    real(dp), parameter :: edges(4) = [-0.5_dp, 0.0_dp, 1.0_dp, 2.0_dp], flux(3) = [0.3_dp, 2.0_dp, 1.0_dp]
+    real(dp), parameter :: electron_mass = 9.1093837015e-31_dp
+    type(app_config) :: cfg
+    type(particle_source_plan_type) :: source_plan
+    type(batch_injection_layout_type) :: layout
+    type(mesh_type) :: mesh
+    type(injection_state) :: state
+    type(electrostatic_snapshot_type) :: snapshot
+    type(surface_closure_contract_type) :: closure
+    type(particle_species_spec) :: face_spec
+    real(dp) :: v0(3, 1), v1(3, 1), v2(3, 1), x(3), v(3), w, q, m, phi_face, energy_ev, total_count, energy_sum
+    real(dp) :: expected_mean
+    integer(i32) :: batch, slot, segment, local_index, species_idx, source_element, collision_status, bounce_count
+    integer(i32) :: sampled
+    logical :: emitted, counts_bounded
+
+    v0(:, 1) = [0.0_dp, 0.0_dp, 0.5_dp]
+    v1(:, 1) = [1.0_dp, 0.0_dp, 0.5_dp]
+    v2(:, 1) = [0.0_dp, 1.0_dp, 0.5_dp]
+    call init_mesh(mesh, v0, v1, v2, q0=[0.0_dp])
+    mesh%elem_vacuum_sign = 1_i32
+    call default_app_config(cfg)
+    cfg%sim%batch_count = batches
+    cfg%sim%batch_duration = 1.0_dp
+    cfg%sim%use_box = .true.
+    cfg%sim%box_min = [0.0_dp, 0.0_dp, 0.0_dp]
+    cfg%sim%box_max = [1.0_dp, 1.0_dp, 1.0_dp]
+    cfg%sim%e0 = [0.0_dp, 0.0_dp, -1.0_dp]
+    cfg%sim%injection_face_phi_grid_n = 2_i32
+    cfg%n_particle_species = 1_i32
+    cfg%particle_species(1) = species_from_defaults()
+    cfg%particle_species(1)%source_mode = 'volume_seed'
+    cfg%particle_species(1)%npcls_per_step = 0_i32
+    cfg%particle_species(1)%number_density_m3 = 0.0_dp
+    cfg%particle_species(1)%temperature_k = 0.0_dp
+    cfg%particle_species(1)%drift_velocity = 0.0_dp
+    cfg%particle_species(1)%q_particle = -qe
+    cfg%particle_species(1)%m_particle = electron_mass
+    cfg%particle_species(1)%w_particle = 1.0_dp
+    cfg%particle_species(1)%has_w_particle = .true.
+    cfg%particle_species(1)%boundary_inflow_high(3) = particle_inflow_reservoir
+    allocate (closure%species(1))
+    closure%active = .true.
+    closure%kinetic_face = 6_i32
+    closure%species(1)%has_inflow_kinetic_map = .true.
+    closure%replaced_return_species = 1_i32
+    closure%replaced_return_energy_edges_ev = edges
+    closure%replaced_return_flux_m2_s = flux
+    allocate (state%macro_residual(1), state%boundary_macro_residual(6, 1))
+    state%macro_residual = 0.0_dp
+    state%boundary_macro_residual = 0.0_dp
+    call snapshot%init(mesh, cfg%sim, cfg%periodic2)
+    call snapshot%refresh(mesh)
+    call build_particle_source_plan(cfg, source_plan, closure=closure)
+    call make_boundary_inflow_spec(cfg%sim, cfg%particle_species(1), 6_i32, face_spec)
+    call compute_face_average_potential(mesh, cfg%sim, face_spec, snapshot, phi_face)
+
+    total_count = 0.0_dp
+    energy_sum = 0.0_dp
+    sampled = 0_i32
+    counts_bounded = .true.
+    do batch = 1_i32, batches
+      call build_batch_injection_layout( &
+        cfg, batch, layout, state=state, mesh=mesh, snapshot=snapshot, source_plan=source_plan &
+        )
+      ! sum(flux) * area 1 m^2 * 1 s / weight 1 = 3.3 particles per batch.
+      counts_bounded = counts_bounded .and. (layout%replaced_count == 3_i32 .or. layout%replaced_count == 4_i32)
+      total_count = total_count + real(layout%replaced_count, dp)
+      do slot = 1_i32, layout%total_slots
+        call layout%locate_slot(slot, segment, local_index)
+        call assert_true(layout%segment_kind(segment) == slot_kind_replaced_return, 'only replaced electrons enter')
+        call generate_batch_slot( &
+          cfg, layout, slot, mesh, x, v, w, q, m, species_idx, source_element, emitted, collision_status, bounce_count &
+          )
+        call assert_true(emitted .and. species_idx == 1_i32 .and. v(3) < 0.0_dp .and. x(3) < 1.0_dp, &
+                         'replaced electrons must enter inward through z-high as the closure species')
+        energy_ev = 0.5_dp*m*v(3)**2/qe - phi_face
+        call assert_true(energy_ev >= edges(1) - 1.0e-9_dp .and. energy_ev <= edges(4) + 1.0e-9_dp, &
+                         'replaced far energy must stay inside the closure table')
+        energy_sum = energy_sum + energy_ev
+        sampled = sampled + 1_i32
+      end do
+    end do
+    call assert_true(counts_bounded, 'each batch must round the expected count to floor or floor+1')
+    call assert_close_dp(total_count/real(batches, dp), sum(flux), 0.1_dp, 'mean replaced count must equal the table flux')
+    expected_mean = sum(flux*0.5_dp*(edges(1:3) + edges(2:4)))/sum(flux)
+    call assert_close_dp(energy_sum/real(sampled, dp), expected_mean, 0.05_dp, &
+                         'mean far energy must follow the bin fluxes')
+  end subroutine test_replaced_return_layout
 
   !> 一様場 E=(0,0,-1) では z_low と z_high の面平均電位が違う。
   !! 二つの種が両面から流入する layout の障壁は、種ごと・面ごとに、

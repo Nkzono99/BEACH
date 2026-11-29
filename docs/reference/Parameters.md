@@ -126,6 +126,7 @@ beach.toml
 │   └── [fields.external]
 ├── [sheath]
 │   ├── [sheath.zhao]
+│   ├── [sheath.fixed_reservoir]
 │   ├── [sheath.species]
 │   ├── [sheath.photoelectrons]
 │   └── [sheath.coupling]
@@ -170,9 +171,10 @@ beach.toml
 | `[fields.periodic.reference]` | `[fields.periodic]` | split reference 使用時 | Fourier cutoff と面積分 |
 | `[fields.external]` | `[fields]` | 任意 | 一様外部電場・磁場 |
 | `[sheath]` | root | 任意 | 外部シースの零電流根による closure |
-| `[sheath.zhao]` | `[sheath]` | 零電流 closure 使用時 | Zhao 根の branch と受理条件 |
-| `[sheath.species]` | `[sheath]` | 零電流 closure 使用時 | 電子・イオン・PE・SEE の役割 |
-| `[sheath.photoelectrons]` | `[sheath]` | 零電流 closure 使用時 | 外部シースの光電子源 |
+| `[sheath.zhao]` | `[sheath]` | `zero_current` 使用時 | Zhao 根の branch と受理条件 |
+| `[sheath.fixed_reservoir]` | `[sheath]` | `fixed_reservoir` 使用時に必須 | 固定入射モデルの閉じ方・高さ・枝 |
+| `[sheath.species]` | `[sheath]` | 外部シース使用時 | 電子・イオン・PE・SEE の役割 |
+| `[sheath.photoelectrons]` | `[sheath]` | 外部シース使用時 | 外部シースの光電子源 |
 | `[sheath.coupling]` | `[sheath]` | 任意 | 観測流出による外部根の更新 |
 | `[output]` | root | 任意 | 出力の有効化と出力先 |
 | `[output.diagnostics]` | `[output]` | 任意 | 電荷変化の監視値 |
@@ -778,7 +780,7 @@ FMM の選択と精度確認は [FMM を使う](../guide/FMM.md)、実装は
 | `ewald_layers` | int | `4` | cache 生成の実・逆空間 shell 深さ。far correction 有効時 `>=1` |
 | `cache_dir` | string | 環境変数から解決 | 演算子の保存先。明示指定を優先し、省略時は `$BEACH_CACHE_DIR/periodic2` → `$XDG_CACHE_HOME/beach/periodic2` → `$HOME/.cache/beach/periodic2`。空の環境変数は未設定と扱う。`cached_kneq0` で明示する場合は空文字不可 |
 | `generation_tolerance` | float | `1.0e-8` | cache identity に含める生成許容誤差。`cached_kneq0` では有限かつ `>0` |
-| `lower_boundary_model` | string | 必須 | `symmetric_vacuum` / `e_bottom_zero` / `e_top_from_sheath`。最後は `sheath.closure="zero_current"` 専用 |
+| `lower_boundary_model` | string | 必須 | `symmetric_vacuum` / `e_bottom_zero` / `e_top_from_sheath`。最後は `sheath.closure="zero_current"` または `"fixed_reservoir"` 専用 |
 
 `fields.boundary="periodic2"` では `domain.periodic_axes=["x","y"]` が必要です。通常は `fields.solver.method="fmm"` を使い、小規模な split reference に限り `"direct"` を使います。
 
@@ -842,7 +844,7 @@ periodic2では`[domain]`、`periodic_axes=["x","y"]`、`fields.boundary="period
 
 | キー | 型 | 既定値 | 説明・条件 |
 |---|---|---:|---|
-| `closure` | string | `"none"` | `none` / `zero_current` |
+| `closure` | string | `"none"` | `none` / `zero_current` / `fixed_reservoir` |
 | `reference_area_m2` | float | domainのx-y面積 | 電流密度を総電流へ変換する面積 [m^2]。`>0` |
 
 省略時は species ごとの手動電流 target を使います。外部シースを使う場合は次の model を選びます。
@@ -851,6 +853,7 @@ periodic2では`[domain]`、`periodic_axes=["x","y"]`、`fields.boundary="period
 |---|---|---|
 | `none` | 外部シース closure を使わない | species 側の `charging.closure` を設定 |
 | `zero_current` | 外部 1-D シースの Zhao 零電流根から species 別電流と z-high のエネルギー障壁を決定 | [Zhao closure](../models/ZhaoStationaryClosure.md) |
+| `fixed_reservoir` | 遠方の電子分布と密度を固定した外部シース（固定入射モデル）の零電流根から同じ量を決定 | [固定入射モデル](../models/FixedReservoirClosure.md) |
 
 入力制約:
 
@@ -862,12 +865,13 @@ periodic2では`[domain]`、`periodic_axes=["x","y"]`、`fields.boundary="period
 | PE あり | 負電荷の `photo_raycast`、`source.inject_face="z_high"`、`source.deposit_opposite_charge_on_emit=true`、有効な z-high 境界は `open`。`source.emit_current_density_a_m2`（レイ垂直面基準）× ray 仰角の sin が外部源 $e\,s_{UV}\,n_{pe,ref}\sin\alpha\,v_{th}/(2\sqrt\pi)$ から 5% 以上、または ray の仰角が $\alpha$ から 1 度以上ずれると起動時に警告（停止しない） |
 | species 物性 | 単価電荷、ambient electron と PE の質量は同一、$T_e>0$、$T_{pe}>0$、$T_i\ge0$ かつイオンの入口が超音速 $m_i u_z^2/e >$ `sheath.zhao.ion_pressure_factor` $\cdot T_i$ |
 | 外部場 | `fields.external.magnetic_t=[0,0,0]`、`particles.reservoir.inflow_model="infinity_barrier"` は使用不可 |
+| `fixed_reservoir` | PE が必須（`source_scale>0`）。`sheath.zhao` は書かない。`presheath` では電子とイオンの数密度が相対 $10^{-10}$ 以内で等しい。`finite_column` の電子密度は任意で、そのまま遠方の電子分布に使う |
 | 場 | `fields.boundary="periodic2"`、x/y 周期、明示的な split `[fields.periodic]`（`fields.periodic.backend` が `cached_kneq0` または `panel_spectral_reference`）。上端面の平均電位を壁電位 $\phi_0$ に固定するため |
 | 外部根の更新 | `outflow_refresh_batches>0` では PE、SEE、反射電子（既定）のいずれかが外部源になる。`include_reflected_electrons=false` なら PE または SEE が必要 |
 
 PEなしType Cは$J_e+J_i=0$を満たすelectron/ion吸収targetとz-high kinetic barrier mapだけを生成し、
 PE emission / return / escape targetは生成しません。SEE があれば PE なしでも更新でき、初期根だけは源 0 の Type C です。
-`sheath.species.ion` が選ぶ粒子種の `distribution.number_density_m3` は無限遠の太陽風密度です。`sheath.species.electron` にも同じ値を書きます（違えば設定エラー）。電子の流入は、Zhao 根が無限遠の準中性から解いた上流電子 Maxwellian 密度で注入します（[reservoir の密度](../models/ZhaoStationaryClosure.md#上流電子密度で電子を入れる)）。PE 放出電流密度の入力は粒子分布の標本化に使い、電流 target は closure が決めます。
+`zero_current` では、`sheath.species.ion` が選ぶ粒子種の `distribution.number_density_m3` は無限遠の太陽風密度です。`sheath.species.electron` にも同じ値を書きます（違えば設定エラー）。電子の流入は、Zhao 根が無限遠の準中性から解いた上流電子 Maxwellian 密度で注入します（[reservoir の密度](../models/ZhaoStationaryClosure.md#上流電子密度で電子を入れる)）。PE 放出電流密度の入力は粒子分布の標本化に使い、電流 target は closure が決めます。
 
 split `[fields.periodic]` では z-high 面の水平平均電位を外部シースの壁電位 $\phi_0$ に固定し、x/y 周期では外部障壁で
 戻る粒子をセル内の一様な位置へ戻します。`outflow_refresh_batches>0` は外部根を観測 PE + SEE 流出から準定常に解き直す
@@ -875,7 +879,8 @@ split `[fields.periodic]` では z-high 面の水平平均電位を外部シー�
 [Zhao closure](../models/ZhaoStationaryClosure.md)を参照してください。`sheath.closure="none"` では `sheath.closure` 以外を指定しません。
 
 計算例は `examples/zero_current.toml`、外部根を更新する例は
-`examples/zero_current_refresh.toml` です。
+`examples/zero_current_refresh.toml`、固定入射モデルの例は `examples/fixed_reservoir_finite_column.toml` と
+`examples/fixed_reservoir_presheath.toml` です。
 
 #### `[sheath.zhao]`
 
@@ -885,6 +890,16 @@ split `[fields.periodic]` では z-high 面の水平平均電位を外部シー�
 | `upstream_band_tolerance` | float | `0.0` | 電子の drift がある A/C の根で、上流に接する $E^2<0$ の幅を A は $\lvert\phi_m\rvert$、C は $\lvert\phi_0\rvert$ の何割まで許すか。`0<=x<1`、0 はこの判定を使わない。`sheath.zhao.upstream_field_floor_v_m` と両方 0 なら drift のある A/C を棄却。設定例は幅ではなく場の下限で受理する。[電子の drift と上流の帯](../models/ZhaoUpstreamBand.md) |
 | `upstream_field_floor_v_m` | float | `0.0` | 上流境界を「場がこの外部レベル [V/m] まで落ちた点」に置く。電子の drift がある A/C の根で、上流の帯の内側の場の不足 $\sqrt{-\min E^2}$ がこれ以下なら受理する。太陽風の運動電場 $\lvert\mathbf{u}\times\mathbf{B}\rvert$（400 km/s、5 nT で約 2 mV/m）が目安。`>=0`、0 はこの判定を使わない。`sheath.zhao.upstream_band_tolerance` と両方 0 なら drift のある A/C を棄却。[電子の drift と上流の帯](../models/ZhaoUpstreamBand.md) |
 | `ion_pressure_factor` | float | `1.0` | 外部根のイオン流体（Sana & Mishra 2026）の圧力係数。1 は等温、3 は 1 次元断熱。イオン温度は `sheath.species.ion` の温度。`>0`。太陽風（入口エネルギー約 1 keV）では根への影響は 0.1 mV 以下。[外部シースとの接続](../models/ZhaoStationaryClosure.md#仮定) |
+
+#### `[sheath.fixed_reservoir]`
+
+`sheath.closure="fixed_reservoir"` のときだけ書きます（[固定入射モデル](../models/FixedReservoirClosure.md)）。
+
+| キー | 型 | 既定値 | 説明・条件 |
+|---|---|---:|---|
+| `closure` | string | 必須 | `finite_column`（上端 0 V の有限箱）/ `presheath`（電子置換のある準中性の外側領域） |
+| `height_m` | float | 未指定 | 0 V の上端の matching plane からの高さ [m]。`finite_column` では必須で有限かつ `>0`、`presheath` では指定不可 |
+| `branch` | string | `"auto"` | `auto` または閉じ方の枝。`finite_column` は `a` / `b` / `c`、`presheath` は `a` / `b_out` / `b_nw` / `c`（大文字小文字は区別しない）。明示した枝は初期根と外部根の更新でそれだけを解く |
 
 #### `[sheath.species]`
 
@@ -907,7 +922,7 @@ split `[fields.periodic]` では z-high 面の水平平均電位を外部シー�
 
 | キー | 型 | 既定値 | 説明・条件 |
 |---|---|---:|---|
-| `outflow_refresh_batches` | int | `0` | 外部根を、accepted batch N 個ごとに z-high で観測した PE + SEE 流出スペクトルから解き直す。`>=0`、0 は初期根を固定 |
+| `outflow_refresh_batches` | int | `0` | 外部根を、accepted batch N 個ごとに z-high で観測した PE + SEE 流出スペクトルから解き直す。`>=0`、0 は初期根を固定。1 回の解き直しの時間は[固定入射モデルの計算時間](../models/FixedReservoirClosure.md#計算時間)を参照 |
 | `include_reflected_electrons` | bool | `true` | 外部根を更新するとき（`outflow_refresh_batches>0`）だけ効く。外部根の源に、セル内で反射して z-high を外向きに抜けた上流電子も含める（外部モデルから見れば由来に関わらず境界からの放出電子）。明示的に `true` と書くなら `outflow_refresh_batches>0` が必要。各バッチで追跡したその脱出を電子の吸収目標に足し戻し、PE（なければ SEE）の脱出・帰還目標から差し引く。PE も SEE もなければ反射電子だけが外部源で、電子の吸収を根の流入 − 脱出、脱出を根の脱出に固定する（この場合は放出電子の種なしで `outflow_refresh_batches>0` を使える）。窓の反射束は `electron_outward_flux_m2_s` に出る |
 
 ### `[output]`

@@ -60,6 +60,7 @@ FORTRAN_L1_TARGETS ?= \
 	test_charge_ledger \
 	test_surface_current_model \
 	test_zhao_outflow_refresh \
+	test_fixed_reservoir_coupling \
 	test_secondary_emission_yield \
 	test_simulator_secondary_emission \
 	test_panel_moments \
@@ -119,7 +120,10 @@ FORTRAN_BENCHMARK_TARGETS ?= \
 FIELD_KERNEL_BENCHMARK_TARGET_COUNT ?= 2048
 KERNEL_FC ?= gfortran
 KERNEL_LIB ?= build/libbeach_field_kernel.so
-KERNEL_FPM_FLAG ?= $(OPENMP_FLAG) -fPIC
+# Internal procedures passed as arguments need trampolines. On the stack they mark the shared library as needing an
+# executable stack, which newer glibc refuses to dlopen; gfortran >= 14 can place them on the heap instead.
+KERNEL_TRAMPOLINE_FLAG := $(shell printf 'end\n' | $(KERNEL_FC) -ftrampoline-impl=heap -fsyntax-only -x f95 - >/dev/null 2>&1 && echo -ftrampoline-impl=heap)
+KERNEL_FPM_FLAG ?= $(OPENMP_FLAG) -fPIC $(KERNEL_TRAMPOLINE_FLAG)
 INSTALL_PROFILE ?= auto
 FPRETTIFY ?= fprettify
 PRE_COMMIT ?= pre-commit

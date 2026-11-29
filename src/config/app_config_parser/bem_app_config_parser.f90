@@ -5,7 +5,7 @@ module bem_app_config_parser
   use bem_app_config_types, only: &
     app_config, particle_species_spec, template_spec, mesh_part_config_path, &
     max_templates, max_particle_species, particle_bc_inherit, &
-    particle_inflow_reservoir, species_from_defaults, species_config_path
+    particle_inflow_reservoir, species_from_defaults, species_config_path, outer_sheath_model
   use bem_physics_config_types, only: &
     field_physics_config, panel_kernel_config, normalize_legacy_physics_config, derive_field_panel_config, &
     validate_active_physics_config, physics_config_ok

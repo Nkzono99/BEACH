@@ -28,6 +28,7 @@ program test_app_config_parser
   character(len=*), parameter :: sim_variant_path = 'test_sim_variant_tmp.toml'
   character(len=*), parameter :: fixed_current_variant_path = 'test_fixed_current_variant_tmp.toml'
   character(len=*), parameter :: input_contract_path = 'test_input_contract_tmp.toml'
+  character(len=*), parameter :: fixed_reservoir_variant_path = 'test_fixed_reservoir_variant_tmp.toml'
   character(len=*), parameter :: config_failure_path = 'test_zhao_config_failure_tmp.log'
 
   call get_command_argument(1, run_mode)
@@ -46,7 +47,7 @@ program test_app_config_parser
     error stop 'invalid config probe unexpectedly completed'
   end if
 
-  call test_init(53)
+  call test_init(55)
 
   call test_begin('volume_batch_count_integer_boundary')
   call default_app_config(cfg)
@@ -372,7 +373,7 @@ program test_app_config_parser
   call write_grouped_config(input_contract_path, &
                             '[fields.periodic]'//new_line('a')//'backend="cached_kneq0"'//new_line('a')// &
                             'lower_boundary_model="e_top_from_sheath"')
-  call assert_config_rejected(input_contract_path, 'e_top_from_sheath requires zhao_stationary')
+  call assert_config_rejected(input_contract_path, 'e_top_from_sheath requires sheath.closure="zero_current" or "fixed_reservoir"')
   call delete_file_if_exists(input_contract_path)
   call write_first_line_variant(zhao_refresh_variant_path, 'lower_boundary_model =', &
                                 'lower_boundary_model = "e_bottom_zero"'//new_line('a')// &
@@ -419,7 +420,7 @@ program test_app_config_parser
 
   call test_begin('zhao_rejects_magnetized_closure')
   call write_zhao_variant(zhao_magnetized_path, 'magnetic_t = [0.0, 0.0, 1.0e-9]', .false.)
-  call assert_config_rejected(zhao_magnetized_path, 'sheath.closure="zero_current" requires fields.external.magnetic_t=[0,0,0]')
+  call assert_config_rejected(zhao_magnetized_path, 'The outer sheath closure requires fields.external.magnetic_t=[0,0,0]')
   call delete_file_if_exists(zhao_magnetized_path)
   call test_end()
 
@@ -562,7 +563,7 @@ program test_app_config_parser
   call assert_config_rejected(zhao_refresh_variant_path, 'sheath.zhao.ion_pressure_factor must be finite and > 0')
   ! 太陽風イオン (約 0.86 keV) は温かくても超音速。入口エネルギーを下回る温度は上流へ接続しない。
   call write_first_line_variant(zhao_refresh_variant_path, 'temperature_ev = 0.1', 'temperature_ev = 2000.0')
-  call assert_config_rejected(zhao_refresh_variant_path, 'Zhao ion entry must be supersonic')
+  call assert_config_rejected(zhao_refresh_variant_path, 'sheath ion entry must be supersonic')
   call delete_file_if_exists(zhao_refresh_variant_path)
   call test_end()
 
@@ -590,6 +591,29 @@ program test_app_config_parser
   call write_no_photo_zhao_variant(zhao_no_photo_branch_path, 'a')
   call assert_config_rejected(zhao_no_photo_branch_path, 'sheath.zhao.branch="auto" or "c"')
   call delete_file_if_exists(zhao_no_photo_branch_path)
+  call test_end()
+
+  call test_begin('fixed_reservoir_config')
+  call default_app_config(cfg)
+  call load_app_config('examples/fixed_reservoir_finite_column.toml', cfg)
+  call assert_true(trim(cfg%surface_current%model) == 'fixed_reservoir', 'fixed-reservoir model mismatch')
+  call assert_true(trim(cfg%surface_current%fixed_reservoir_closure) == 'finite_column', 'finite-column closure mismatch')
+  call assert_close_dp(cfg%surface_current%fixed_reservoir_height_m, 50.0_dp, 0.0_dp, 'finite-column height mismatch')
+  call assert_true(trim(cfg%surface_current%fixed_reservoir_branch) == 'auto', 'fixed-reservoir branch mismatch')
+  call assert_true(trim(cfg%surface_current%secondary_electron_species) == '', 'fixed example has no SEE role')
+  call default_app_config(cfg)
+  call load_app_config('examples/fixed_reservoir_presheath.toml', cfg)
+  call assert_true(trim(cfg%surface_current%fixed_reservoir_closure) == 'presheath', 'presheath closure mismatch')
+  call write_lines_variant('examples/fixed_reservoir_presheath.toml', fixed_reservoir_variant_path, &
+                           ['branch ='], ['branch = "B_nw"'])
+  call default_app_config(cfg)
+  call load_app_config(fixed_reservoir_variant_path, cfg)
+  call assert_true(trim(cfg%surface_current%fixed_reservoir_branch) == 'b_nw', 'presheath branch must be case-insensitive')
+  call delete_file_if_exists(fixed_reservoir_variant_path)
+  call test_end()
+
+  call test_begin('fixed_reservoir_preflight_rejections')
+  call check_fixed_reservoir_rejections()
   call test_end()
 
   call test_begin('fixed_current_config')
@@ -1141,6 +1165,87 @@ contains
     close (input)
     close (output)
   end subroutine write_secondary_variant
+
+  !> 固定入射モデルの閉じ方・高さ・枝、モデル専用表の取り違え、遠方の準中性、放出源の必須を preflight が拒む。
+  subroutine check_fixed_reservoir_rejections()
+    character(len=*), parameter :: column = 'examples/fixed_reservoir_finite_column.toml'
+    character(len=*), parameter :: presheath = 'examples/fixed_reservoir_presheath.toml'
+    character(len=64) :: key(1), keys(2)
+    character(len=128) :: line(1), lines(2)
+    character(len=1) :: nl
+
+    nl = new_line('a')
+    key = 'height_m ='
+    line = ''
+    call reject_fixed_variant(key, line, column, 'requires a finite sheath.fixed_reservoir.height_m > 0')
+    key = 'branch ='
+    line = 'branch = "b_out"'
+    call reject_fixed_variant(key, line, column, 'branch must be "auto", "a", "b" or "c" for closure="finite_column"')
+    line = 'branch = "b"'
+    call reject_fixed_variant(key, line, presheath, 'must be "auto", "a", "b_out", "b_nw" or "c" for closure="presheath"')
+    line = 'branch = "auto"'//nl//'height_m = 50.0'
+    call reject_fixed_variant(key, line, presheath, 'height_m applies only to closure="finite_column"')
+    line = 'branch = "auto"'//nl//'[sheath.zhao]'//nl//'upstream_field_floor_v_m = 0.002'
+    call reject_fixed_variant(key, line, presheath, 'sheath.zhao requires sheath.closure="zero_current"')
+    key = 'closure = "presheath"'
+    line = ''
+    call reject_fixed_variant(key, line, presheath, 'requires sheath.fixed_reservoir.closure')
+    key = 'number_density_cm3 ='
+    line = 'number_density_cm3 = 8.8'
+    call reject_fixed_variant(key, line, presheath, 'requires equal electron and ion number densities')
+    key = 'upstream_field_floor_v_m'
+    line = 'upstream_field_floor_v_m = 0.002'//nl//'[sheath.fixed_reservoir]'//nl//'closure = "presheath"'
+    call reject_fixed_variant(key, line, 'examples/zero_current.toml', &
+                              'sheath.fixed_reservoir requires sheath.closure="fixed_reservoir"')
+    keys = [character(len=64) :: 'closure = "zero_current"', 'upstream_field_floor_v_m']
+    lines = [character(len=128) :: 'closure = "fixed_reservoir"'//nl//'[sheath.fixed_reservoir]'//nl// &
+             'closure = "presheath"', '']
+    call reject_fixed_variant(keys, lines, 'examples/zero_current_no_photo.toml', 'requires photoelectrons')
+    ! 有限箱の上端は非中性でもよい。
+    key = 'number_density_cm3 ='
+    line = 'number_density_cm3 = 8.8'
+    call write_lines_variant(column, fixed_reservoir_variant_path, key, line)
+    call default_app_config(cfg)
+    call load_app_config(fixed_reservoir_variant_path, cfg)
+    call assert_close_dp(cfg%particle_species(1)%number_density_m3, 8.8e6_dp, 1.0_dp, 'finite column keeps n_e')
+    call delete_file_if_exists(fixed_reservoir_variant_path)
+  end subroutine check_fixed_reservoir_rejections
+
+  subroutine reject_fixed_variant(keys, replacements, source, fragment)
+    character(len=*), intent(in) :: keys(:), replacements(:), source, fragment
+
+    call write_lines_variant(source, fixed_reservoir_variant_path, keys, replacements)
+    call assert_config_rejected(fixed_reservoir_variant_path, fragment)
+    call delete_file_if_exists(fixed_reservoir_variant_path)
+  end subroutine reject_fixed_variant
+
+  !> source をコピーし、keys(k) で始まる最初の行を replacements(k) に置き換える（空なら行を消す）。
+  subroutine write_lines_variant(source, path, keys, replacements)
+    character(len=*), intent(in) :: source, path, keys(:), replacements(:)
+    character(len=1024) :: line
+    integer :: source_unit, target_unit, ios, k
+    logical :: replaced(size(keys))
+
+    replaced = .false.
+    open (newunit=source_unit, file=source, status='old', action='read')
+    open (newunit=target_unit, file=path, status='replace', action='write')
+    do
+      read (source_unit, '(A)', iostat=ios) line
+      if (ios /= 0) exit
+      do k = 1, size(keys)
+        if (.not. replaced(k) .and. index(line, trim(keys(k))) == 1) exit
+      end do
+      if (k <= size(keys)) then
+        replaced(k) = .true.
+        if (len_trim(replacements(k)) > 0) write (target_unit, '(A)') trim(replacements(k))
+      else
+        write (target_unit, '(A)') trim(line)
+      end if
+    end do
+    close (source_unit)
+    close (target_unit)
+    if (.not. all(replaced)) error stop 'fixed-reservoir variant found no line to replace'
+  end subroutine write_lines_variant
 
   subroutine assert_config_rejected(path, expected_fragment)
     character(len=*), intent(in) :: path, expected_fragment

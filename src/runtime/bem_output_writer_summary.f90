@@ -49,7 +49,7 @@ contains
     current_model = identity%initial_model
     fingerprint = identity%mesh_fingerprint
   else
-    call evaluate_surface_current_model(cfg, current_model, cell)
+    call evaluate_surface_current_model(cfg, current_model, cell, plane_height_m=cell%wall_height_above_mesh(mesh))
     fingerprint = mesh_fingerprint(mesh)
   end if
   call derive_field_panel_config(cfg%sim, field_config, panel_config)
@@ -169,7 +169,15 @@ contains
   write (u, '(a,es24.16)') 'surface_current_model_top_field_V_m=', stats%matching_plane%top_field_v_m
   if (current_model%active) then
     write (u, '(a,a)') 'surface_current_model_kinetic_contract=', trim(current_model%kinetic_contract)
-    write (u, '(a,a)') 'surface_current_model_zhao_branch=', current_model%zhao_branch
+    if (trim(current_model%model) == 'fixed_reservoir') then
+      write (u, '(a,a)') 'surface_current_model_fixed_reservoir_closure=', &
+        trim(cfg%surface_current%fixed_reservoir_closure)
+      write (u, '(a,a)') 'surface_current_model_fixed_reservoir_branch=', trim(current_model%outer_branch)
+      write (u, '(a,es24.16)') 'surface_current_model_replaced_return_flux_m2_s=', &
+        current_model%outer_replaced_return_flux_m2_s
+    else
+      write (u, '(a,a)') 'surface_current_model_zhao_branch=', trim(current_model%outer_branch)
+    end if
     write (u, '(a,i0)') 'surface_current_model_outflow_refresh_batches=', &
       cfg%surface_current%outflow_refresh_batches
     if (cfg%surface_current%outflow_refresh_batches > 0_i32) then
@@ -215,7 +223,7 @@ contains
       current_model%kinetic_face
     if (current_model%photoelectron_active) then
       write (u, '(a,es24.16)') 'surface_current_model_pe_outflow_barrier_potential_V=', &
-        current_model%species(current_model%photoelectron_species_idx)%kinetic_path_potential_v
+        current_model%species(current_model%photoelectron_species_idx)%outflow_barrier_potential_v
       write (u, '(a,i0)') 'surface_current_model_pe_outflow_barrier_face=', &
         current_model%kinetic_face
     else

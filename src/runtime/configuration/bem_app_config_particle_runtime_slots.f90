@@ -3,7 +3,9 @@
 !> `shared` の slot pool の両方がこれを基に粒子を作る。
 submodule(bem_app_config_particle_runtime) bem_app_config_particle_runtime_slots
   use bem_kinds, only: i64
-  use bem_injection, only: sample_reservoir_face_particle_counter, sample_photo_ray_slot, photo_ray_macro_weight
+  use bem_constants, only: qe
+  use bem_injection, only: sample_reservoir_face_particle_counter, sample_photo_ray_slot, photo_ray_macro_weight, &
+                           sample_tabulated_face_particle_counter, compute_face_area_from_bounds
   use bem_injection_random, only: sample_standard_normal
   use bem_counter_rng, only: counter_uniforms
   implicit none
@@ -132,8 +134,12 @@ contains
     end do
   end if
 
-  ! Slot segments follow the static sampling order: species by species, the source first, then faces 1..6.
+  call plan_replaced_return()
+
+  ! Slot segments follow the static sampling order: species by species, the source first, then faces 1..6,
+  ! then the replaced electrons.
   layout%nsegments = count(layout%source_global_count > 0_i32) + count(layout%boundary_global_count > 0_i32)
+  if (layout%replaced_count > 0_i32) layout%nsegments = layout%nsegments + 1_i32
   allocate (layout%segment_species(layout%nsegments), layout%segment_kind(layout%nsegments), &
             layout%segment_face(layout%nsegments), layout%segment_begin(layout%nsegments), &
             layout%segment_end(layout%nsegments))
@@ -147,6 +153,9 @@ contains
       if (layout%boundary_global_count(face, s) <= 0_i32) cycle
       call push_segment(s, slot_kind_reservoir_face, face, layout%boundary_global_count(face, s))
     end do
+    if (s == layout%replaced_species .and. layout%replaced_count > 0_i32) then
+      call push_segment(s, slot_kind_replaced_return, layout%replaced_face, layout%replaced_count)
+    end if
   end do
   ! Slots go out round-robin over the segments, as the static batch interleaves species; locate_slot
   ! resolves that order per band of equal active-segment count instead of storing it per slot.
@@ -154,6 +163,38 @@ contains
   layout%ready = .true.
 
 contains
+  !> 外部モデルが置き換えて戻す電子の global 粒子数を決め、bin 表を layout へ写す。期待数の端数は
+  !! (batch, species, kind, face) の counter 乱数で確率的に丸めるので、残差を checkpoint に持たず全 rank で同じ数になる。
+  !! 面での法線エネルギーは、流入写像と同じ面平均電位の障壁 boundary_barrier で遠方エネルギーから写す。
+  subroutine plan_replaced_return()
+    real(dp) :: total_flux, expected, uniform(1)
+    integer(i32) :: n, k
+
+    ! closure は正の数流束の表があるときだけ species を置く。
+    s = source_plan%closure%replaced_return_species
+    if (.not. source_plan%closure%active .or. s <= 0_i32) return
+    total_flux = sum(source_plan%closure%replaced_return_flux_m2_s)
+    face = source_plan%closure%kinetic_face
+    call make_boundary_inflow_spec(cfg%sim, cfg%particle_species(s), face, face_spec)
+    expected = total_flux*compute_face_area_from_bounds(face_spec%inject_face, face_spec%pos_low, face_spec%pos_high)* &
+               cfg%sim%batch_duration/cfg%particle_species(s)%w_particle
+    if (.not. ieee_is_finite(expected) .or. expected > real(huge(0_i32) - 1_i32, dp)) then
+      error stop 'replaced-return macro particle count exceeds integer range.'
+    end if
+    call counter_uniforms(cfg%sim%rng_seed, int([batch_idx, s, slot_kind_replaced_return, face, 0_i32], i64), 1_i64, uniform)
+    layout%replaced_count = int(expected, i32)
+    if (uniform(1) < expected - real(layout%replaced_count, dp)) layout%replaced_count = layout%replaced_count + 1_i32
+    layout%replaced_species = s
+    layout%replaced_face = face
+    n = int(size(source_plan%closure%replaced_return_flux_m2_s), i32)
+    layout%replaced_edges_j = qe*source_plan%closure%replaced_return_energy_edges_ev
+    allocate (layout%replaced_cumulative(n))
+    do k = 1_i32, n
+      layout%replaced_cumulative(k) = sum(source_plan%closure%replaced_return_flux_m2_s(:k))/total_flux
+    end do
+    layout%replaced_cumulative(n) = 1.0_dp
+  end subroutine plan_replaced_return
+
   !> 相異なる segment 長を昇順に並べ、帯ごとの最後の slot を求める。
   subroutine build_slot_bands()
     integer(i32), allocatable :: lengths(:)
@@ -252,6 +293,15 @@ contains
         cfg%sim%box_min, cfg%sim%box_max, face_spec%inject_face, face_spec%pos_low, face_spec%pos_high, &
         spec%drift_velocity, spec%m_particle, spec%temperature_k, &
         layout%boundary_barrier(face, s), layout%boundary_vmin(face, s), cfg%sim%rng_seed, counter, x, v &
+        )
+      w = spec%w_particle
+      emitted = .true.
+    case (slot_kind_replaced_return)
+      call make_boundary_inflow_spec(cfg%sim, spec, face, face_spec)
+      call sample_tabulated_face_particle_counter( &
+        cfg%sim%box_min, cfg%sim%box_max, face_spec%inject_face, face_spec%pos_low, face_spec%pos_high, &
+        spec%drift_velocity, spec%m_particle, spec%temperature_k, layout%replaced_edges_j, layout%replaced_cumulative, &
+        layout%boundary_barrier(face, s), cfg%sim%rng_seed, counter, x, v &
         )
       w = spec%w_particle
       emitted = .true.

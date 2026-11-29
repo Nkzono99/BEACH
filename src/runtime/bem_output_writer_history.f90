@@ -1,6 +1,7 @@
 !> 履歴ファイルの生成・再開とスナップショットの出力。
 submodule(bem_output_writer) bem_output_writer_history
   use bem_string_utils, only: lower_ascii
+  use bem_app_config_types, only: outer_sheath_model
   use bem_filesystem, only: atomic_rename, remove_file_if_exists
   use bem_performance_profile, only: performance_profile_file
   use bem_outflow_spectrum, only: outflow_spectrum_bins, outflow_spectrum_edges_ev
@@ -121,7 +122,7 @@ contains
   if (.not. app%write_output) return
   path = trim(app%output_dir)//'/'//matching_plane_history_file
   if (app%history_stride <= 0_i32 .or. &
-      trim(lower_ascii(app%surface_current%model)) /= 'zhao_stationary' .or. &
+      .not. outer_sheath_model(lower_ascii(app%surface_current%model)) .or. &
       app%surface_current%outflow_refresh_batches <= 0_i32) return
   call ensure_output_dir(app%output_dir)
   if (resumed) then
@@ -142,7 +143,7 @@ contains
     batch_idx, ',', simulated_time_s, ',', stats%matching_plane%displacement_c_m2, &
     ',', stats%matching_plane%phi_v, ',', stats%matching_plane%electron_inward_flux_m2_s, &
     ',', stats%matching_plane%ion_inward_flux_m2_s, ',', stats%matching_plane%electron_access_potential_v, &
-    ',', 0.0_dp, ',', stats%matching_plane%electron_access_potential_v, &
+    ',', 0.0_dp, ',', stats%matching_plane%photoelectron_barrier_potential_v, &
     ',', stats%matching_plane%photoelectron_outward_flux_m2_s, &
     ',', stats%matching_plane%photoelectron_mean_normal_energy_ev, ',', stats%matching_plane%electron_outward_flux_m2_s, &
     ',', 0.0_dp, ',', stats%matching_plane%photoelectron_return_flux_m2_s, &
@@ -161,7 +162,7 @@ contains
   if (.not. app%write_output) return
   path = trim(app%output_dir)//'/'//matching_plane_spectrum_history_file
   if (app%history_stride <= 0_i32 .or. &
-      trim(lower_ascii(app%surface_current%model)) /= 'zhao_stationary' .or. &
+      .not. outer_sheath_model(lower_ascii(app%surface_current%model)) .or. &
       app%surface_current%outflow_refresh_batches <= 0_i32) return
   call ensure_output_dir(app%output_dir)
   call open_history_file( &
@@ -236,7 +237,7 @@ contains
   history_unit = -1
   if (.not. app%write_output) return
   path = trim(app%output_dir)//'/'//fixed_current_history_file
-  fixed_current_used = trim(lower_ascii(app%surface_current%model)) == 'zhao_stationary'
+  fixed_current_used = outer_sheath_model(lower_ascii(app%surface_current%model))
   do species_idx = 1_i32, app%n_particle_species
     if (.not. app%particle_species(species_idx)%enabled) cycle
     fixed_current_used = fixed_current_used .or. &

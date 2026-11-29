@@ -671,6 +671,7 @@ contains
     stats%matching_plane%electron_inward_flux_m2_s = 5.0_dp
     stats%matching_plane%ion_inward_flux_m2_s = 6.0_dp
     stats%matching_plane%electron_access_potential_v = 7.0_dp
+    stats%matching_plane%photoelectron_barrier_potential_v = 9.0_dp
     stats%matching_plane%photoelectron_outward_flux_m2_s = 10.0_dp
     stats%matching_plane%photoelectron_mean_normal_energy_ev = 11.0_dp
     stats%matching_plane%electron_outward_flux_m2_s = 12.0_dp
@@ -698,8 +699,8 @@ contains
     call assert_allclose_1d(legacy_values(1:17), legacy_numbers, 0.0_dp, 'legacy matching values must be preserved')
     call assert_allclose_1d(legacy_values(18:19), [0.0_dp, 0.0_dp], 0.0_dp, 'legacy secondary columns default to zero')
     call assert_true(all(ieee_is_nan(legacy_values(20:21))), 'legacy top-field columns default to NaN')
-    ! The ion access potential and outward flux are always zero; the photoelectron barrier repeats the electron access.
-    call assert_allclose_1d(new_values, [2.0_dp, 2.0_dp, 3.0_dp, -4.0_dp, 5.0_dp, 6.0_dp, 7.0_dp, 0.0_dp, 7.0_dp, &
+    ! The ion access potential and outward flux are always zero.
+    call assert_allclose_1d(new_values, [2.0_dp, 2.0_dp, 3.0_dp, -4.0_dp, 5.0_dp, 6.0_dp, 7.0_dp, 0.0_dp, 9.0_dp, &
                                          10.0_dp, 11.0_dp, 12.0_dp, 0.0_dp, 14.0_dp, 15.0_dp, 16.0_dp, 1.7e-2_dp, &
                                          0.25_dp, -1.0e-8_dp, 18.0_dp, 19.0_dp], 1.0e-15_dp, &
                             'new matching row values or column order mismatch')

@@ -24,9 +24,9 @@ BEACH の出力について、**どのファイルが生成されるか、どの
 | `charge_history.csv` | `output.enabled=true` かつ `output.history.stride_batches>0` | `batch`, `processed_particles`, `rel_change`, `elem_idx`, `charge_C` | `result.history.charge`。再開には不使用 |
 | `potential_history.csv` | `output.enabled=true`、`output.history.potential=true`、`output.history.stride_batches>0` | `batch`, `elem_idx`, `potential_V`。[基準電位との結合](#履歴) | `result.history.potential`。再開には不使用 |
 | `top_reference_history.csv` | `output.enabled=true`、`output.history.potential=true`、`output.history.stride_batches>0`、`[domain]` の box あり | `batch`, `simulated_time_s`, `z_high_m`, `sample_n`, `potential_mean_V`, `potential_std_V`, `potential_min_V`, `potential_max_V`, `switch_phi_rms_mismatch_V`, `switch_Ez_rms_mismatch_V_m` | `result.top_reference_history`。再開には不使用 |
-| `matching_plane_history.csv` | `output.enabled=true`、`output.history.stride_batches>0`、[`outflow_refresh_batches>0` の `zhao_stationary`](#zhao_stationary) | [21 列の外部状態](#zhao_stationary) | `result.matching_plane_history`。再開には不使用 |
+| `matching_plane_history.csv` | `output.enabled=true`、`output.history.stride_batches>0`、[`outflow_refresh_batches>0` の外部シース（`zero_current` / `fixed_reservoir`）](#zhao_stationary) | [21 列の外部状態](#zhao_stationary) | `result.matching_plane_history`。再開には不使用 |
 | `matching_plane_spectrum_history.csv` | `matching_plane_history.csv` と同じ | [外部源スペクトル](#zhao_stationary)の正の bin ごとに `batch`, `simulated_time_s`, `bin`, `energy_low_eV`, `energy_high_eV`, `photoelectron_outward_flux_m2_s` | `result.matching_plane_spectrum_history`。再開には不使用 |
-| `fixed_current_history.csv` | `output.enabled=true`、`output.history.stride_batches>0`、`zhao_stationary` または `charging.closure="fixed_current"` の species あり | [species・channel ごとの追跡電荷と目標電荷](#固定電流の倍率) | `result.fixed_current_history`。再開には不使用 |
+| `fixed_current_history.csv` | `output.enabled=true`、`output.history.stride_batches>0`、外部シース（`zero_current` / `fixed_reservoir`）または `charging.closure="fixed_current"` の species あり | [species・channel ごとの追跡電荷と目標電荷](#固定電流の倍率) | `result.fixed_current_history`。再開には不使用 |
 | `secondary_emission_history.csv` | 出力有効、SEE 有効な入射種あり。受理バッチごと | `batch,incident_species,hits,emitted_count,emitted_charge_c,mean_yield,generation_capped_count` | `result.secondary_emission_history`。再開には不使用 |
 | `charge_ledger.csv` | `output.enabled=true` かつ charge ledger state あり | [species ごとの 25 列](#charge-ledger) | `result.ledger`。summary に ledger metadata があれば再開に必須 |
 | `macro_residuals.csv` | `output.enabled=true` かつ macro 粒子数の残差 state あり | `species_idx`, `face`, `residual` | `RunResult` 属性なし。schema v8 以降は manifest 宣言時に再開に必須 |
@@ -187,28 +187,30 @@ periodic field の key は次のとおりです。物理的な意味と solver �
 ### `zhao_stationary`
 
 `[sheath]` で選ぶ物理モデル、Type A/B/C、適用限界は
-[Zhao stationary closure](../models/ZhaoStationaryClosure.md)を参照してください。
-この節は receipt の読み方だけを定義します。
+[Zhao stationary closure](../models/ZhaoStationaryClosure.md)と[固定入射モデル](../models/FixedReservoirClosure.md)を参照してください。
+この節は receipt の読み方だけを定義します。固定入射モデル（`fixed_reservoir`）も同じ receipt を書き、違いは各行に記します。
 
 | receipt | 読み方 |
 | --- | --- |
-| `surface_current_model`, `surface_current_model_zhao_branch` | 選択された model と初期根の branch |
+| `surface_current_model`, `surface_current_model_zhao_branch` | 選択された model と初期根の branch（Zhao モデル） |
+| `surface_current_model_fixed_reservoir_closure`, `surface_current_model_fixed_reservoir_branch` | 固定入射モデルの閉じ方と初期根の枝（`zhao_branch` の代わりに書く） |
+| `surface_current_model_replaced_return_flux_m2_s` | 固定入射モデルの `B_out`・`B_nw` で、外部モデルが置き換えて上端面から戻す電子の数流束（初期根）。他の枝は 0 |
 | `surface_current_model_outflow_refresh_batches` | 外部根を解き直す accepted batch 間隔。0 は初期根を固定 |
 | `surface_current_model_dynamic_state_source` | `initial_root` なら下表が run 中の値。`matching_plane_state_outflow_refresh` なら現在の外部状態は `matching_plane_*` |
 | `surface_current_model_outer_return_position` | 外部障壁で戻る粒子の位置。`cell_uniform` は z-high 面内一様、`crossing_point` は横切り位置 |
-| `surface_current_model_kinetic_contract` | Zhao 電流と対になる速度空間境界写像の契約 |
+| `surface_current_model_kinetic_contract` | 電流と対になる速度空間境界写像の契約。Zhao モデルは `zhao_barrier_v1`、固定入射モデルは置き換えて戻す電子を含む `fixed_reservoir_barrier_v1` |
 | `surface_current_model_photoelectron_active` | PE channel の有無。false なら PE 関連 receipt は 0 |
 | `surface_current_model_reference_area_m2` | 電流 target の参照面積 |
 | `surface_current_model_phi0_V`, `surface_current_model_phi_m_V` | 解かれた表面電位と極小電位 |
 | `surface_current_model_upstream_negative_band_V` | 上流に接する $E^2<0$ の電位幅 [V]。電子の drift がある A/C の根を `sheath.zhao.upstream_band_tolerance` または `sheath.zhao.upstream_field_floor_v_m` で受理したときだけ 0 より大きい |
 | `surface_current_model_upstream_field_deficit_V_m` | その帯の内側の場の不足 $\sqrt{-\min E^2}$ [V/m]。上流プラズマが供給しなければならない外部の場で、`sheath.zhao.upstream_field_floor_v_m` と比べる |
-| `surface_current_model_ambient_electron_density_m3` | 解かれた上流電子 Maxwellian の密度。z-high の電子流入はこの密度で注入する |
+| `surface_current_model_ambient_electron_density_m3` | 解かれた上流電子 Maxwellian の密度。z-high の電子流入はこの密度で注入する。固定入射モデルでは設定の電子密度 |
 | `surface_current_model_electron_current_density_A_m2`, `surface_current_model_ion_current_density_A_m2` | signed electron / ion 電流密度 |
 | `surface_current_model_pe_emission_current_density_A_m2`, `surface_current_model_pe_escape_current_density_A_m2`, `surface_current_model_pe_return_current_density_A_m2` | signed PE 電流密度。emission と escape は正、return は負 |
 | `surface_current_model_pe_escape_particle_current_A` | 外向き PE 粒子が運ぶ signed 電流なので負 |
 | `surface_current_model_net_current_density_A_m2` | 全 channel の表面正味電流密度。外部根の定常条件の残差で、0 に近い |
 | `surface_current_model_electron_inflow_access_potential_V`, `surface_current_model_electron_inflow_face` | electron inflow の access potential と face。reservoir は上流の 0 V |
-| `surface_current_model_pe_outflow_barrier_potential_V`, `surface_current_model_pe_outflow_barrier_face` | PE outflow barrier の電位と face。PE inactive では 0 |
+| `surface_current_model_pe_outflow_barrier_potential_V`, `surface_current_model_pe_outflow_barrier_face` | PE outflow barrier の電位と face。PE inactive では 0。固定入射モデルの `B_out`・`B_nw` では準中性接合点の帯の電位で、access potential と違う |
 
 face 番号は `1..6 = x_low, x_high, y_low, y_high, z_low, z_high` です。
 
@@ -217,11 +219,11 @@ face 番号は `1..6 = x_low, x_high, y_low, y_high, z_low, z_high` です。
 
 | 項目 | `matching_plane_history.csv` の契約 |
 | --- | --- |
-| 生成条件 | `output.enabled=true`、`output.history.stride_batches>0`、`sheath.closure="zero_current"`、`outflow_refresh_batches>0` |
+| 生成条件 | `output.enabled=true`、`output.history.stride_batches>0`、`sheath.closure="zero_current"` または `"fixed_reservoir"`、`outflow_refresh_batches>0` |
 | 1 行 | 先頭の `batch`, `simulated_time_s` と下表の 19 状態列。全体で 21 列 |
 | 時刻 | その batch の電荷 commit と外部根の更新を終えた後の状態。次の batch はこの外部根を使う |
 | Python | `result.matching_plane_history`。最後の状態は `result.receipts.matching_plane_state` |
-| 再開 | CSV 自体は使わない。最後の状態を `summary.txt` に保存し、再開時は放出源（スペクトル）から外部根を再構成する |
+| 再開 | CSV 自体は使わない。最後の状態を `summary.txt` に保存し、再開時は放出源（スペクトル）から外部根を再構成する。固定入射モデルは `matching_plane_branch` の枝から解き直す |
 
 | `summary.txt` の receipt | `matching_plane_history.csv` の列 | 意味 |
 | --- | --- | --- |
@@ -230,16 +232,17 @@ face 番号は `1..6 = x_low, x_high, y_low, y_high, z_low, z_high` です。
 | `matching_plane_top_cell_mean_V_m` | `E_top_cell_mean_V_m` | 零モードの $E_\mathrm{bottom}+Q/(\epsilon_0A)$ [V/m]。一様外部 E0 は別に加算 |
 | `matching_plane_phi_V` | `phi_H_V` | 外部根の壁電位 $\phi_0$。z-high 面平均電位の基準 |
 | `matching_plane_electron_inward_flux_m2_s`, `matching_plane_ion_inward_flux_m2_s` | `electron_inward_flux_m2_s`, `ion_inward_flux_m2_s` | 外部根の electron / ion 吸収 target の数束 |
-| `matching_plane_electron_access_potential_V`, `matching_plane_photoelectron_barrier_potential_V` | `electron_access_potential_V`, `photoelectron_barrier_potential_V` | Type A では $\phi_m$、Type B / C では 0 |
+| `matching_plane_electron_access_potential_V`, `matching_plane_photoelectron_barrier_potential_V` | `electron_access_potential_V`, `photoelectron_barrier_potential_V` | 流入の経路の最低電位と、外向き電子を反射させる電位。Zhao の Type A では共に $\phi_m$、Type B / C では 0。固定入射モデルの access は `A`・`B_out` の谷（他は 0）、barrier は `B_out`・`B_nw` では帯の電位 |
 | `matching_plane_ion_access_potential_V` | `ion_access_potential_V` | 常に 0 |
-| `matching_plane_photoelectron_outward_flux_m2_s`, `matching_plane_photoelectron_mean_normal_energy_eV` | `photoelectron_outward_flux_m2_s`, `photoelectron_mean_normal_energy_eV` | 外部根の放出源の束と平均法線エネルギー。初期根では表面放出、更新後は窓の観測流出 |
-| `matching_plane_photoelectron_spectrum_m2_s` | `matching_plane_spectrum_history.csv` | 外部根の放出源の法線運動エネルギー別の束。145 個の値を空白区切りで 1 行に書く。全て 0 なら放出源は表面放出の半 Maxwell 分布（初期根）、正の値があれば合計が `matching_plane_photoelectron_outward_flux_m2_s` に等しい |
+| `matching_plane_photoelectron_outward_flux_m2_s`, `matching_plane_photoelectron_mean_normal_energy_eV` | `photoelectron_outward_flux_m2_s`, `photoelectron_mean_normal_energy_eV` | 外部根の放出源の束と平均法線エネルギー。初期根では Zhao モデルは表面放出、固定入射モデルは表面から解いた解で z-high を上向きに横切る電子。更新後は窓の観測流出 |
+| `matching_plane_photoelectron_spectrum_m2_s` | `matching_plane_spectrum_history.csv` | 外部根の放出源の法線運動エネルギー別の束。145 個の値を空白区切りで 1 行に書く。全て 0 なら放出源は初期根のもの（束と平均だけを書く）、正の値があれば合計が `matching_plane_photoelectron_outward_flux_m2_s` に等しい |
 | `matching_plane_electron_outward_flux_m2_s`, `matching_plane_ion_outward_flux_m2_s` | `electron_outward_flux_m2_s`, `ion_outward_flux_m2_s` | 電子: `sheath.coupling.include_reflected_electrons` で外部源に含めた、反射して z-high を抜けた上流電子の窓の束（含めなければ 0）。イオン: 使わないため 0 |
-| `matching_plane_photoelectron_return_flux_m2_s`, `matching_plane_photoelectron_escape_flux_m2_s` | `photoelectron_return_flux_m2_s`, `photoelectron_escape_flux_m2_s` | 放出源を外部根の障壁で分けた return / escape |
+| `matching_plane_photoelectron_return_flux_m2_s`, `matching_plane_photoelectron_escape_flux_m2_s` | `photoelectron_return_flux_m2_s`, `photoelectron_escape_flux_m2_s` | 放出源を外部根の障壁で分けた return / escape。固定入射モデルの escape は上端面から除く分（脱出と置き換え） |
 | `matching_plane_secondary_share` | `secondary_share` | そのバッチで追跡した SEE の脱出に充てた外部根の脱出束の割合。SEE なしなら 0、PE なしなら 1 |
 | `secondary_budget_residual_a_m2` | `secondary_budget_residual_a_m2` | 表面収支に組み込めなかった SEE の帯電電流 [A/m²]。PE ありなら SEE の脱出が外部根の脱出電流を超えた分、PE なしなら SEE が放出されなかったバッチの外部根の脱出電流。通常 0 |
 | `matching_plane_iterations` | `iterations` | 採用した外部根の数。初期根を 1 と数える |
 | `matching_plane_residual` | `residual` | 直前の更新での放出源の最大相対変化。弱連成の固定点に近づくと小さくなる |
+| `matching_plane_branch` | なし | 現在の外部根の枝（Zhao は `A` / `B` / `C`、固定入射モデルは閉じ方の枝）。固定入射モデルの再開に必要で、無い checkpoint からは再開しない |
 
 Python の `MatchingPlaneState` では `top_sheath_field_v_m` と `top_cell_mean_field_v_m` で法線場を読みます。
 旧出力で未記録なら `None` です。

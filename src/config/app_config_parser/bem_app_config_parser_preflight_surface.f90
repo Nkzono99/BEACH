@@ -8,18 +8,21 @@ submodule(bem_app_config_parser) bem_app_config_parser_preflight_surface
   implicit none
 contains
 
-  !> 表面電流モデルの設定を、値域、モデルの選択と組合せ、Zhao のモデル入力、種の役割、流入境界、種の物理条件、
+  !> 表面電流モデルの設定を、値域、モデルの選択と組合せ、外部シースのモデル入力、種の役割、流入境界、種の物理条件、
   !! 壁電位 gauge と外部根の更新条件の順に検査する。`none` では値域と選択だけを見て戻る。
+  !! Zhao モデルと固定入射モデルは、上流電子・イオン・放出電子の役割と z-high の写像を共有する。
   module procedure validate_surface_current_model_config
   integer :: electron_idx, ion_idx, photo_idx
-  logical :: photoelectron_active, secondary_active
+  logical :: photoelectron_active, secondary_active, fixed_reservoir
 
   call validate_surface_current_ranges(cfg)
-  if (.not. zhao_closure_selected(cfg)) return
+  if (.not. outer_sheath_selected(cfg)) return
+  fixed_reservoir = trim(lower_ascii(cfg%surface_current%model)) == 'fixed_reservoir'
   call validate_zhao_model_inputs(cfg, photoelectron_active, secondary_active)
+  if (fixed_reservoir) call validate_fixed_reservoir_inputs(cfg, photoelectron_active)
   call resolve_zhao_species_roles(cfg, photoelectron_active, secondary_active, electron_idx, ion_idx, photo_idx)
   call validate_zhao_inflow_boundaries(cfg, photoelectron_active, electron_idx, ion_idx, photo_idx)
-  call validate_zhao_species_physics(cfg, photoelectron_active, electron_idx, ion_idx, photo_idx)
+  call validate_zhao_species_physics(cfg, photoelectron_active, fixed_reservoir, electron_idx, ion_idx, photo_idx)
   if (photoelectron_active) call warn_photoelectron_source_mismatch(cfg, photo_idx)
   call validate_zhao_wall_gauge_config(cfg, periodic2_split_explicit)
   if (cfg%surface_current%outflow_refresh_batches > 0_i32 .and. &
@@ -33,26 +36,34 @@ contains
   end if
   end procedure validate_surface_current_model_config
 
-  !> 下端境界モデルとの組合せと sheath.closure の値を検査し、Zhao の zero-current closure を選んだかを返す。
-  !! `none` では Zhao 専用の設定が既定値のままであることを確かめる。
-  logical function zhao_closure_selected(cfg) result(selected)
+  !> 下端境界モデルとの組合せと sheath.closure の値を検査し、外部シースの closure（Zhao モデルまたは固定入射モデル）を
+  !! 選んだかを返す。選ばなかったモデル専用の設定は既定値のままであることを確かめる。
+  logical function outer_sheath_selected(cfg) result(selected)
     type(app_config), intent(in) :: cfg
+    character(len=:), allocatable :: model
+    logical :: zhao_settings, fixed_settings
 
-    if (trim(cfg%periodic2%lower_boundary_model) == 'e_top_from_sheath' .and. &
-        trim(lower_ascii(cfg%surface_current%model)) /= 'zhao_stationary') then
-      call stop_config_error('e_top_from_sheath requires zhao_stationary (sheath.closure="zero_current").')
+    model = trim(lower_ascii(cfg%surface_current%model))
+    if (trim(cfg%periodic2%lower_boundary_model) == 'e_top_from_sheath' .and. .not. outer_sheath_model(model)) then
+      call stop_config_error('e_top_from_sheath requires sheath.closure="zero_current" or "fixed_reservoir".')
     end if
-    if (trim(lower_ascii(cfg%surface_current%model)) == 'zhao_stationary' .and. &
-        cfg%periodic2%upper_fourier_switch == 'off') then
-      write (error_unit, '(a)') 'WARNING: zhao_stationary with upper Fourier switch off may retain k/=0 errors near H.'
+    if (outer_sheath_model(model) .and. cfg%periodic2%upper_fourier_switch == 'off') then
+      write (error_unit, '(a)') 'WARNING: an outer sheath closure with upper Fourier switch off may retain k/=0 errors near H.'
     end if
-    select case (trim(lower_ascii(cfg%surface_current%model)))
+    zhao_settings = trim(lower_ascii(cfg%surface_current%zhao_branch)) /= 'auto' .or. &
+                    cfg%surface_current%zhao_upstream_band_tolerance /= 0.0_dp .or. &
+                    cfg%surface_current%zhao_upstream_field_floor_v_m /= 0.0_dp .or. &
+                    cfg%surface_current%zhao_ion_pressure_factor /= 1.0_dp
+    fixed_settings = len_trim(cfg%surface_current%fixed_reservoir_closure) > 0 .or. &
+                     cfg%surface_current%fixed_reservoir_height_m /= 0.0_dp .or. &
+                     trim(cfg%surface_current%fixed_reservoir_branch) /= 'auto'
+    select case (model)
     case ('none')
       if (cfg%surface_current%outflow_refresh_batches /= 0_i32) then
-        error stop 'sheath.coupling.outflow_refresh_batches requires sheath.closure="zero_current".'
+        error stop 'sheath.coupling.outflow_refresh_batches requires sheath.closure="zero_current" or "fixed_reservoir".'
       end if
       if (cfg%surface_current%has_include_reflected_electrons) then
-        error stop 'sheath.coupling.include_reflected_electrons requires sheath.closure="zero_current".'
+        error stop 'sheath.coupling.include_reflected_electrons requires sheath.closure="zero_current" or "fixed_reservoir".'
       end if
       if (cfg%surface_current%zhao_upstream_band_tolerance /= 0.0_dp) then
         error stop 'sheath.zhao.upstream_band_tolerance requires sheath.closure="zero_current".'
@@ -63,14 +74,59 @@ contains
       if (cfg%surface_current%zhao_ion_pressure_factor /= 1.0_dp) then
         error stop 'sheath.zhao.ion_pressure_factor requires sheath.closure="zero_current".'
       end if
+      if (fixed_settings) error stop 'sheath.fixed_reservoir requires sheath.closure="fixed_reservoir".'
       selected = .false.
       return
     case ('zhao_stationary')
+      if (fixed_settings) error stop 'sheath.fixed_reservoir requires sheath.closure="fixed_reservoir".'
+      selected = .true.
+    case ('fixed_reservoir')
+      if (zhao_settings) error stop 'sheath.zhao requires sheath.closure="zero_current".'
       selected = .true.
     case default
-      error stop 'sheath.closure must be "none" or "zero_current".'
+      error stop 'sheath.closure must be "none", "zero_current" or "fixed_reservoir".'
     end select
-  end function zhao_closure_selected
+  end function outer_sheath_selected
+
+  !> 固定入射モデルの閉じ方・高さ・枝を検査する。求解には正の放出源が要るので光電子を必須とする。
+  subroutine validate_fixed_reservoir_inputs(cfg, photoelectron_active)
+    type(app_config), intent(in) :: cfg
+    logical, intent(in) :: photoelectron_active
+    character(len=:), allocatable :: branch
+
+    if (.not. photoelectron_active) then
+      error stop 'sheath.closure="fixed_reservoir" requires photoelectrons (sheath.photoelectrons.source_scale > 0): '// &
+        'the fixed-reservoir solver needs a positive emitted source.'
+    end if
+    branch = trim(cfg%surface_current%fixed_reservoir_branch)
+    select case (trim(cfg%surface_current%fixed_reservoir_closure))
+    case ('finite_column')
+      if (.not. ieee_is_finite(cfg%surface_current%fixed_reservoir_height_m) .or. &
+          cfg%surface_current%fixed_reservoir_height_m <= 0.0_dp) then
+        error stop 'sheath.fixed_reservoir.closure="finite_column" requires a finite sheath.fixed_reservoir.height_m > 0.'
+      end if
+      select case (branch)
+      case ('auto', 'a', 'b', 'c')
+        continue
+      case default
+        error stop 'sheath.fixed_reservoir.branch must be "auto", "a", "b" or "c" for closure="finite_column".'
+      end select
+    case ('presheath')
+      if (cfg%surface_current%fixed_reservoir_height_m /= 0.0_dp) then
+        error stop 'sheath.fixed_reservoir.height_m applies only to closure="finite_column".'
+      end if
+      select case (branch)
+      case ('auto', 'a', 'b_out', 'b_nw', 'c')
+        continue
+      case default
+        error stop 'sheath.fixed_reservoir.branch must be "auto", "a", "b_out", "b_nw" or "c" for closure="presheath".'
+      end select
+    case ('')
+      error stop 'sheath.closure="fixed_reservoir" requires sheath.fixed_reservoir.closure ("finite_column" or "presheath").'
+    case default
+      error stop 'sheath.fixed_reservoir.closure must be "finite_column" or "presheath".'
+    end select
+  end subroutine validate_fixed_reservoir_inputs
 
   !> モデルによらない表面電流設定の値域を検査する。
   subroutine validate_surface_current_ranges(cfg)
@@ -99,10 +155,10 @@ contains
     logical, intent(out) :: photoelectron_active, secondary_active
 
     if (any(cfg%sim%b0 /= 0.0_dp)) then
-      error stop 'sheath.closure="zero_current" requires fields.external.magnetic_t=[0,0,0] for its unmagnetized sheath closure.'
+      error stop 'The outer sheath closure requires fields.external.magnetic_t=[0,0,0] for its unmagnetized sheath.'
     end if
     if (cfg%boundary_contract%inflow_map /= external_inflow_none) then
-      error stop 'Zhao kinetic inflow cannot be combined with the generic reservoir potential model.'
+      error stop 'The outer sheath kinetic inflow cannot be combined with the generic reservoir potential model.'
     end if
     if (.not. ieee_is_finite(cfg%surface_current%photoelectron_source_scale) .or. &
         cfg%surface_current%photoelectron_source_scale < 0.0_dp) then
@@ -127,7 +183,7 @@ contains
     else if (len_trim(cfg%surface_current%photoelectron_species) > 0 .or. &
              cfg%surface_current%solar_elevation_deg /= 0.0_dp .or. &
              cfg%surface_current%photoelectron_ref_density_m3 /= 0.0_dp) then
-      error stop 'sheath.photoelectrons.source_scale=0 requires omitting all photoelectron-specific Zhao settings.'
+      error stop 'sheath.photoelectrons.source_scale=0 requires omitting all photoelectron-specific sheath settings.'
     end if
     if (.not. cfg%surface_current%has_reference_area_m2 .and. &
         (.not. cfg%sim%use_box .or. any(cfg%sim%box_max(1:2) <= cfg%sim%box_min(1:2)))) then
@@ -157,26 +213,26 @@ contains
     if (photoelectron_active) call validate_automatic_current_species(cfg, photo_idx, 'photoelectron')
     if (cfg%particle_species(electron_idx)%q_particle >= 0.0_dp .or. &
         cfg%particle_species(ion_idx)%q_particle <= 0.0_dp) then
-      error stop 'Zhao current species must be negative electron and positive ion.'
+      error stop 'sheath current species must be negative electron and positive ion.'
     end if
     if (abs(abs(cfg%particle_species(electron_idx)%q_particle) - qe) > 1.0e-6_dp*qe .or. &
         abs(abs(cfg%particle_species(ion_idx)%q_particle) - qe) > 1.0e-6_dp*qe) then
-      error stop 'Zhao stationary current model currently requires singly charged electron and ion species.'
+      error stop 'The outer sheath closure currently requires singly charged electron and ion species.'
     end if
     if (photoelectron_active) then
       if (cfg%particle_species(photo_idx)%q_particle >= 0.0_dp) then
-        error stop 'Zhao photoelectron species must have negative charge.'
+        error stop 'sheath photoelectron species must have negative charge.'
       end if
       if (abs(abs(cfg%particle_species(photo_idx)%q_particle) - qe) > 1.0e-6_dp*qe) then
-        error stop 'Zhao stationary current model currently requires singly charged photoelectrons.'
+        error stop 'The outer sheath closure currently requires singly charged photoelectrons.'
       end if
       if (abs(cfg%particle_species(photo_idx)%m_particle - cfg%particle_species(electron_idx)%m_particle) > &
           1.0e-6_dp*cfg%particle_species(electron_idx)%m_particle) then
-        error stop 'Zhao stationary current model requires matching ambient-electron and photoelectron masses.'
+        error stop 'The outer sheath closure requires matching ambient-electron and photoelectron masses.'
       end if
       if (trim(cfg%particle_species(photo_idx)%source_mode) /= 'photo_raycast' .or. &
           .not. cfg%particle_species(photo_idx)%deposit_opposite_charge_on_emit) then
-        error stop 'Zhao photoelectron current requires photo_raycast with opposite-charge emission deposit.'
+        error stop 'sheath photoelectron current requires photo_raycast with opposite-charge emission deposit.'
       end if
     end if
     if (secondary_active) then
@@ -185,13 +241,13 @@ contains
           abs(cfg%particle_species(secondary_idx)%q_particle + qe) > 1.0e-6_dp*qe .or. &
           abs(cfg%particle_species(secondary_idx)%m_particle - cfg%particle_species(electron_idx)%m_particle) > &
           1.0e-6_dp*cfg%particle_species(electron_idx)%m_particle) then
-        call stop_config_error('Zhao secondary_electron requires a secondary_emission species '// &
+        call stop_config_error('sheath secondary_electron requires a secondary_emission species '// &
                                'with charge -e and ambient electron mass.')
       end if
       call resolve_particle_boundaries(cfg%sim, cfg%particle_boundary_low, cfg%particle_boundary_high, &
                                        cfg%particle_species(secondary_idx), effective_boundary_low, effective_boundary_high)
       if (effective_boundary_high(3) /= bc_open) then
-        call stop_config_error('Zhao secondary-electron kinetic closure requires an open z-high particle boundary.')
+        call stop_config_error('sheath secondary-electron kinetic closure requires an open z-high particle boundary.')
       end if
     end if
   end subroutine resolve_zhao_species_roles
@@ -206,11 +262,11 @@ contains
     ! 壁・法線の実行時表現は bem_irradiation_cell_contract。ここは製品の接続面を制限する preflight 規則。
     if (.not. is_z_high_reservoir(cfg%particle_species(electron_idx)) .or. &
         .not. is_z_high_reservoir(cfg%particle_species(ion_idx))) then
-      error stop 'Zhao ambient electron and ion species require z-high reservoir inflow.'
+      error stop 'sheath ambient electron and ion species require z-high reservoir inflow.'
     end if
     if (photoelectron_active) then
       if (trim(lower_ascii(cfg%particle_species(photo_idx)%inject_face)) /= 'z_high') then
-        error stop species_config_path(photo_idx)//'.source.inject_face must be "z_high" for Zhao photoelectrons.'
+        error stop species_config_path(photo_idx)//'.source.inject_face must be "z_high" for sheath photoelectrons.'
       end if
     end if
     call resolve_particle_boundaries( &
@@ -218,14 +274,14 @@ contains
       effective_boundary_low, effective_boundary_high &
       )
     if (effective_boundary_high(3) /= bc_open) then
-      error stop 'Zhao ambient-electron kinetic closure requires an open z-high particle boundary.'
+      error stop 'sheath ambient-electron kinetic closure requires an open z-high particle boundary.'
     end if
     call resolve_particle_boundaries( &
       cfg%sim, cfg%particle_boundary_low, cfg%particle_boundary_high, cfg%particle_species(ion_idx), &
       effective_boundary_low, effective_boundary_high &
       )
     if (effective_boundary_high(3) /= bc_open) then
-      error stop 'Zhao ion kinetic closure requires an open z-high particle boundary.'
+      error stop 'sheath ion kinetic closure requires an open z-high particle boundary.'
     end if
     if (photoelectron_active) then
       call resolve_particle_boundaries( &
@@ -233,40 +289,53 @@ contains
         effective_boundary_low, effective_boundary_high &
         )
       if (effective_boundary_high(3) /= bc_open) then
-        error stop 'Zhao photoelectron kinetic closure requires an open z-high particle boundary.'
+        error stop 'sheath photoelectron kinetic closure requires an open z-high particle boundary.'
       end if
     end if
   end subroutine validate_zhao_inflow_boundaries
 
   !> 流入ドリフト・密度・温度とイオン入口の超音速条件を検査する。
-  subroutine validate_zhao_species_physics(cfg, photoelectron_active, electron_idx, ion_idx, photo_idx)
+  subroutine validate_zhao_species_physics(cfg, photoelectron_active, fixed_reservoir, electron_idx, ion_idx, photo_idx)
     type(app_config), intent(in) :: cfg
-    logical, intent(in) :: photoelectron_active
+    logical, intent(in) :: photoelectron_active, fixed_reservoir
     integer, intent(in) :: electron_idx, ion_idx, photo_idx
     real(dp) :: electron_temperature, ion_temperature, ion_entry_energy_ev, ion_pressure_energy_ev
 
     if (-cfg%particle_species(electron_idx)%drift_velocity(3) < 0.0_dp .or. &
         -cfg%particle_species(ion_idx)%drift_velocity(3) <= 0.0_dp) then
-      error stop 'Zhao ambient species require nonnegative electron and positive ion inward drift at z-high.'
+      error stop 'sheath ambient species require nonnegative electron and positive ion inward drift at z-high.'
     end if
     if (cfg%particle_species(ion_idx)%number_density_m3 <= 0.0_dp) then
-      error stop 'Zhao ion species requires a positive number density.'
+      error stop 'sheath ion species requires a positive number density.'
     end if
-    ! 電子とイオンのnumber densityは同じ無限遠の太陽風密度を表す。注入する電子の密度は外部根が決める。
-    if (abs(cfg%particle_species(electron_idx)%number_density_m3 - &
-            cfg%particle_species(ion_idx)%number_density_m3) > &
-        1.0e-9_dp*cfg%particle_species(ion_idx)%number_density_m3) then
+    if (fixed_reservoir) then
+      ! 固定入射モデルは電子の密度をそのまま遠方の電子分布に使う。外側領域付きの閉じ方は遠方の準中性を要る
+      ! （sheath-model の許容差は相対 1e-10）。有限箱の上端は非中性でもよい。
+      if (cfg%particle_species(electron_idx)%number_density_m3 <= 0.0_dp) then
+        error stop 'sheath.closure="fixed_reservoir" requires a positive electron number density.'
+      end if
+      if (trim(cfg%surface_current%fixed_reservoir_closure) == 'presheath' .and. &
+          abs(cfg%particle_species(electron_idx)%number_density_m3 - &
+              cfg%particle_species(ion_idx)%number_density_m3) > &
+          1.0e-10_dp*cfg%particle_species(ion_idx)%number_density_m3) then
+        error stop 'sheath.fixed_reservoir.closure="presheath" requires equal electron and ion number densities '// &
+          '(a quasi-neutral far reservoir).'
+      end if
+    else if (abs(cfg%particle_species(electron_idx)%number_density_m3 - &
+                 cfg%particle_species(ion_idx)%number_density_m3) > &
+             1.0e-9_dp*cfg%particle_species(ion_idx)%number_density_m3) then
+      ! 電子とイオンのnumber densityは同じ無限遠の太陽風密度を表す。注入する電子の密度は外部根が決める。
       error stop 'Zhao ambient electron and ion species must share the solar-wind number density; '// &
         'the injected electron reservoir density is derived from the Zhao root.'
     end if
     electron_temperature = cfg%particle_species(electron_idx)%temperature_k
     ion_temperature = cfg%particle_species(ion_idx)%temperature_k
     if (electron_temperature <= 0.0_dp) then
-      error stop 'Zhao electron temperature must be positive.'
+      error stop 'sheath electron temperature must be positive.'
     end if
     if (photoelectron_active) then
       if (cfg%particle_species(photo_idx)%temperature_k <= 0.0_dp) then
-        error stop 'Zhao photoelectron temperature must be positive.'
+        error stop 'sheath photoelectron temperature must be positive.'
       end if
     end if
     ! 外部根のイオン流体 (Sana & Mishra 2026) は、入口が音速より速い場合だけ上流へ接続する。
@@ -274,10 +343,10 @@ contains
                           cfg%particle_species(ion_idx)%drift_velocity(3)**2/qe
     ion_pressure_energy_ev = cfg%surface_current%zhao_ion_pressure_factor*ion_temperature*k_boltzmann/qe
     if (.not. ieee_is_finite(ion_temperature) .or. ion_temperature < 0.0_dp) then
-      error stop 'Zhao ion temperature must be finite and nonnegative.'
+      error stop 'sheath ion temperature must be finite and nonnegative.'
     end if
     if (.not. (2.0_dp*ion_entry_energy_ev > ion_pressure_energy_ev)) then
-      error stop 'Zhao ion entry must be supersonic: m_i u_z^2/e must exceed sheath.zhao.ion_pressure_factor*T_i.'
+      error stop 'sheath ion entry must be supersonic: m_i u_z^2/e must exceed sheath.zhao.ion_pressure_factor*T_i.'
     end if
   end subroutine validate_zhao_species_physics
 
@@ -309,7 +378,7 @@ contains
       write (error_unit, '(a,es12.4,a,es12.4,a)') &
         'WARNING: photo_raycast surface emission ', surface_current, &
         ' A/m^2 ('//species_config_path(photo_idx)// &
-        '.source.emit_current_density_a_m2 x sin of the ray elevation) differs from the outer Zhao photoelectron source ', &
+        '.source.emit_current_density_a_m2 x sin of the ray elevation) differs from the outer sheath photoelectron source ', &
         outer_current, ' A/m^2 (e s n_ref sin(alpha) v_th/(2 sqrt(pi))); the fixed_current emission scale absorbs '// &
         'the difference, so set '//species_config_path(photo_idx)// &
         '.source.emit_current_density_a_m2 to the normal-incidence value and the ray to the solar elevation.'
@@ -330,7 +399,7 @@ contains
   subroutine validate_zhao_wall_gauge_config(cfg, periodic2_split_explicit)
     type(app_config), intent(in) :: cfg
     logical, intent(in) :: periodic2_split_explicit
-    character(len=*), parameter :: prefix = 'sheath.closure="zero_current" '
+    character(len=*), parameter :: prefix = 'The outer sheath closure '
     character(len=*), parameter :: reason = &
                                    ' The z-high mean potential is tied to the outer wall potential phi0 '// &
                                    'through the periodic zero mode.'

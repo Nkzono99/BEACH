@@ -105,6 +105,12 @@ contains
       reader_path = 'surface_current_model.model'
     case ('sheath.zhao.branch')
       reader_path = 'surface_current_model.zhao_branch'
+    case ('sheath.fixed_reservoir.closure')
+      reader_path = 'surface_current_model.fixed_reservoir_closure'
+    case ('sheath.fixed_reservoir.height_m')
+      reader_path = 'surface_current_model.fixed_reservoir_height_m'
+    case ('sheath.fixed_reservoir.branch')
+      reader_path = 'surface_current_model.fixed_reservoir_branch'
     case ('sheath.species.electron')
       reader_path = 'surface_current_model.electron_species'
     case ('sheath.species.ion')
@@ -317,6 +323,8 @@ contains
     case ('sheath')
       known = .true.
     case ('sheath.coupling')
+      known = .true.
+    case ('sheath.fixed_reservoir')
       known = .true.
     case ('sheath.photoelectrons')
       known = .true.

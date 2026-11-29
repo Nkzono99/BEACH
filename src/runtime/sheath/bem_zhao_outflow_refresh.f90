@@ -1,9 +1,10 @@
-!> zhao_stationary の外部シース源を、matching plane で観測した PE 流出から定期的に解き直す弱連成。
+!> 外部シース（zhao_stationary の Zhao モデル、fixed_reservoir の固定入射モデル）の放出源を、matching plane で
+!! 観測した電子流出から定期的に解き直す弱連成。
 !!
 !! 周期セルは Debye 長よりはるかに小さいため、外部の 1-D シースから見ると一様な壁であり、
 !! その壁が外部へ出す PE は H を外向きに通過した流出だけである。表面放出は設定値のまま保ち、
 !! `outflow_refresh_batches` 個の accepted batch で数えた H 外向きの法線運動エネルギーのスペクトルを
-!! 外部 Zhao の bin 放出源へ与えて零電流根を解き直す。セル内の加速や電位極小で H のスペクトルは
+!! 外部モデルの bin 放出源へ与えて零電流根を解き直す。セル内の加速や電位極小で H のスペクトルは
 !! 表面放出の半 Maxwell 分布から変形するため、平均だけの半 Maxwell 分布へは縮約しない。
 !! 総電荷は毎 batch の固定電流 target が浮遊条件へ拘束する。
 module bem_zhao_outflow_refresh
@@ -19,8 +20,9 @@ module bem_zhao_outflow_refresh
   use bem_surface_closure_contract, only: surface_closure_contract_type, species_closure_mode
   use bem_runtime_modes, only: closure_mode_escape_partner
   use bem_surface_current_model, only: surface_current_model_result_type, evaluate_surface_current_model, &
-                                       solve_zhao_outflow_closure, refresh_zhao_outflow_closure
-  use sheath_model, only: sheath_matching_iteration
+                                       solve_zhao_outflow_closure, refresh_zhao_outflow_closure, &
+                                       solve_fixed_outflow_closure, refresh_fixed_outflow_closure
+  use sheath_model, only: sheath_matching_iteration, fixed_reservoir_matching_iteration
   use bem_mpi, only: mpi_context, mpi_is_root, mpi_allreduce_sum_real_dp_array
   use bem_outflow_spectrum, only: outflow_spectrum_bins
   implicit none
@@ -29,6 +31,8 @@ module bem_zhao_outflow_refresh
   type, public :: zhao_outflow_refresh_type
     private
     logical :: active = .false.
+    !> 固定入射モデル（fixed_reservoir）なら真、Zhao モデルなら偽。
+    logical :: fixed_reservoir = .false.
     integer(i32) :: refresh_batches = 0_i32
     integer(i32) :: window_batches = 0_i32
     integer(i32) :: photo_idx = 0_i32
@@ -47,8 +51,9 @@ module bem_zhao_outflow_refresh
     real(dp) :: window_spectrum(outflow_spectrum_bins, 3) = 0.0_dp
     type(irradiation_cell_contract_type) :: cell
     type(surface_current_model_result_type) :: state
-    !> 外部根と、その放出源。更新は前回の根を初期値にする。
+    !> 外部根と、その放出源。更新は前回の根を初期値にする。使うのはモデルに応じてどちらか一方。
     type(sheath_matching_iteration) :: outer
+    type(fixed_reservoir_matching_iteration) :: fixed_outer
   contains
     procedure :: initialize
     procedure :: is_active
@@ -57,8 +62,10 @@ module bem_zhao_outflow_refresh
 
 contains
 
-  !> 新規 run では設定の表面放出を外部源とする静的根から始め、再開では保存した外部源で根を再構成する。
-  subroutine initialize(self, app, mesh, receipt, surface_closure, cell)
+  !> 新規 run では設定の表面放出から解いた初期根から始め、再開では保存した外部源で根を再構成する。固定入射モデルの
+  !! 外部根をまだ更新していない checkpoint は、新規 run と同じ初期根（表面から解いた解を面で評価した状態）から始める。
+  !! 呼出し側が同じ設定の初期根（initial_model と、モデルに応じた外部解）を解き済みなら、解き直さずに使う。
+  subroutine initialize(self, app, mesh, receipt, surface_closure, cell, initial_model, initial_outer, initial_fixed_outer)
     class(zhao_outflow_refresh_type), intent(out) :: self
     type(app_config), intent(in) :: app
     type(mesh_type), intent(in) :: mesh
@@ -66,11 +73,15 @@ contains
     type(matching_plane_stats), intent(inout) :: receipt
     type(surface_closure_contract_type), intent(inout) :: surface_closure
     type(irradiation_cell_contract_type), intent(in), optional :: cell
+    type(surface_current_model_result_type), intent(in), optional :: initial_model
+    type(sheath_matching_iteration), intent(in), optional :: initial_outer
+    type(fixed_reservoir_matching_iteration), intent(in), optional :: initial_fixed_outer
     integer(i32) :: status
     character(len=256) :: message
     logical :: success
 
-    self%active = trim(lower_ascii(app%surface_current%model)) == 'zhao_stationary' .and. &
+    self%fixed_reservoir = trim(lower_ascii(app%surface_current%model)) == 'fixed_reservoir'
+    self%active = (trim(lower_ascii(app%surface_current%model)) == 'zhao_stationary' .or. self%fixed_reservoir) .and. &
                   app%surface_current%outflow_refresh_batches > 0_i32
     if (.not. self%active) then
       ! 外部根を更新しない run は、checkpoint に残る外部状態を引き継がない。
@@ -85,7 +96,24 @@ contains
     end if
     self%refresh_batches = app%surface_current%outflow_refresh_batches
 
-    if (receipt%state_valid) then
+    if (receipt%state_valid .and. self%fixed_reservoir .and. any(receipt%photoelectron_spectrum_m2_s > 0.0_dp)) then
+      ! 更新後の外部源は観測スペクトル。符号から枝を決められない（A と B_out はどちらも谷を持つ）ので、保存した枝から
+      ! 解き直す。
+      if (len_trim(receipt%outer_branch) == 0) then
+        error stop 'fixed_reservoir outflow refresh checkpoint has no matching_plane_branch.'
+      end if
+      call solve_fixed_outflow_closure( &
+        app, receipt%photoelectron_outward_flux_m2_s, receipt%photoelectron_mean_normal_energy_ev, &
+        receipt%outer_branch, self%state, success, message, receipt%photoelectron_spectrum_m2_s, self%cell, &
+        self%fixed_outer &
+        )
+      if (.not. success) then
+        error stop 'fixed_reservoir outflow refresh could not reconstruct the checkpoint outer state: '//trim(message)
+      end if
+      self%accepted_solves = receipt%iterations
+      self%last_change = receipt%residual
+      self%reflected_flux_m2_s = receipt%electron_outward_flux_m2_s
+    else if (receipt%state_valid .and. .not. self%fixed_reservoir) then
       if (receipt%photoelectron_outward_flux_m2_s == 0.0_dp) then
         ! Before the first SEE-only refresh, the saved source is zero and the root is Type C.
         call evaluate_surface_current_model(app, self%state, self%cell, self%outer)
@@ -112,7 +140,14 @@ contains
       self%last_change = receipt%residual
       self%reflected_flux_m2_s = receipt%electron_outward_flux_m2_s
     else
-      call evaluate_surface_current_model(app, self%state, self%cell, self%outer)
+      if (present(initial_model)) then
+        self%state = initial_model
+        if (present(initial_outer)) self%outer = initial_outer
+        if (present(initial_fixed_outer)) self%fixed_outer = initial_fixed_outer
+      else
+        call evaluate_surface_current_model(app, self%state, self%cell, self%outer, self%fixed_outer, &
+                                            self%cell%wall_height_above_mesh(mesh))
+      end if
       self%accepted_solves = 1_i32
       self%last_change = 0.0_dp
     end if
@@ -157,7 +192,8 @@ contains
     real(dp) :: packed_values(3*(2 + outflow_spectrum_bins)), denominator, area
     integer :: group, idx
     real(dp) :: batch_values(2 + outflow_spectrum_bins, 3), outer_spectrum(outflow_spectrum_bins)
-    character(len=256) :: message
+    character(len=1024) :: message
+    character(len=:), allocatable :: label
     logical :: success
 
     refreshed = .false.
@@ -199,6 +235,8 @@ contains
         transmission = self%window_moments(1, 1)/self%window_moments(3, 1)
         photo_flux = transmission*self%state%photoelectron_emission_current_density_a_m2/qe
       end if
+      label = 'zhao'
+      if (self%fixed_reservoir) label = 'fixed_reservoir'
       outer_flux = photo_flux + secondary_flux + reflected_flux
       if (outer_flux > 0.0_dp) then
         outer_spectrum = 0.0_dp
@@ -216,9 +254,15 @@ contains
           outer_energy_ev = outer_energy_ev + reflected_flux*self%window_moments(2, 3)/(self%window_moments(1, 3)*qe)
         end if
         outer_energy_ev = outer_energy_ev/outer_flux
-        call refresh_zhao_outflow_closure( &
-          app, self%outer, outer_flux, outer_energy_ev, outer_spectrum, self%cell, trial, success, message &
-          )
+        if (self%fixed_reservoir) then
+          call refresh_fixed_outflow_closure( &
+            app, self%fixed_outer, outer_flux, outer_energy_ev, outer_spectrum, self%cell, trial, success, message &
+            )
+        else
+          call refresh_zhao_outflow_closure( &
+            app, self%outer, outer_flux, outer_energy_ev, outer_spectrum, self%cell, trial, success, message &
+            )
+        end if
         if (success) then
           denominator = self%state%outer_photoelectron_flux_m2_s
           if (denominator <= 0.0_dp) denominator = outer_flux
@@ -233,10 +277,14 @@ contains
           surface_closure = self%state%surface_closure_contract_type
           refreshed = .true.
           if (mpi_is_root(mpi_ctx)) then
-            write (output_unit, '(a,i0,a,a1,4(a,es13.5))', advance='no') &
-              'zhao outflow refresh: batch=', batch_idx, ' branch=', self%state%zhao_branch, &
+            write (output_unit, '(a,i0,a,a,4(a,es13.5))', advance='no') &
+              label//' outflow refresh: batch=', batch_idx, ' branch=', trim(self%state%outer_branch), &
               ' transmission=', transmission, ' mean_normal_energy_eV=', outer_energy_ev, &
               ' phi0_V=', self%state%phi0_v, ' relative_change=', self%last_change
+            if (self%fixed_reservoir) then
+              write (output_unit, '(a,es13.5)', advance='no') &
+                ' replaced_return_flux_m2_s=', self%state%outer_replaced_return_flux_m2_s
+            end if
             if (self%reflected_idx > 0_i32) then
               denominator = 0.0_dp
               if (self%window_moments(1, 3) > 0.0_dp) denominator = self%window_moments(2, 3)/(self%window_moments(1, 3)*qe)
@@ -248,14 +296,15 @@ contains
           end if
         else if (mpi_is_root(mpi_ctx)) then
           write (error_unit, '(a,i0,a,es24.16,a,es24.16,a)') &
-            'WARNING: zhao outflow refresh kept the previous outer state: batch=', batch_idx, &
+            'WARNING: '//label//' outflow refresh kept the previous outer state: batch=', batch_idx, &
             ', outer_flux_m2_s=', outer_flux, ', mean_normal_energy_eV=', outer_energy_ev, &
             ': '//trim(message)
           flush (error_unit)
         end if
       else if (mpi_is_root(mpi_ctx)) then
         write (error_unit, '(a,i0)') &
-          'WARNING: zhao outflow refresh observed no surface-electron outflow; kept the previous outer state: batch=', &
+          'WARNING: '//label//' outflow refresh observed no surface-electron outflow; kept the previous outer state: '// &
+          'batch=', &
           batch_idx
         flush (error_unit)
       end if
@@ -303,8 +352,7 @@ contains
     real(dp), intent(in) :: displacement
     real(dp) :: escape_flux, return_flux, access_potential
 
-    access_potential = 0.0_dp
-    if (self%state%zhao_branch == 'A') access_potential = self%state%phi_m_v
+    access_potential = self%state%species(self%state%electron_species_idx)%kinetic_path_potential_v
     escape_flux = self%state%photoelectron_escape_current_density_a_m2/qe
     return_flux = max(0.0_dp, self%state%outer_photoelectron_flux_m2_s - escape_flux)
     escape_flux = self%state%outer_photoelectron_flux_m2_s - return_flux
@@ -314,6 +362,8 @@ contains
     receipt%electron_inward_flux_m2_s = -self%state%electron_current_density_a_m2/qe
     receipt%ion_inward_flux_m2_s = self%state%ion_current_density_a_m2/qe
     receipt%electron_access_potential_v = access_potential
+    receipt%photoelectron_barrier_potential_v = &
+      self%state%species(self%state%electron_species_idx)%outflow_barrier_potential_v
     receipt%photoelectron_outward_flux_m2_s = self%state%outer_photoelectron_flux_m2_s
     receipt%photoelectron_mean_normal_energy_ev = self%state%outer_photoelectron_mean_energy_ev
     ! 外部源に含めた反射上流電子の H 外向き束（含めなければ 0）。
@@ -323,6 +373,7 @@ contains
     receipt%photoelectron_escape_flux_m2_s = escape_flux
     receipt%iterations = self%accepted_solves
     receipt%residual = self%last_change
+    receipt%outer_branch = self%state%outer_branch
   end subroutine stage_state
 
   !> 保存した経路電位と壁電位の符号から Zhao branch を復元する。

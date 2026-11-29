@@ -22,6 +22,7 @@
     {"source": "models/SecondaryElectronEmission.md", "slug": "secondary-electron-emission", "order": 136, "description": "吸収時の二次電子放出、同一バッチの追跡、外部シースへの合算。"},
     {"source": "models/ZhaoStationaryClosure.md", "slug": "zhao-stationary-closure", "order": 137, "description": "外部シースの零電流根から、上端の電流・障壁・電位基準を与える。"},
     {"source": "models/ZhaoUpstreamBand.md", "slug": "zhao-upstream-band", "order": 138, "description": "電子の drift がつくる上流の帯と、場の下限による受理。"},
+    {"source": "models/FixedReservoirClosure.md", "slug": "fixed-reservoir-closure", "order": 139, "description": "遠方の電子分布を固定した外部シース（有限箱・外側領域）を上端へ接続する。"},
     {"source": "models/ParticleEscapeReturn.md", "slug": "particle-escape-return", "order": 140, "description": "box の面に達した粒子の脱出、電位障壁、反射。"},
     {"source": "models/PeriodicElectrostatics.md", "slug": "periodic-electrostatics", "order": 145, "description": "periodic2 の有限画像、面内変動成分、面平均成分。"},
     {"source": "guide/BatchDurationStability.md", "slug": "batch-duration-stability", "order": 160, "description": "比較計算からbatch_durationを選び、adaptive進行を確認する。"},
@@ -171,6 +172,11 @@
           "type": "page",
           "slug": "zhao-upstream-band",
           "label": "電子の drift と上流の帯"
+        },
+        {
+          "type": "page",
+          "slug": "fixed-reservoir-closure",
+          "label": "外部シースとの接続（固定入射モデル）"
         },
         {
           "type": "page",

@@ -82,7 +82,7 @@ flowchart TD
    checkpoint を書きます。`main` は最終的に [`bem_output_writer.f90`](../../src/runtime/bem_output_writer.f90) から
    summary、CSV、最終 checkpoint を公開します。
 
-外部シースの根を観測 PE 流出で更新する場合は、
+外部シースの根を観測 PE 流出で更新する場合は（Zhao モデルと固定入射モデルで共通）、
 [`bem_zhao_outflow_refresh.f90`](../../src/runtime/sheath/bem_zhao_outflow_refresh.f90) が accepted batch の
 H 通過モーメントを窓に集め、窓が満ちたら根を解き直して次の batch の closure と z-high 電位基準を返します。
 主ループはこの内部状態を直接変更せず、commit 後に一度だけ呼び出します。
@@ -191,10 +191,12 @@ Gauss 則を積分します。非ゼロ成分を Fourier 参照計算で求め�
 ### シースと外部応答の担当
 
 `src/physics/sheath/` は境界契約を持ち、`app_config`、MPI、ファイルシステム、simulator には依存しません。
-Zhao シースの零電流根、成立条件の検査、根が z-high 面に課す条件（壁電位、電子・イオンが越える電位、
-上流の貯留部、放出電子の脱出・帰還）、観測スペクトルからの放出源の構築、更新間で引き継ぐ根は、外部ライブラリ
-sheath-model の結合 API（`sheath_matching_iteration`、`evaluate_matching_conditions`、`observed_outflow_source`）が担当します。
+外部シース（Zhao モデルと固定入射モデル）の零電流根、成立条件の検査、根が z-high 面に課す条件（壁電位、電子・イオンが
+越える電位、上流の貯留部、放出電子の脱出・帰還・置き換え）、観測スペクトルからの放出源の構築、更新間で引き継ぐ根は、
+外部ライブラリ sheath-model の結合 API（`sheath_matching_iteration`、`fixed_reservoir_matching_iteration`、
+`evaluate_matching_conditions`、`observed_outflow_source`）が担当します。
 粒子種との対応、面積、固定電流 target、PE と SEE の分割、summary による再開は `src/runtime/sheath/` が担当します。
+`bem_surface_current_model.f90` は 2 つのモデルの面上条件を共通の形へ写してから、同じ処理で target と境界写像を作ります。
 
 ```mermaid
 flowchart LR
@@ -210,7 +212,7 @@ flowchart LR
 | --- | --- | --- |
 | `physics/sheath/` | `bem_surface_closure_contract.f90` | simulator が受け取る電流 target、流入写像、外向き障壁、z-high 電位基準のデータ型。モデル固有の解法は持たない |
 | `runtime/sheath/` | `bem_surface_current_model.f90` | 設定から sheath-model の上流状態と放出源を作り、外部根の面上条件を、表面放出と外部放出源を分けた species 別の電流 target と境界写像へ変換 |
-| `runtime/sheath/` | `bem_zhao_outflow_refresh.f90` | 観測 PE・SEE 流出の窓集計から外部の放出源を作って sheath-model の外部根を更新し、外部状態を stats へ保存。再開時の根の再構成 |
+| `runtime/sheath/` | `bem_zhao_outflow_refresh.f90` | 観測 PE・SEE 流出の窓集計から外部の放出源を作って sheath-model の外部根（Zhao モデルまたは固定入射モデル）を更新し、外部状態を stats へ保存。再開時の根の再構成 |
 
 `src/physics/bem_surface_models*.f90` は物体側の電荷再配分・導体条件などを担当し、外部シース応答とは別です。
 
@@ -259,7 +261,7 @@ mesh の幾何更新は `bem_panel_geometry` が計算した重心・法線・�
 | field snapshot、Direct / Treecode / FMM、periodic2 | `src/physics/field_solver/` | [`test_electrostatic_snapshot.f90`](../../tests/fortran/test_electrostatic_snapshot.f90)、[`test_dynamics_field_solver.f90`](../../tests/fortran/test_dynamics_field_solver.f90)、[`test_panel_kernel.f90`](../../tests/fortran/test_panel_kernel.f90)、`test_dynamics_fmm`、`test_periodic_zero_mode`、`test_periodic2_cached_snapshot`、`test_periodic2_adaptive_batch`（adaptive batch） | [場の評価](../guide/FieldSolvers.md)、[FMM](../guide/FMM.md)、[periodic2 静電場](../models/PeriodicElectrostatics.md) |
 | particle source と injection | `bem_app_config_particle_runtime.f90`、`src/particles/` | [`test_injection_sampling.f90`](../../tests/fortran/test_injection_sampling.f90)、[`test_reservoir_injection.f90`](../../tests/fortran/test_reservoir_injection.f90) | [粒子をどこから入れるか](../guide/ParticleSourcesBoundaries.md)、[境界から粒子を流入させる](../guide/ReservoirInjection.md)、[光電子放出](../models/PhotoelectronEmission.md) |
 | Boris、collision、box event | `bem_particle_stepper.f90`、`bem_pusher.f90`、`bem_collision.f90`、`bem_boundary.f90` | [`test_particle_stepper.f90`](../../tests/fortran/test_particle_stepper.f90)、[`test_boundary.f90`](../../tests/fortran/test_boundary.f90)、`test_dynamics_basic` | [粒子更新](../models/ParticleTrackingCollision.md)、[Boris](../models/BorisPusher.md)、[粒子 event](ParticleEvents.md) |
-| surface charge、closure、ledger | `bem_surface_models*.f90`、`src/physics/sheath/`、`src/runtime/sheath/`、`bem_simulator_charge.f90`、`bem_charge_ledger.f90` | [`test_surface_models.f90`](../../tests/fortran/test_surface_models.f90)、[`test_surface_current_model.f90`](../../tests/fortran/test_surface_current_model.f90)、[`test_charge_ledger.f90`](../../tests/fortran/test_charge_ledger.f90)、[`test_surface_charge_closure.f90`](../../tests/fortran/test_surface_charge_closure.f90)、[`test_zhao_outflow_refresh.f90`](../../tests/fortran/test_zhao_outflow_refresh.f90) | [表面はどう帯電するか](../models/SurfaceModels.md)、[表面電荷更新の数値仕様](SurfaceChargeNumerics.md)、[Zhao closure](../models/ZhaoStationaryClosure.md) |
+| surface charge、closure、ledger | `bem_surface_models*.f90`、`src/physics/sheath/`、`src/runtime/sheath/`、`bem_simulator_charge.f90`、`bem_charge_ledger.f90` | [`test_surface_models.f90`](../../tests/fortran/test_surface_models.f90)、[`test_surface_current_model.f90`](../../tests/fortran/test_surface_current_model.f90)、[`test_charge_ledger.f90`](../../tests/fortran/test_charge_ledger.f90)、[`test_surface_charge_closure.f90`](../../tests/fortran/test_surface_charge_closure.f90)、[`test_zhao_outflow_refresh.f90`](../../tests/fortran/test_zhao_outflow_refresh.f90)、[`test_fixed_reservoir_coupling.f90`](../../tests/fortran/test_fixed_reservoir_coupling.f90) | [表面はどう帯電するか](../models/SurfaceModels.md)、[表面電荷更新の数値仕様](SurfaceChargeNumerics.md)、[Zhao closure](../models/ZhaoStationaryClosure.md)、[固定入射モデル](../models/FixedReservoirClosure.md) |
 | stats、output、checkpoint、restart | `bem_simulator_stats.f90`、`bem_simulator_io.f90`、`bem_output_writer.f90`、`bem_periodic_checkpoint.f90`、`bem_restart.f90` | [`test_output_writer_io.f90`](../../tests/fortran/test_output_writer_io.f90)、[`test_restart.f90`](../../tests/fortran/test_restart.f90) | [出力ガイド](../guide/OutputGuide.md)、[実行と再開](../guide/Execution.md)、`SPEC.md` の出力・再開契約 |
 | Python reader、解析、可視化 | `beach/io/`（reader、numpy のみ）、`beach/native/`（ctypes kernel）、`beach/analysis/`、`beach/plot/`（matplotlib）、`beach/facade.py`（`Beach`） | `tests/python/io/`、[`test_import_layers.py`](../../tests/python/repo/test_import_layers.py)（層の依存方向）、[`test_beach_session.py`](../../tests/python/facade/test_beach_session.py)（`Beach` の kernel cache と委譲 signature）、対応する CLI / analysis test | [後処理チュートリアル](../guide/PostprocessTutorial.md)、[Python API](../reference/PythonPostprocessAPI.md) |
 

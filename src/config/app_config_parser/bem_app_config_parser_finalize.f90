@@ -28,14 +28,14 @@ contains
   call validate_field_config(cfg)
   end procedure finalize_loaded_config
 
-  !> zero_current の外部シースで SEE 種が 1 つだけなら、sheath.species.secondary_electron を省略してもその種を
+  !> 外部シース（zero_current / fixed_reservoir）で SEE 種が 1 つだけなら、sheath.species.secondary_electron を省略してもその種を
   !! SEE の役に当てる。外部根の脱出・帰還は放出電子全体の値なので、登録しない SEE 種は表面収支に入らずセル総電荷を
   !! random walk させる。複数あって指定がなければ、どれを当てるか決められないので設定エラーにする。
   subroutine resolve_sheath_secondary_role(cfg)
     type(app_config), intent(inout) :: cfg
     integer(i32) :: s, found, count
 
-    if (trim(lower_ascii(cfg%surface_current%model)) /= 'zhao_stationary') return
+    if (.not. outer_sheath_model(lower_ascii(cfg%surface_current%model))) return
     if (len_trim(cfg%surface_current%secondary_electron_species) > 0) return
     count = 0_i32
     found = 0_i32

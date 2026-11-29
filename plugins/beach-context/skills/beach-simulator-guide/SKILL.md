@@ -48,8 +48,9 @@ Choose the mode that matches the user's goal:
 4. Tie concepts back to concrete files, commands, or TOML keys.
 5. Offer a small next exercise, such as running a case, running one batch, or plotting charge history.
 
-Explain `zhao_stationary`, optionally with `outflow_refresh_batches`, as the implemented
-reduced outer-sheath closure. Distinguish it from
+Explain `zhao_stationary` and `fixed_reservoir` (`sheath.closure="zero_current"` /
+`"fixed_reservoir"`), optionally with `outflow_refresh_batches`, as the implemented
+reduced outer-sheath closures. Distinguish it from
 full-VDF, 1D PIC, time-dependent outer-sheath solvers, and external particle
 transport, which remain outside the BEACH runtime scope. Discuss removed models
 only as historical context when the user explicitly asks about an old configuration

@@ -5,6 +5,46 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [4.4.0] - 2026-11-29
+
+### Added
+
+- 外部シースに固定入射モデル（`sheath.closure="fixed_reservoir"`）を追加した。遠方 0 V の電子分布を設定の電子種の
+  密度・温度・内向き drift の Maxwell 分布のまま固定し、`[sheath.fixed_reservoir]` の `closure` で高さ `height_m` の
+  有限箱（`finite_column`、枝 A/B/C）か準中性の外側領域（`presheath`、枝 A/B_out/B_nw/C）を選ぶ。`branch` は `auto`
+  か閉じ方の枝。電流の固定、z-high の写像、SEE・反射電子の配分、観測流出による外部根の更新は Zhao モデルと共通で、
+  sheath-model の `fixed_reservoir_matching_iteration` で解く。初期根は、PE の表面放出で表面から解いた解を z-high
+  （mesh の最上点からの高さ）で評価し、z-high を上向きに横切る電子を外部源とする状態から始める（sheath-model の
+  `initialize_from_wall`）。PE が必須（sheath-model の固定入射モデルは正の放出源を要求する）で、`presheath` は電子と
+  イオンの数密度が等しい必要がある。
+- `presheath` の `B_out`・`B_nw` では、上端面を外へ出た電子を反射・置き換え・脱出の 3 つに分ける。外部障壁の電位を
+  準中性接合点の帯にし、帯と脱出の間の電子はセルから除き、外部根が返す遠方エネルギーの bin 表に従って置き換えた電子を
+  上流電子の種として z-high から入れる（1 バッチの粒子数の端数は counter 乱数で丸める）。電子の吸収目標にその数流束を、
+  PE の脱出目標に置き換えられる外向き電子を含める。
+- 例 `examples/fixed_reservoir_finite_column.toml`、`examples/fixed_reservoir_presheath.toml` と
+  [固定入射モデル](docs/models/FixedReservoirClosure.md)のページを追加した。
+- `summary.txt` に `matching_plane_branch`（外部根の枝。固定入射モデルの再開はこの枝から解き直し、無い checkpoint
+  からは再開しない）と、固定入射モデルの `surface_current_model_fixed_reservoir_closure`・
+  `surface_current_model_fixed_reservoir_branch`・`surface_current_model_replaced_return_flux_m2_s` を追加した。
+
+### Changed
+
+- sheath-model を v0.3.3 に上げた（固定入射モデルと結合 API、表面の解から始める初期化、外側領域 `B_nw` の根の計算の
+  高速化）。Zhao モデルの結果は変わらない。
+- z-high の外部障壁の電位を流入の access 電位と分けて持つようにした。`matching_plane_photoelectron_barrier_potential_V`
+  と `matching_plane_history.csv` の `photoelectron_barrier_potential_V` は外部障壁の電位を書く（Zhao モデルでは従来どおり
+  access 電位と同じ値）。
+- 外部シースの設定エラーと警告の文言を、Zhao モデルと固定入射モデルで共通の表現にした。
+- 外部根を更新する新規 run で、開始時の初期根を summary 用と外部根の更新用に 2 回解いていたのを 1 回にした
+  （Zhao モデルと固定入射モデルの両方）。
+
+### Fixed
+
+- gfortran 15 と新しい glibc の環境で、Python から field kernel の共有ライブラリを読み込めない問題を修正した。
+  引数に渡す内部手続きの trampoline がスタック上にあると共有ライブラリが実行可能スタックを要求し、glibc が
+  `dlopen` を拒む。gfortran 14 以降では `make build-kernel` が `-ftrampoline-impl=heap` を付けてビルドする。
+  sheath-model の Ubuntu の gfortran 15.2 でのビルドエラーも sheath-model 側で修正した。
+
 ## [4.3.1] - 2026-11-15
 
 ### Fixed

@@ -46,7 +46,7 @@ program test_surface_current_model
   call configure_zhao_fixture(cfg)
   cfg%surface_current%zhao_branch = 'b'
   call evaluate_surface_current_model(cfg, result)
-  call assert_true(result%zhao_branch == 'B', 'explicit Zhao Type B was not selected')
+  call assert_true(result%outer_branch == 'B', 'explicit Zhao Type B was not selected')
   call assert_current_decomposition(result, 'Type B')
   call assert_true(ieee_is_finite(result%top_field_v_m) .and. result%top_field_v_m > 0.0_dp, &
                    'Type B top field sign and finiteness')
@@ -57,7 +57,7 @@ program test_surface_current_model
   call configure_zhao_fixture(cfg, alpha_deg=10.0_dp)
   cfg%surface_current%zhao_branch = 'c'
   call evaluate_surface_current_model(cfg, result)
-  call assert_true(result%zhao_branch == 'C', 'explicit Zhao Type C was not selected')
+  call assert_true(result%outer_branch == 'C', 'explicit Zhao Type C was not selected')
   call assert_current_decomposition(result, 'Type C')
   call assert_true(ieee_is_finite(result%top_field_v_m) .and. result%top_field_v_m < 0.0_dp, &
                    'Type C top field sign and finiteness')
@@ -67,7 +67,7 @@ program test_surface_current_model
   call test_begin('zhao_stationary_type_a_known_root_and_channels')
   call configure_zhao_fixture(cfg)
   call evaluate_surface_current_model(cfg, result)
-  call assert_true(result%zhao_branch == 'A', 'alpha=60 Zhao model must select Type A')
+  call assert_true(result%outer_branch == 'A', 'alpha=60 Zhao model must select Type A')
   ! sheath-model の J=0 根（太陽高度60度、無drift電子、冷たいイオン）。
   call assert_close_dp(result%phi0_v, 3.8401890937376293_dp, 5.0e-6_dp, 'Zhao phi0 mismatch')
   call assert_close_dp(result%phi_m_v, -0.33165814284053974_dp, 5.0e-6_dp, 'Zhao phi_m mismatch')
@@ -100,7 +100,7 @@ program test_surface_current_model
   cfg%particle_species(2)%temperature_k = 10.0_dp*kelvin_per_ev
   cfg%surface_current%zhao_ion_pressure_factor = 3.0_dp
   call evaluate_surface_current_model(cfg, result)
-  call assert_true(result%active .and. result%zhao_branch == 'A', 'warm-ion Zhao root must stay Type A')
+  call assert_true(result%active .and. result%outer_branch == 'A', 'warm-ion Zhao root must stay Type A')
   call assert_true(result%phi_m_v /= cold_phi_m, 'warm ions must enter the outer root')
   call assert_close_dp(result%phi_m_v, cold_phi_m, 1.0e-3_dp, 'warm ions at 1 keV entry must shift phi_m by < 1 mV')
   call assert_current_decomposition(result, 'warm-ion Type A')
@@ -118,7 +118,7 @@ program test_surface_current_model
   call assert_true(result%active, 'no-PE Zhao current model must be active')
   call assert_true(.not. result%photoelectron_active, 'no-PE Zhao result must disable photoelectron channels')
   call assert_true(result%photoelectron_species_idx == 0_i32, 'no-PE Zhao result must not resolve a PE species')
-  call assert_true(result%zhao_branch == 'C', 'no-PE Zhao model must select Type C')
+  call assert_true(result%outer_branch == 'C', 'no-PE Zhao model must select Type C')
   call assert_true(all(result%species%has_absorbed_target), 'no-PE Zhao must target electron and ion absorption')
   call assert_true( &
     result%species(1)%absorbed_current_a < 0.0_dp .and. result%species(2)%absorbed_current_a > 0.0_dp, &
@@ -138,7 +138,7 @@ program test_surface_current_model
   call configure_zhao_fixture(cfg)
   cfg%particle_species(1)%drift_velocity = cfg%particle_species(2)%drift_velocity
   call evaluate_surface_current_model(cfg, result)
-  call assert_true(result%zhao_branch == 'B', 'drifting electrons must fall back to the admissible Type B')
+  call assert_true(result%outer_branch == 'B', 'drifting electrons must fall back to the admissible Type B')
   call assert_close_dp(result%phi0_v, 4.058764424794152_dp, 5.0e-6_dp, 'drifting-electron Type B phi0 mismatch')
   call assert_current_decomposition(result, 'drifting-electron Type B')
   cfg%surface_current%zhao_branch = 'a'
@@ -154,7 +154,7 @@ program test_surface_current_model
     cfg, result%outer_photoelectron_flux_m2_s, 2.2_dp, ' ', refreshed, success, message &
     )
   call assert_true(success, 'tolerated drifting Type A failed: '//trim(message))
-  call assert_true(refreshed%zhao_branch == 'A', 'tolerated drifting root must stay Type A')
+  call assert_true(refreshed%outer_branch == 'A', 'tolerated drifting root must stay Type A')
   call assert_close_dp(refreshed%phi0_v, 2.654426813939951_dp, 1.0e-6_dp, 'drifting Type A phi0 mismatch')
   call assert_close_dp(refreshed%phi_m_v, -1.189723811591865_dp, 1.0e-6_dp, 'drifting Type A phi_m mismatch')
   call assert_close_dp(refreshed%upstream_negative_band_v, 0.04203_dp, 2.0e-3_dp, 'drifting Type A band mismatch')
@@ -195,7 +195,7 @@ program test_surface_current_model
     success, message &
     )
   call assert_true(success, 'emission-source outer solve failed: '//trim(message))
-  call assert_true(refreshed%zhao_branch == result%zhao_branch, 'emission-source outer branch mismatch')
+  call assert_true(refreshed%outer_branch == result%outer_branch, 'emission-source outer branch mismatch')
   call assert_close_dp(refreshed%phi0_v, result%phi0_v, 1.0e-8_dp, 'emission-source phi0 mismatch')
   call assert_close_dp(refreshed%phi_m_v, result%phi_m_v, 1.0e-8_dp, 'emission-source phi_m mismatch')
   call assert_close_dp( &
@@ -217,10 +217,10 @@ program test_surface_current_model
   call evaluate_surface_current_model(cfg, result)
   call assert_true(.not. result%outer_return_cell_uniform, 'open x/y Zhao closure must keep crossing-point returns')
   call solve_zhao_outflow_closure( &
-    cfg, 0.3_dp*result%outer_photoelectron_flux_m2_s, 4.0_dp, result%zhao_branch, refreshed, success, message &
+    cfg, 0.3_dp*result%outer_photoelectron_flux_m2_s, 4.0_dp, result%outer_branch, refreshed, success, message &
     )
   call assert_true(success, 'observed-outflow outer solve failed: '//trim(message))
-  select case (refreshed%zhao_branch)
+  select case (refreshed%outer_branch)
   case ('A')
     barrier_v = refreshed%phi0_v - refreshed%phi_m_v
   case ('B')
@@ -306,16 +306,16 @@ program test_surface_current_model
   call configure_zhao_fixture(cfg)
   call evaluate_surface_current_model(cfg, result)
   call solve_zhao_outflow_closure( &
-    cfg, 0.3_dp*result%outer_photoelectron_flux_m2_s, 4.0_dp, result%zhao_branch, maxwell_root, success, message &
+    cfg, 0.3_dp*result%outer_photoelectron_flux_m2_s, 4.0_dp, result%outer_branch, maxwell_root, success, message &
     )
   call assert_true(success, 'analytic outer solve failed: '//trim(message))
   call bin_shifted_half_maxwellian(0.3_dp*result%outer_photoelectron_flux_m2_s, 4.0_dp, 0.0_dp, spectrum)
   call solve_zhao_outflow_closure( &
-    cfg, 0.3_dp*result%outer_photoelectron_flux_m2_s, 4.0_dp, result%zhao_branch, refreshed, success, message, &
+    cfg, 0.3_dp*result%outer_photoelectron_flux_m2_s, 4.0_dp, result%outer_branch, refreshed, success, message, &
     outer_spectrum_m2_s=spectrum &
     )
   call assert_true(success, 'binned outer solve failed: '//trim(message))
-  call assert_true(refreshed%zhao_branch == maxwell_root%zhao_branch, 'binned outer branch mismatch')
+  call assert_true(refreshed%outer_branch == maxwell_root%outer_branch, 'binned outer branch mismatch')
   call assert_close_dp(refreshed%phi0_v, maxwell_root%phi0_v, 0.02_dp, 'binned phi0 mismatch')
   call assert_close_dp(refreshed%phi_m_v, maxwell_root%phi_m_v, 0.02_dp, 'binned phi_m mismatch')
   call assert_close_dp( &
@@ -348,7 +348,7 @@ program test_surface_current_model
     cfg, 2.84e12_dp, 7.87_dp, 'A', refreshed, success, message, outer_spectrum_m2_s=spectrum &
     )
   call assert_true(success, 'body-and-tail spectrum lost its Type A root: '//trim(message))
-  call assert_true(refreshed%zhao_branch == 'A', 'body-and-tail root must stay Type A')
+  call assert_true(refreshed%outer_branch == 'A', 'body-and-tail root must stay Type A')
   ! sheath-model を直接使った同じ源の根（φ0 = 1.376 V、上流の帯 41 mV）。
   call assert_close_dp(refreshed%phi0_v, 1.376_dp, 5.0e-3_dp, 'body-and-tail phi0 mismatch')
   barrier_v = refreshed%phi0_v - refreshed%phi_m_v
@@ -405,7 +405,7 @@ program test_surface_current_model
   cfg%sim%bc_high(1:2) = bc_periodic
   call evaluate_surface_current_model(cfg, result)
   call assert_true(result%species(4)%has_outflow_kinetic_barrier, 'SEE must have the PE kinetic barrier role')
-  call assert_close_dp(result%species(4)%kinetic_path_potential_v, result%species(3)%kinetic_path_potential_v, &
+  call assert_close_dp(result%species(4)%outflow_barrier_potential_v, result%species(3)%outflow_barrier_potential_v, &
                        0.0_dp, 'SEE and PE barrier potentials must agree')
   call assert_equal_i32(result%kinetic_face, 6_i32, 'SEE barrier face')
   call assert_true(result%outer_return_cell_uniform, 'SEE uses the periodic-cell outer return map')
@@ -439,7 +439,7 @@ program test_surface_current_model
   cfg%sim%bc_low(1:2) = bc_periodic
   cfg%sim%bc_high(1:2) = bc_periodic
   call evaluate_surface_current_model(cfg, result)
-  call assert_true(result%zhao_branch == 'C', 'mixed initial root must be Type C')
+  call assert_true(result%outer_branch == 'C', 'mixed initial root must be Type C')
   call assert_equal_i32(result%species(3)%escape_partner_species, 0_i32, 'Type C PE has no SEE escape partner')
   call assert_close_dp(result%species(3)%absorbed_current_a, 0.0_dp, 0.0_dp, 'Type C PE has no return target')
   call assert_close_dp(result%species(3)%escaped_particle_current_a, -result%species(3)%emission_current_a, 0.0_dp, &
@@ -452,7 +452,7 @@ program test_surface_current_model
   ! 弱い PE の Type C 根は、外部源をわずかに増やした範囲でだけ Type C に留まる。
   call solve_zhao_outflow_closure(cfg, 1.05_dp*result%outer_photoelectron_flux_m2_s, 1.0_dp, 'C', refreshed, &
                                   success, message)
-  call assert_true(success .and. refreshed%zhao_branch == 'C', 'mixed Type C outflow solve: '//trim(message))
+  call assert_true(success .and. refreshed%outer_branch == 'C', 'mixed Type C outflow solve: '//trim(message))
   call assert_true(refreshed%species(4)%escaped_particle_current_a < 0.0_dp, 'refreshed SEE share of the root escape is positive')
   call assert_close_dp(refreshed%species(3)%escaped_particle_current_a + refreshed%species(4)%escaped_particle_current_a, &
                        -refreshed%photoelectron_escape_current_density_a_m2*refreshed%reference_area_m2, &
@@ -484,7 +484,7 @@ program test_surface_current_model
   cfg%sim%bc_low(1:2) = bc_periodic
   cfg%sim%bc_high(1:2) = bc_periodic
   call evaluate_surface_current_model(cfg, result)
-  call assert_true(result%zhao_branch == 'C' .and. .not. result%photoelectron_active, &
+  call assert_true(result%outer_branch == 'C' .and. .not. result%photoelectron_active, &
                    'SEE-only initial root is the zero-source Type C')
   call assert_true(result%species(3)%has_absorbed_target .and. result%species(3)%has_emission_target .and. &
                    result%species(3)%has_escape_target .and. result%species(3)%emission_target_from_tracked_source, &
@@ -553,7 +553,7 @@ program test_surface_current_model
   cfg%surface_current%outflow_refresh_batches = 1_i32
   cfg%surface_current%include_reflected_electrons = .true.
   call evaluate_surface_current_model(cfg, result)
-  call assert_true(result%zhao_branch == 'C', 'reflected-only initial root is the zero-source Type C')
+  call assert_true(result%outer_branch == 'C', 'reflected-only initial root is the zero-source Type C')
   call assert_true(result%species(1)%has_escape_target .and. .not. result%species(1)%absorbed_target_credits_tracked_escape .and. &
                    all(result%species%reflected_electron_species == 0_i32), 'electron channels are pinned, not credited')
   call assert_close_dp(result%species(1)%escaped_particle_current_a, 0.0_dp, 0.0_dp, 'zero-source root has no escape')
@@ -689,10 +689,14 @@ contains
       current%species(2)%inflow_reservoir_density_m3, 8.7e6_dp, 1.0e-6_dp, &
       trim(label)//' ion reservoir density mismatch' &
       )
-    ! 流入写像の access 電位と外部障壁の電位は同じ経路の極値電位。
+    ! Zhao モデルでは流入写像の access 電位と外部障壁の電位は同じ経路の極値電位。
     call assert_close_dp( &
       current%species(1)%kinetic_path_potential_v, electron_bottleneck_v, 1.0e-12_dp, &
       trim(label)//' electron path potential mismatch' &
+      )
+    call assert_close_dp( &
+      current%species(1)%outflow_barrier_potential_v, electron_bottleneck_v, 1.0e-12_dp, &
+      trim(label)//' electron barrier potential mismatch' &
       )
     call assert_close_dp( &
       current%species(2)%kinetic_path_potential_v, 0.0_dp, 1.0e-12_dp, &
@@ -701,7 +705,7 @@ contains
     call assert_true(all(current%species%has_outflow_kinetic_barrier), trim(label)//' outflow barrier routing mismatch')
     if (current%photoelectron_active) then
       call assert_close_dp( &
-        current%species(3)%kinetic_path_potential_v, electron_bottleneck_v, 1.0e-12_dp, &
+        current%species(3)%outflow_barrier_potential_v, electron_bottleneck_v, 1.0e-12_dp, &
         trim(label)//' PE barrier potential mismatch' &
         )
     end if

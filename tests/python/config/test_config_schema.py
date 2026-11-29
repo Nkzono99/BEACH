@@ -165,6 +165,35 @@ def test_schema_checks_zhao_closure_and_refresh_keys():
     assert schema_errors(no_photo, schema)
 
 
+def test_schema_checks_fixed_reservoir_closure_keys():
+    schema, _ = load_schema()
+    column = _example('fixed_reservoir_finite_column.toml')
+    presheath = _example('fixed_reservoir_presheath.toml')
+    assert schema_errors(column, schema) == []
+    assert schema_errors(presheath, schema) == []
+    invalid = copy.deepcopy(column)
+    del invalid['sheath']['fixed_reservoir']['height_m']
+    assert schema_errors(invalid, schema)
+    invalid = copy.deepcopy(presheath)
+    invalid['sheath']['fixed_reservoir']['height_m'] = 50.0
+    assert schema_errors(invalid, schema)
+    for branch, valid_column, valid_presheath in (('b', True, False), ('b_nw', False, True), ('a', True, True)):
+        for config, valid in ((column, valid_column), (presheath, valid_presheath)):
+            variant = copy.deepcopy(config)
+            variant['sheath']['fixed_reservoir']['branch'] = branch
+            assert (schema_errors(variant, schema) == []) is valid, (branch, valid)
+    with_zhao = copy.deepcopy(presheath)
+    with_zhao['sheath']['zhao'] = {'upstream_field_floor_v_m': 0.002}
+    assert schema_errors(with_zhao, schema)
+    zhao = _example('zero_current.toml')
+    zhao['sheath']['fixed_reservoir'] = {'closure': 'presheath'}
+    assert schema_errors(zhao, schema)
+    no_photo = copy.deepcopy(presheath)
+    no_photo['sheath']['photoelectrons'] = {'source_scale': 0.0}
+    del no_photo['sheath']['species']['photoelectron']
+    assert schema_errors(no_photo, schema)
+
+
 def test_schema_requires_kind_and_describes_all_part_key_types():
     schema, _ = load_schema()
     config = _example('beach.toml')
