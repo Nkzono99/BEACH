@@ -36,6 +36,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - 外部根を更新する新規 run で、開始時の初期根を summary 用と外部根の更新用に 2 回解いていたのを 1 回にした
   （Zhao モデルと固定入射モデルの両方）。
 
+### Fixed
+
+- gfortran 15 と新しい glibc の環境で、Python から field kernel の共有ライブラリを読み込めない問題を修正した。
+  引数に渡す内部手続きの trampoline がスタック上にあると共有ライブラリが実行可能スタックを要求し、glibc が
+  `dlopen` を拒む。gfortran 14 以降では `make build-kernel` が `-ftrampoline-impl=heap` を付けてビルドする。
+  sheath-model の Ubuntu の gfortran 15.2 でのビルドエラーも sheath-model 側で修正した。
+
 ## [4.3.1] - 2026-11-15
 
 ### Fixed
