@@ -5,6 +5,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [4.4.0] - 2026-11-29
+
 ### Added
 
 - 外部シースに固定入射モデル（`sheath.closure="fixed_reservoir"`）を追加した。遠方 0 V の電子分布を設定の電子種の
