@@ -182,7 +182,8 @@ contains
     call workspace%init(mesh%nelem, app%n_particle_species, nth, candidate_charge_enabled=adaptive_nonzero_mode)
     ! 初期 model と mesh の識別子は run 中に変わらないので、summary を書く checkpoint と最終出力はこれを使う。
     allocate (summary_identity%initial_model)
-    call evaluate_surface_current_model(app, summary_identity%initial_model, cell, initial_outer, initial_fixed_outer)
+    call evaluate_surface_current_model(app, summary_identity%initial_model, cell, initial_outer, initial_fixed_outer, &
+                                        cell%wall_height_above_mesh(mesh))
     surface_closure = summary_identity%initial_model%surface_closure_contract_type
     if (mpi_is_root(mpi_ctx) .and. app%write_output) then
       summary_identity%mesh_fingerprint = mesh_fingerprint(mesh)

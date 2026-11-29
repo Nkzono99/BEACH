@@ -13,20 +13,45 @@ title: 外部シースとの接続（固定入射モデル）
 ## 何を解くか
 
 遠方（電位 0 V）の電子を、設定の電子種の密度 $n_e$・温度 $T_e$・内向き drift の Maxwell 分布 1 成分で固定します。
-イオンは Zhao モデルと同じ上流から連続する超音速の流体（圧力係数 1）、放出電子は PE の表面放出（初期根）または
-上端面で観測した流出スペクトルです。表面への正味電流が 0 になる壁電位 $\phi_0$ を解きます。外部シースの閉じ方は
-`sheath.fixed_reservoir.closure` で選びます。
+イオンは Zhao モデルと同じ上流から連続する超音速の流体（圧力係数 1）です。外部シースは上端面を放出面とみなし、
+上端面を上向きに横切る電子を放出電子として、上端面での正味電流が 0 になる上端面の電位 $\phi_0$ を解きます。
+放出電子は、初期根では表面から解いた解で上端面を横切る電子（[初期根](#初期根)）、更新後は上端面で観測した
+流出スペクトルです。外部シースの閉じ方は `sheath.fixed_reservoir.closure` で選びます。
 
 | 閉じ方 | 外部シースの形 | 枝 |
 |---|---|---|
 | `finite_column` | 上端面から高さ `height_m` に 0 V の上端を置く有限箱。上端の電場は自由 | `A`（箱の中に谷）、`B`（単調・壁が正）、`C`（単調・壁が負） |
 | `presheath` | 無衝突シースの外に、電子が置き換えられる準中性の外側領域 | `A`（シース内に谷）、`B_out`（外側領域に谷）、`B_nw`（谷なし・壁が正）、`C`（壁が負） |
 
-枝と仮定の詳細は sheath-model の[固定入射モデル](https://github.com/Nkzono99/sheath-model/blob/v0.3.2/docs/model.md#fixed-reservoir)にあります。
+枝と仮定の詳細は sheath-model の[固定入射モデル](https://github.com/Nkzono99/sheath-model/blob/v0.3.3/docs/model.md#fixed-reservoir)にあります。
 `sheath.fixed_reservoir.branch="auto"` では、`finite_column` は単調解を先に試し、`presheath` は sheath-model の
 分岐判定の順に試します。`a`・`b` などを書くとその枝だけを、初期根でも外部根の更新でも解きます。
 
 ## BEACH での扱い
+
+### 初期根
+
+新規 run の初期根は、表面から解いた外部シースの解を上端面で見た状態から始めます。BEACH は sheath-model の
+`initialize_from_wall` で次の順に解きます。
+
+1. 設定の PE の表面放出（半 Maxwell 源）で、表面から零電流解を解く。
+2. その解を表面から高さ $H$ の上端面で評価し、上端面を上向きに横切る電子を外部源にする。表面から上端面まで電位が
+   単調に下がる場合、外部源は電位降下 $\phi_w-\phi(H)$ を越えた PE（同じ温度の半 Maxwell 分布、束は
+   $\exp(-(\phi_w-\phi(H))/T_{pe})$ 倍）です。$\phi_w$ は表面の解の壁電位です。
+3. その外部源で上端面の零電流根を解き、$\phi_0$ が $\phi(H)$ と 1 mV 以内で一致することを確かめる。一致しなければ
+   実行を止めます（`fixed_reservoir surface-current root solve failed`）。
+
+$H$ は mesh の最上点から z-high 面までの高さです。凹凸のある表面では最上点を表面の基準にします。セルの高さは外部シースの
+長さ（PE の Debye 長、設定例で約 1.5 m）よりはるかに小さいので、$\phi(H)$ と $\phi_w$ の差は $E_z H$ 程度です。
+[設定](#設定)の完全な例（セルの高さ 1 mm）では約 1.6 mV で、基準の取り方は根にほとんど影響しません。`finite_column` の
+`height_m` は上端面から 0 V の上端までの高さのままで、表面からの解は高さ $H$ + `height_m` で解きます。
+
+表面の放出源をそのまま上端面の外部源にすると、上端面を表面とみなした解（上端面の電位が壁電位、反射のしきい値が高い）から
+始まります。$H$ が外部シースの長さと同程度のとき、この初期状態のあいだに箱の中に電子が閉じ込められ、零電流の反復が
+誤った状態に留まることがあります。表面の解から始めると、$H$ によらず初期状態は表面から解いた解の上端面での状態と一致します。
+
+`branch` を明示した場合は、表面からの解をその枝で解き、上端面の外部源でその枝だけを解き直します。上端面が別の枝を見る
+場合（例えば `A` の谷が上端面より下にあり、上端面からは `C` に見える場合）は、根が得られず実行を止めます。
 
 ### 電子をそのまま入れる
 
@@ -78,21 +103,23 @@ SEE と反射電子の配分は Zhao モデルと同じです（[外部根を更
 
 再開では、`summary.txt` に保存した放出源（スペクトル）と枝（`matching_plane_branch`）から根を作り直します。
 `A` と `B_out` はどちらも谷を持ち、壁電位の符号だけでは区別できないため、枝を保存します。保存した枝を先に試し、
-`branch="auto"` なら残りの枝も試します。
+`branch="auto"` なら残りの枝も試します。外部根を一度も更新していない checkpoint（スペクトルが全て 0）からは、
+新規 run と同じ[初期根](#初期根)を解き直します。
 
 ### 計算時間
 
 1 回の零電流根の計算時間は閉じ方と枝で大きく違います。release ビルド・1 コア・sheath-model の既定の数値設定で、
 設定例と同じ太陽風（8.7 cm⁻³、$T_e$ = 12 eV、PE 2.2 eV）では次のとおりでした。
 
-| 閉じ方・枝 | 1 回の根 |
-|---|---:|
-| `finite_column` の `B` / `A` | 0.01 s / 0.6 s |
-| `presheath` の `A` | 約 6 s |
-| `presheath` の `B_nw` | 約 20 s（観測スペクトルでの更新は 1 回約 13 s） |
+| 閉じ方・枝 | 1 回の根 | 初期根 |
+|---|---:|---:|
+| `finite_column` の `B` / `A` | 0.01 s / 0.6 s | 0.01 s / 1.1 s |
+| `presheath` の `A` | 約 6 s | 約 11 s |
+| `presheath` の `B_nw` | 約 20 s（観測スペクトルでの更新は 1 回約 13 s） | 約 27 s |
 
-新規の run は開始時に初期根を 1 回、更新のたびに 1 回以上（枝が変わればその分）解きます。再開では、summary 用の
-初期根と、保存した放出源からの根の 2 回を解きます。
+初期根は表面からの解と上端面の根の 2 回を解きます（`branch` を明示すると上端面の根をもう 1 回）。新規の run は開始時に
+初期根を 1 回、更新のたびに 1 回以上（枝が変わればその分）解きます。外部根を更新した後の checkpoint からの再開では、
+summary 用の初期根と、保存した放出源からの根を解きます。
 `presheath` では `outflow_refresh_batches` を、根の計算時間がバッチの時間に比べて小さくなるように選びます。
 
 ## 設定
@@ -131,7 +158,7 @@ outflow_refresh_batches = 2
 
 | 出力 | 見るもの |
 |---|---|
-| `summary.txt` | `surface_current_model_fixed_reservoir_closure`、`surface_current_model_fixed_reservoir_branch`、`surface_current_model_replaced_return_flux_m2_s`（初期根）。外部根の更新では `matching_plane_branch` と `matching_plane_*` |
+| `summary.txt` | `surface_current_model_fixed_reservoir_closure`、`surface_current_model_fixed_reservoir_branch`、`surface_current_model_replaced_return_flux_m2_s`（初期根）。外部根の更新では `matching_plane_branch` と `matching_plane_*`（初期根の `matching_plane_photoelectron_outward_flux_m2_s` は表面の解から作った上端面の外部源の束） |
 | 標準出力 | 更新ごとの `fixed_reservoir outflow refresh:` 行（枝、$\phi_0$、置き換えて戻す電子の数流束） |
 | `fixed_current_history.csv` | 電子・イオン・PE の倍率が 1 の近く |
 | `matching_plane_history.csv` | `photoelectron_barrier_potential_V` は外向き電子を反射させる電位（`B_out`・`B_nw` では帯）、`electron_access_potential_V` は流入の経路の最低電位 |

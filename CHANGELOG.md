@@ -13,8 +13,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
   密度・温度・内向き drift の Maxwell 分布のまま固定し、`[sheath.fixed_reservoir]` の `closure` で高さ `height_m` の
   有限箱（`finite_column`、枝 A/B/C）か準中性の外側領域（`presheath`、枝 A/B_out/B_nw/C）を選ぶ。`branch` は `auto`
   か閉じ方の枝。電流の固定、z-high の写像、SEE・反射電子の配分、観測流出による外部根の更新は Zhao モデルと共通で、
-  sheath-model の `fixed_reservoir_matching_iteration` で解く。PE が必須（sheath-model の固定入射モデルは正の放出源を
-  要求する）で、`presheath` は電子とイオンの数密度が等しい必要がある。
+  sheath-model の `fixed_reservoir_matching_iteration` で解く。初期根は、PE の表面放出で表面から解いた解を z-high
+  （mesh の最上点からの高さ）で評価し、z-high を上向きに横切る電子を外部源とする状態から始める（sheath-model の
+  `initialize_from_wall`）。PE が必須（sheath-model の固定入射モデルは正の放出源を要求する）で、`presheath` は電子と
+  イオンの数密度が等しい必要がある。
 - `presheath` の `B_out`・`B_nw` では、上端面を外へ出た電子を反射・置き換え・脱出の 3 つに分ける。外部障壁の電位を
   準中性接合点の帯にし、帯と脱出の間の電子はセルから除き、外部根が返す遠方エネルギーの bin 表に従って置き換えた電子を
   上流電子の種として z-high から入れる（1 バッチの粒子数の端数は counter 乱数で丸める）。電子の吸収目標にその数流束を、
@@ -27,8 +29,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 
-- sheath-model を v0.3.2 に上げた（固定入射モデルと結合 API、外側領域 `B_nw` の根の計算の高速化）。Zhao モデルの結果は
-  変わらない。
+- sheath-model を v0.3.3 に上げた（固定入射モデルと結合 API、表面の解から始める初期化、外側領域 `B_nw` の根の計算の
+  高速化）。Zhao モデルの結果は変わらない。
 - z-high の外部障壁の電位を流入の access 電位と分けて持つようにした。`matching_plane_photoelectron_barrier_potential_V`
   と `matching_plane_history.csv` の `photoelectron_barrier_potential_V` は外部障壁の電位を書く（Zhao モデルでは従来どおり
   access 電位と同じ値）。

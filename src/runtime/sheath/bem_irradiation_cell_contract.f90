@@ -1,7 +1,7 @@
 !> 照射実験の壁・周期軸・下端モデル。汎用 kernel はこの型へ依存しない。
 module bem_irradiation_cell_contract
   use bem_kinds, only: dp, i32
-  use bem_types, only: bc_open, bc_periodic
+  use bem_types, only: bc_open, bc_periodic, mesh_type
   use bem_app_config_types, only: app_config
   use bem_string_utils, only: lower_ascii
   implicit none
@@ -26,6 +26,7 @@ module bem_irradiation_cell_contract
     procedure :: wall_face_name
     procedure :: wall_area
     procedure :: wall_tangents_periodic
+    procedure :: wall_height_above_mesh
   end type irradiation_cell_contract_type
 
   public :: resolve_irradiation_cell_contract
@@ -105,5 +106,14 @@ contains
     class(irradiation_cell_contract_type), intent(in) :: self
     periodic = all(pack(self%periodic_axes, [1, 2, 3] /= self%wall_axis))
   end function wall_tangents_periodic
+
+  !> 壁（z-high 面）の mesh の最上点からの高さ [m]。固定入射モデルは、表面から matching plane までの高さとして使う。
+  !! 凹凸のある表面では最上点を表面の基準とする。セルの高さは外部シースの長さより十分小さいので、基準の取り方の
+  !! 違いは外部解にほとんど影響しない。
+  pure real(dp) function wall_height_above_mesh(self, mesh) result(height)
+    class(irradiation_cell_contract_type), intent(in) :: self
+    type(mesh_type), intent(in) :: mesh
+    height = self%wall_position - maxval(mesh%bb_max(self%wall_axis, :))
+  end function wall_height_above_mesh
 
 end module bem_irradiation_cell_contract

@@ -43,7 +43,8 @@ module bem_surface_current_model
     !> 外部シースが壁放出として見るPE束 [1/(m2 s)] と平均法線エネルギー [eV]。
     real(dp) :: outer_photoelectron_flux_m2_s = 0.0_dp
     real(dp) :: outer_photoelectron_mean_energy_ev = 0.0_dp
-    !> 外部源に使ったH外向きスペクトル [1/(m2 s)]、bin別。全て0は表面放出の半Maxwell源。
+    !> 外部源に使ったH外向きスペクトル [1/(m2 s)]、bin別。全て0は初期根の外部源（Zhao モデルは表面放出の半Maxwell源、
+    !! 固定入射モデルは表面から解いた解で面を上向きに横切る電子）。
     real(dp) :: outer_photoelectron_spectrum_m2_s(outflow_spectrum_bins) = 0.0_dp
     character(len=32) :: kinetic_contract = 'none'
   end type surface_current_model_result_type
@@ -92,12 +93,15 @@ contains
 
   !> 設定されたmodelをdispatchし、固定電流closure用のtarget配列を返す。
   !! zhao_stationary で outer、fixed_reservoir で fixed_outer を渡すと、後の更新に使う外部解を返す。
-  subroutine evaluate_surface_current_model(app, result, cell, outer, fixed_outer)
+  !! fixed_reservoir では表面から matching plane（z-high）までの高さ plane_height_m [m] が要る
+  !! （irradiation_cell_contract_type%wall_height_above_mesh）。
+  subroutine evaluate_surface_current_model(app, result, cell, outer, fixed_outer, plane_height_m)
     type(app_config), intent(in) :: app
     type(surface_current_model_result_type), intent(out) :: result
     type(irradiation_cell_contract_type), intent(in), optional :: cell
     type(sheath_matching_iteration), intent(out), optional :: outer
     type(fixed_reservoir_matching_iteration), intent(out), optional :: fixed_outer
+    real(dp), intent(in), optional :: plane_height_m
     type(sheath_matching_iteration) :: local_outer
     type(fixed_reservoir_matching_iteration) :: local_fixed
     type(irradiation_cell_contract_type) :: active_cell
@@ -120,7 +124,8 @@ contains
       call evaluate_zhao_stationary_current(app, result, active_cell, local_outer)
       if (present(outer)) outer = local_outer
     case ('fixed_reservoir')
-      call evaluate_fixed_reservoir_current(app, result, active_cell, local_fixed)
+      if (.not. present(plane_height_m)) error stop 'fixed_reservoir closure requires the matching-plane height.'
+      call evaluate_fixed_reservoir_current(app, result, active_cell, plane_height_m, local_fixed)
       if (present(fixed_outer)) fixed_outer = local_fixed
     case default
       error stop 'Unknown surface current model dispatch.'
@@ -165,24 +170,43 @@ contains
     call record_outer_source(app, result, source_density_m3, source_temperature_ev)
   end subroutine evaluate_zhao_stationary_current
 
-  !> 設定の表面放出（PE の半 Maxwell 源）を外部源として固定入射モデルの零電流根を解く。
-  subroutine evaluate_fixed_reservoir_current(app, result, cell, outer)
+  !> 設定の表面放出（PE の半 Maxwell 源）で表面から零電流解を解き、表面から plane_height_m [m] の matching plane で
+  !! 評価した状態から固定入射モデルの外部解を始める（sheath-model の initialize_from_wall）。外部源は面を上向きに
+  !! 横切る電子で、受領値にはその束と平均法線エネルギーを記録する。
+  subroutine evaluate_fixed_reservoir_current(app, result, cell, plane_height_m, outer)
     type(app_config), intent(in) :: app
     type(surface_current_model_result_type), intent(inout) :: result
     type(irradiation_cell_contract_type), intent(in) :: cell
+    real(dp), intent(in) :: plane_height_m
     type(fixed_reservoir_matching_iteration), intent(out) :: outer
-    character(len=256) :: message
+    character(len=512) :: message
+    character(len=5) :: branch
+    type(fixed_reservoir_input) :: reservoir
+    type(fixed_reservoir_matching_conditions) :: plane
     real(dp) :: source_density_m3, source_temperature_ev
     integer(i32) :: status
     logical :: success
 
     call surface_photoelectron_source(app, source_density_m3, source_temperature_ev)
-    call start_fixed_outer(app, cell, maxwellian_emission(source_density_m3, source_temperature_ev), '', outer, status, &
-                           message)
+    reservoir = fixed_outer_reservoir(app, cell, maxwellian_emission(source_density_m3, source_temperature_ev))
+    branch = fixed_branch_name(app%surface_current%fixed_reservoir_branch)
+    if (branch == 'auto') then
+      call outer%initialize_from_wall(reservoir, fixed_solver(app), plane_height_m, status, message)
+    else
+      call outer%initialize_from_wall(reservoir, fixed_solver(app), plane_height_m, status, message, initial_order=branch)
+      ! initialize_from_wall は枝の方針を auto にするので、面の外部源で設定の枝だけを解き直し、更新でもその枝に限る。
+      if (status == SHEATH_OK) then
+        reservoir%emission = outer%source()
+        call outer%initialize(reservoir, fixed_solver(app), status, message, branch=branch)
+      end if
+    end if
     if (status /= SHEATH_OK) error stop 'fixed_reservoir surface-current root solve failed: '//trim(message)
-    call fixed_reservoir_closure(app, outer%conditions(), cell, result, success, message)
+    plane = outer%conditions()
+    call fixed_reservoir_closure(app, plane, cell, result, success, message)
     if (.not. success) error stop 'fixed_reservoir '//trim(message)
-    call record_outer_source(app, result, source_density_m3, source_temperature_ev)
+    reservoir%emission = outer%source()
+    result%outer_photoelectron_flux_m2_s = plane%emitted_outward_flux_m2_s
+    result%outer_photoelectron_mean_energy_ev = reservoir%emission%mean_normal_energy()
   end subroutine evaluate_fixed_reservoir_current
 
   !> 表面放出はそのままに、matching planeで観測したPE流出を外部Zhaoシースの放出源として零電流根を解き直す。
@@ -285,8 +309,8 @@ contains
     call finish_outer_closure(app, fixed_plane(conditions), result, success, message, cell)
   end subroutine fixed_reservoir_closure
 
-  !> 観測した H 外向き流出を固定入射モデルの放出源として零電流根を解く（checkpoint からの再構成）。
-  !! branch を先に試し、設定の枝が auto なら残りの枝も試す。outer を渡すと、後の更新に使う外部解を返す。
+  !> 観測した H 外向き流出スペクトルを固定入射モデルの放出源として零電流根を解く（外部根を更新した後の checkpoint
+  !! からの再構成）。branch を先に試し、設定の枝が auto なら残りの枝も試す。outer に後の更新に使う外部解を返す。
   subroutine solve_fixed_outflow_closure( &
     app, outer_flux_m2_s, outer_mean_energy_ev, branch, result, success, message, outer_spectrum_m2_s, cell, outer &
     )
@@ -296,8 +320,8 @@ contains
     type(surface_current_model_result_type), intent(out) :: result
     logical, intent(out) :: success
     character(len=*), intent(out) :: message
-    !> H外向きスペクトル [1/(m2 s)]、bin別。省略時は束と平均法線エネルギーの半Maxwell源とする。
-    real(dp), intent(in), optional :: outer_spectrum_m2_s(outflow_spectrum_bins)
+    !> H外向きスペクトル [1/(m2 s)]、bin別。
+    real(dp), intent(in) :: outer_spectrum_m2_s(outflow_spectrum_bins)
     type(irradiation_cell_contract_type), intent(in) :: cell
     type(fixed_reservoir_matching_iteration), intent(out) :: outer
     type(emission_source) :: source
@@ -499,7 +523,7 @@ contains
   end function zhao_solver
 
   !> 設定の枝で固定入射モデルの外部根を解く。明示した枝ではそれだけを解く（更新でも同じ）。auto では first_branch を
-  !! 先頭に閉じ方の残りの枝を試し、first_branch が空なら sheath-model の既定の順（分岐判定）に任せる。
+  !! 先頭に閉じ方の残りの枝を試す。
   subroutine start_fixed_outer(app, cell, emission, first_branch, outer, status, message)
     type(app_config), intent(in) :: app
     type(irradiation_cell_contract_type), intent(in) :: cell
@@ -517,8 +541,6 @@ contains
     branch = fixed_branch_name(app%surface_current%fixed_reservoir_branch)
     if (branch /= 'auto') then
       call outer%initialize(fixed_outer_reservoir(app, cell, emission), fixed_solver(app), status, message, branch=branch)
-    else if (len_trim(first_branch) == 0) then
-      call outer%initialize(fixed_outer_reservoir(app, cell, emission), fixed_solver(app), status, message)
     else
       order = first_branch
       if (trim(app%surface_current%fixed_reservoir_closure) == 'finite_column') then

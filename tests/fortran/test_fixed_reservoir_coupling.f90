@@ -3,7 +3,7 @@
 !! 脱出割合、表面電荷の収支、sheath-model の公開しきい値関数）で検証する。
 program test_fixed_reservoir_coupling
   use bem_kinds, only: dp, i32
-  use bem_constants, only: qe, kelvin_per_ev
+  use bem_constants, only: qe, kelvin_per_ev, pi
   use bem_types, only: mesh_type, sim_stats, matching_plane_stats, bc_open, bc_periodic
   use bem_mesh, only: init_mesh
   use bem_app_config, only: app_config, default_app_config, species_from_defaults, particle_inflow_reservoir
@@ -18,7 +18,8 @@ program test_fixed_reservoir_coupling
   use bem_mpi, only: mpi_context
   use bem_outflow_spectrum, only: outflow_spectrum_bins, outflow_spectrum_edges_ev
   use sheath_model, only: fixed_reservoir_matching_conditions, fixed_reservoir_matching_iteration, maxwellian_electrons, &
-                          plane_electron_reflection_threshold_ev, plane_electron_escape_threshold_ev
+                          plane_electron_reflection_threshold_ev, plane_electron_escape_threshold_ev, &
+                          fixed_reservoir_input, fixed_reservoir_solver, finite_column_result, maxwellian_emission, SHEATH_OK
   use test_support, only: test_init, test_begin, test_end, test_summary, assert_true, assert_equal_i32, &
                           assert_close_dp, delete_file_if_exists
   implicit none
@@ -29,7 +30,7 @@ program test_fixed_reservoir_coupling
   real(dp), parameter :: pe_temperature_ev = 2.2_dp
   character(len=*), parameter :: summary_path = 'test_fixed_reservoir_coupling_summary_tmp.txt'
 
-  call test_init(4)
+  call test_init(5)
 
   call test_begin('finite_column_monotone_root_closes_the_surface_budget')
   call check_finite_column_root(0.0_dp, 'B')
@@ -37,6 +38,10 @@ program test_fixed_reservoir_coupling
 
   call test_begin('finite_column_valley_root_maps_the_access_potential')
   call check_finite_column_root(inward_speed, 'A')
+  call test_end()
+
+  call test_begin('initial_root_starts_from_the_surface_solution_at_the_plane')
+  call check_wall_anchored_start()
   call test_end()
 
   call test_begin('presheath_replaced_class_maps_to_injection_and_targets')
@@ -52,7 +57,7 @@ program test_fixed_reservoir_coupling
 contains
 
   !> 有限箱の零電流根の closure。種別目標の和（表面へ置く電荷）が 0、目標の符号、上流電子の吸収目標が BEACH の
-  !! drifting Maxwell 流入束（access 電位で切った裾）に一致すること、PE の脱出目標が半 Maxwell 放出の裾
+  !! drifting Maxwell 流入束（access 電位で切った裾）に一致すること、PE の脱出目標が面の外部源（半 Maxwell）の裾
   !! exp(-(phi0 - phi_path)/T_pe) であること、流入写像が設定の電子密度をそのまま使うことを確かめる。
   subroutine check_finite_column_root(electron_drift, expected_branch)
     real(dp), intent(in) :: electron_drift
@@ -62,12 +67,12 @@ contains
     type(surface_current_model_result_type) :: result
     type(fixed_reservoir_matching_iteration) :: outer
     type(fixed_reservoir_matching_conditions) :: root
-    real(dp) :: area, access_ev, vmin, inflow, emission_flux, escape_fraction, net, scale
+    real(dp) :: area, access_ev, vmin, inflow, source_flux, escape_fraction, net, scale
     integer :: s
 
     call configure_fixture(plate, app, 'finite_column', 0_i32)
     app%particle_species(1)%drift_velocity(3) = -electron_drift
-    call evaluate_surface_current_model(app, result, fixed_outer=outer)
+    call evaluate_surface_current_model(app, result, fixed_outer=outer, plane_height_m=plane_height(app, plate))
     call assert_true(trim(result%model) == 'fixed_reservoir', 'model name must be fixed_reservoir')
     call assert_true(trim(result%outer_branch) == expected_branch, 'unexpected finite-column branch '//result%outer_branch)
     root = outer%conditions()
@@ -97,15 +102,74 @@ contains
              vmin_normal=vmin)
     call assert_close_dp(-result%species(1)%absorbed_current_a/(qe*area), inflow, 1.0e-6_dp*inflow, &
                          'BEACH inflow sampling must reproduce the plane electron inward flux')
-    emission_flux = result%photoelectron_emission_current_density_a_m2/qe
+    source_flux = result%outer_photoelectron_flux_m2_s
     escape_fraction = exp(-(result%phi0_v - min(result%phi0_v, result%species(3)%outflow_barrier_potential_v))/ &
                           pe_temperature_ev)
-    call assert_close_dp(-result%species(3)%escaped_particle_current_a/(qe*area), emission_flux*escape_fraction, &
-                         1.0e-6_dp*emission_flux, 'PE escape target must be the half-Maxwellian tail above the barrier')
+    call assert_close_dp(-result%species(3)%escaped_particle_current_a/(qe*area), source_flux*escape_fraction, &
+                         1.0e-6_dp*source_flux, 'PE escape target must be the half-Maxwellian tail above the barrier')
     call assert_close_dp(result%species(1)%outflow_barrier_potential_v, result%species(1)%kinetic_path_potential_v, &
                          0.0_dp, 'finite column has no replaced class: barrier equals the path minimum')
     call assert_equal_i32(result%replaced_return_species, 0_i32, 'finite column must not inject replaced electrons')
   end subroutine check_finite_column_root
+
+  !> 初期根は、表面の放出源で表面から解いた解を z-high（mesh の最上点からの高さ H）で評価した状態から始まる。箱を
+  !! 外部シースの長さと同程度に高くして、sheath-model の有限箱で表面から直接解いた解（高さ H + height_m）と比べる。
+  !! 面電位が表面の解の H での電位に一致し、外部源が表面放出のうち H までの電位降下を越える半 Maxwell の裾で、
+  !! 遠方へ脱出する PE が表面から解いた解のもの（壁電位を越える裾）と同じであること、枝を明示しても同じ根から
+  !! 始まることを確かめる。
+  subroutine check_wall_anchored_start()
+    real(dp), parameter :: tall_box = 3.0_dp, column_height = 50.0_dp
+    type(app_config) :: app
+    type(mesh_type) :: plate
+    type(surface_current_model_result_type) :: result, explicit
+    type(fixed_reservoir_matching_iteration) :: outer
+    type(fixed_reservoir_input) :: surface_input
+    type(fixed_reservoir_solver) :: surface_solver
+    type(finite_column_result) :: column
+    real(dp) :: height, wall, plane, emission_flux, weight
+    integer(i32) :: status
+    integer :: k
+    character(len=256) :: message
+
+    call configure_fixture(plate, app, 'finite_column', 0_i32)
+    app%sim%box_max(3) = tall_box
+    height = plane_height(app, plate)
+    call assert_close_dp(height, tall_box - 2.0e-6_dp, 1.0e-12_dp, 'the plane height is measured from the mesh top')
+    call evaluate_surface_current_model(app, result, fixed_outer=outer, plane_height_m=height)
+
+    surface_input%electrons = [maxwellian_electrons(8.7e6_dp, 12.0_dp)]
+    surface_input%electron_mass_kg = app%particle_species(1)%m_particle
+    surface_input%ion_density_m3 = 8.7e6_dp
+    surface_input%ion_entry_speed_mps = inward_speed
+    surface_input%ion_temperature_ev = 0.1_dp
+    surface_input%ion_mass_kg = app%particle_species(2)%m_particle
+    surface_input%emission = maxwellian_emission(64.0e6_dp*sin(pi/3.0_dp), pe_temperature_ev)
+    surface_solver%closure = 'finite_column'
+    surface_solver%height_m = height + column_height
+    call surface_solver%solve_finite_column(surface_input, column, status, message)
+    call assert_true(status == SHEATH_OK .and. column%branch == 'B', 'surface solve: '//trim(message))
+    wall = column%wall_potential_v
+    k = count(column%z_m <= height)
+    weight = (height - column%z_m(k))/(column%z_m(k + 1) - column%z_m(k))
+    plane = (1.0_dp - weight)*column%potential_v(k) + weight*column%potential_v(k + 1)
+    call assert_true(wall - plane > 0.5_dp, 'the tall cell must see a clear drop from the surface to the plane')
+    call assert_true(trim(result%outer_branch) == 'B', 'the plane sees the monotone surface branch')
+    call assert_close_dp(result%phi0_v, plane, 2.0e-3_dp, 'plane potential must be the surface solution at H')
+    emission_flux = result%photoelectron_emission_current_density_a_m2/qe
+    call assert_close_dp(result%outer_photoelectron_flux_m2_s, emission_flux*exp(-(wall - plane)/pe_temperature_ev), &
+                         1.0e-3_dp*result%outer_photoelectron_flux_m2_s, &
+                         'plane source must be the surface emission above the drop to H')
+    call assert_close_dp(result%outer_photoelectron_mean_energy_ev, pe_temperature_ev, 1.0e-8_dp, &
+                         'a monotone drop keeps the half-Maxwellian temperature')
+    call assert_close_dp(-result%species(3)%escaped_particle_current_a/(qe*result%reference_area_m2), &
+                         emission_flux*exp(-wall/pe_temperature_ev), 2.0e-3_dp*emission_flux*exp(-wall/pe_temperature_ev), &
+                         'escaping PE must be those of the surface solution')
+    ! 枝を明示しても、表面からの解と面の根は同じ。
+    app%surface_current%fixed_reservoir_branch = 'b'
+    call evaluate_surface_current_model(app, explicit, fixed_outer=outer, plane_height_m=height)
+    call assert_true(trim(explicit%outer_branch) == 'B', 'an explicit branch must keep that branch')
+    call assert_close_dp(explicit%phi0_v, result%phi0_v, 1.0e-9_dp, 'an explicit branch must start from the same root')
+  end subroutine check_wall_anchored_start
 
   !> 外側領域付きの B_nw の面上条件（sheath-model の零電流根から取った値を J=0 に丸めたもの）を closure へ写す。
   !! 外向き電子の 3 区分のしきい値が sheath-model の公開関数と一致し、置き換えて戻す電子が上流電子の種の注入と
@@ -182,28 +246,29 @@ contains
 
   !> 観測窓の流出スペクトルで有限箱の根を更新し、その receipt を summary.txt の書式で書いて読み戻してから再開すると、
   !! 保存した枝・面電位・目標が再構成されることを確かめる。更新は、simulator と同じく summary 用に解いた初期根を
-  !! 渡して始め（解き直さない）、自分で解いた初期根と同じ receipt になることも確かめる。
+  !! 渡して始め（解き直さない）、自分で解いた初期根と同じ receipt になることも確かめる。更新前の receipt からの
+  !! 再開は、初期根（表面の解から始めた面の外部源）に戻る。
   subroutine check_refresh_checkpoint_round_trip()
     type(app_config) :: app
     type(mesh_type) :: plate
     type(sim_stats) :: receipts
-    type(matching_plane_stats) :: restored
-    type(surface_closure_contract_type) :: closure, restored_closure
-    type(zhao_outflow_refresh_type) :: refresh, resumed, solved
+    type(matching_plane_stats) :: restored, restored_initial
+    type(surface_closure_contract_type) :: closure, restored_closure, initial_closure
+    type(zhao_outflow_refresh_type) :: refresh, resumed, solved, resumed_initial
     type(surface_current_model_result_type) :: initial_model
     type(fixed_reservoir_matching_iteration) :: initial_outer
+    type(fixed_reservoir_matching_conditions) :: initial_plane
     type(sim_stats) :: solved_receipts
     type(surface_closure_contract_type) :: solved_closure
     type(mpi_context) :: mpi
     real(dp) :: moments(4 + outflow_spectrum_bins, 3, 1), emission_charge(3), closed(3), unclosed(3)
     real(dp) :: edges(outflow_spectrum_bins + 1), spectrum(outflow_spectrum_bins), raw_out, initial_phi
-    integer :: k, unit, ios, eq
-    logical :: refreshed, found(matching_plane_summary_key_count)
-    character(len=8192) :: line
+    integer :: k
+    logical :: refreshed
 
     call configure_fixture(plate, app, 'finite_column', 1_i32)
     receipts = sim_stats()
-    call evaluate_surface_current_model(app, initial_model, fixed_outer=initial_outer)
+    call evaluate_surface_current_model(app, initial_model, fixed_outer=initial_outer, plane_height_m=plane_height(app, plate))
     call refresh%initialize(app, plate, receipts%matching_plane, closure, initial_model=initial_model, &
                             initial_fixed_outer=initial_outer)
     call assert_true(trim(receipts%matching_plane%outer_branch) == 'B', 'initial receipt must record the branch')
@@ -214,6 +279,15 @@ contains
     call assert_close_dp(closure%species(3)%escaped_particle_current_a, solved_closure%species(3)%escaped_particle_current_a, &
                          0.0_dp, 'a reused initial root must give the same targets')
     initial_phi = receipts%matching_plane%phi_v
+    initial_plane = initial_outer%conditions()
+    call assert_close_dp(receipts%matching_plane%photoelectron_outward_flux_m2_s, &
+                         initial_plane%emitted_outward_flux_m2_s, 0.0_dp, &
+                         'initial receipt must record the plane source of the outer root')
+    call summary_round_trip(receipts%matching_plane, restored_initial)
+    call resumed_initial%initialize(app, plate, restored_initial, initial_closure)
+    call assert_close_dp(restored_initial%phi_v, initial_phi, 0.0_dp, 'restart before a refresh must restore the initial root')
+    call assert_close_dp(initial_closure%species(3)%escaped_particle_current_a, closure%species(3)%escaped_particle_current_a, &
+                         0.0_dp, 'restart before a refresh must restore the initial targets')
     edges = outflow_spectrum_edges_ev()
     do k = 1, outflow_spectrum_bins
       spectrum(k) = exp(-edges(k)/2.0_dp) - exp(-edges(k + 1)/2.0_dp)
@@ -237,8 +311,27 @@ contains
                          receipts%matching_plane%photoelectron_outward_flux_m2_s, &
                          1.0e-12_dp*receipts%matching_plane%photoelectron_outward_flux_m2_s, 'receipt partition')
 
+    call summary_round_trip(receipts%matching_plane, restored)
+    call assert_true(restored%outer_branch == receipts%matching_plane%outer_branch, 'summary must keep the branch')
+    call resumed%initialize(app, plate, restored, restored_closure)
+    call assert_close_dp(restored%phi_v, receipts%matching_plane%phi_v, 1.0e-6_dp, 'restart must reproduce phi0')
+    call assert_equal_i32(restored%iterations, receipts%matching_plane%iterations, 'restart keeps the solve count')
+    call assert_close_dp(restored_closure%species(3)%escaped_particle_current_a, closure%species(3)%escaped_particle_current_a, &
+                         1.0e-6_dp*abs(closure%species(3)%escaped_particle_current_a), 'restart reproduces the PE target')
+    call assert_close_dp(restored_closure%top_field_v_m, closure%top_field_v_m, 1.0e-6_dp*abs(closure%top_field_v_m), &
+                         'restart reproduces the top field')
+  end subroutine check_refresh_checkpoint_round_trip
+
+  !> receipt を summary.txt の書式で書き、読み戻す。
+  subroutine summary_round_trip(receipt, restored)
+    type(matching_plane_stats), intent(in) :: receipt
+    type(matching_plane_stats), intent(out) :: restored
+    integer :: unit, ios, eq
+    logical :: found(matching_plane_summary_key_count)
+    character(len=8192) :: line
+
     open (newunit=unit, file=summary_path, status='replace', action='write')
-    call write_matching_plane_summary(unit, receipts%matching_plane)
+    call write_matching_plane_summary(unit, receipt)
     close (unit)
     restored = matching_plane_stats()
     found = .false.
@@ -251,15 +344,19 @@ contains
     end do
     close (unit)
     call delete_file_if_exists(summary_path)
-    call assert_true(restored%outer_branch == receipts%matching_plane%outer_branch, 'summary must keep the branch')
-    call resumed%initialize(app, plate, restored, restored_closure)
-    call assert_close_dp(restored%phi_v, receipts%matching_plane%phi_v, 1.0e-6_dp, 'restart must reproduce phi0')
-    call assert_equal_i32(restored%iterations, receipts%matching_plane%iterations, 'restart keeps the solve count')
-    call assert_close_dp(restored_closure%species(3)%escaped_particle_current_a, closure%species(3)%escaped_particle_current_a, &
-                         1.0e-6_dp*abs(closure%species(3)%escaped_particle_current_a), 'restart reproduces the PE target')
-    call assert_close_dp(restored_closure%top_field_v_m, closure%top_field_v_m, 1.0e-6_dp*abs(closure%top_field_v_m), &
-                         'restart reproduces the top field')
-  end subroutine check_refresh_checkpoint_round_trip
+  end subroutine summary_round_trip
+
+  !> 表面（mesh の最上点）から z-high までの高さ [m]。
+  real(dp) function plane_height(app, fixture_mesh) result(height)
+    type(app_config), intent(in) :: app
+    type(mesh_type), intent(in) :: fixture_mesh
+    type(irradiation_cell_contract_type) :: cell
+    integer(i32) :: status
+    character(len=256) :: message
+
+    call resolve_irradiation_cell_contract(app, cell, status, message)
+    height = cell%wall_height_above_mesh(fixture_mesh)
+  end function plane_height
 
   !> 太陽風の電子・イオンと z-high からの光電子を持つ平板の周期セル。外部シースは固定入射モデル。
   subroutine configure_fixture(fixture_mesh, fixture_cfg, closure, refresh_batches)

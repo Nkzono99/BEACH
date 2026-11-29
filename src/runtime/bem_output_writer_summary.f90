@@ -49,7 +49,7 @@ contains
     current_model = identity%initial_model
     fingerprint = identity%mesh_fingerprint
   else
-    call evaluate_surface_current_model(cfg, current_model, cell)
+    call evaluate_surface_current_model(cfg, current_model, cell, plane_height_m=cell%wall_height_above_mesh(mesh))
     fingerprint = mesh_fingerprint(mesh)
   end if
   call derive_field_panel_config(cfg%sim, field_config, panel_config)

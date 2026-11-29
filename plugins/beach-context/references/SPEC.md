@@ -395,8 +395,9 @@ half-Maxwellian）から根を再構成し、途中の窓は再開時点から�
 
 `sheath.closure="fixed_reservoir"`（固定入射モデル）は、遠方0 Vの電子分布と密度を固定した外部シースの零電流根を
 sheath-modelの`fixed_reservoir_matching_iteration`で解きます。遠方の電子はambient electronの密度・温度・内向きdriftの
-Maxwell分布1成分、イオンはZhaoと同じ超音速流体（圧力係数1）、放出源はZhaoと同じ（初期根は表面PEの半Maxwell源、更新後は観測流出の
-binスペクトル）です。`sheath.fixed_reservoir.closure`は`finite_column`（高さ`height_m`に0 Vの上端、枝A/B/C）か
+Maxwell分布1成分、イオンはZhaoと同じ超音速流体（圧力係数1）、放出源は更新後はZhaoと同じ観測流出のbinスペクトルです。
+初期根は、表面PEの半Maxwell源で表面から解いた解をz-high（mesh最上点からの高さ$H$）で評価した状態から始め
+（sheath-modelの`initialize_from_wall`）、その解でz-highを上向きに横切る電子を放出源とします。`sheath.fixed_reservoir.closure`は`finite_column`（高さ`height_m`に0 Vの上端、枝A/B/C）か
 `presheath`（電子置換のある準中性の外側領域、枝A/B_out/B_nw/C）で、`branch`は`"auto"`か閉じ方の枝です。preflightは、
 PEの存在（sheath-modelの固定入射モデルは正の放出源を要求する）、`finite_column`の正の高さ、`presheath`の高さなしと
 電子・イオン密度の一致（相対$10^{-10}$）、枝名と閉じ方の対応、`[sheath.zhao]`を書かないことを検証します。
@@ -413,8 +414,8 @@ $E$を一様に選び、z-high面平均電位$\phi_f$で法線エネルギー$E+
 PE脱出$e\Gamma_{removed}$（外部源のうち反射で戻らない分）で、零電流根では$\Gamma_{e,in}+\Gamma_{repl}-\Gamma_i-\Gamma_{removed}=0$なので
 表面収支はZhaoと同じく毎batch閉じます。kinetic contractは`fixed_reservoir_barrier_v1`です。
 外部根の更新は現在の枝を先に試し（B_outは前回の谷から継続）、再開は`summary.txt`の`matching_plane_branch`の枝を先頭に
-保存した放出源から根を解き直します（AとB_outは壁電位の符号で区別できないため枝を保存する）。枝を持たない
-checkpointからの固定入射モデルの再開は停止します。
+保存した放出源（スペクトル）から根を解き直します（AとB_outは壁電位の符号で区別できないため枝を保存する）。スペクトルを
+持つのに枝を持たないcheckpointからの固定入射モデルの再開は停止します。外部根を更新する前のcheckpointからは初期根を解き直します。
 
 このstationary modelはbox外の電場・空間電荷・Debye shielding・return軌道・遅延を解かず、
 `outflow_refresh_batches=0`ではrun中の表面電位に応じてtargetを再計算しません。z-high反射は外部turning pointまでの距離・飛行時間を省略するadiabaticな境界closureです。

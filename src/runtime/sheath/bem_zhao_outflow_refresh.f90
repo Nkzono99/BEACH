@@ -62,8 +62,9 @@ module bem_zhao_outflow_refresh
 
 contains
 
-  !> 新規 run では設定の表面放出を外部源とする静的根から始め、再開では保存した外部源で根を再構成する。
-  !! 新規 run で呼出し側が同じ設定の静的根（initial_model と、モデルに応じた外部解）を解き済みなら、解き直さずに使う。
+  !> 新規 run では設定の表面放出から解いた初期根から始め、再開では保存した外部源で根を再構成する。固定入射モデルの
+  !! 外部根をまだ更新していない checkpoint は、新規 run と同じ初期根（表面から解いた解を面で評価した状態）から始める。
+  !! 呼出し側が同じ設定の初期根（initial_model と、モデルに応じた外部解）を解き済みなら、解き直さずに使う。
   subroutine initialize(self, app, mesh, receipt, surface_closure, cell, initial_model, initial_outer, initial_fixed_outer)
     class(zhao_outflow_refresh_type), intent(out) :: self
     type(app_config), intent(in) :: app
@@ -95,31 +96,24 @@ contains
     end if
     self%refresh_batches = app%surface_current%outflow_refresh_batches
 
-    if (receipt%state_valid .and. self%fixed_reservoir) then
-      ! 固定入射モデルは光電子を必須とするので、保存した外部源は常に正。符号から枝を決められない（A と B_out は
-      ! どちらも谷を持つ）ので、保存した枝から解き直す。
+    if (receipt%state_valid .and. self%fixed_reservoir .and. any(receipt%photoelectron_spectrum_m2_s > 0.0_dp)) then
+      ! 更新後の外部源は観測スペクトル。符号から枝を決められない（A と B_out はどちらも谷を持つ）ので、保存した枝から
+      ! 解き直す。
       if (len_trim(receipt%outer_branch) == 0) then
         error stop 'fixed_reservoir outflow refresh checkpoint has no matching_plane_branch.'
       end if
-      if (any(receipt%photoelectron_spectrum_m2_s > 0.0_dp)) then
-        call solve_fixed_outflow_closure( &
-          app, receipt%photoelectron_outward_flux_m2_s, receipt%photoelectron_mean_normal_energy_ev, &
-          receipt%outer_branch, self%state, success, message, outer_spectrum_m2_s=receipt%photoelectron_spectrum_m2_s, &
-          cell=self%cell, outer=self%fixed_outer &
-          )
-      else
-        call solve_fixed_outflow_closure( &
-          app, receipt%photoelectron_outward_flux_m2_s, receipt%photoelectron_mean_normal_energy_ev, &
-          receipt%outer_branch, self%state, success, message, cell=self%cell, outer=self%fixed_outer &
-          )
-      end if
+      call solve_fixed_outflow_closure( &
+        app, receipt%photoelectron_outward_flux_m2_s, receipt%photoelectron_mean_normal_energy_ev, &
+        receipt%outer_branch, self%state, success, message, receipt%photoelectron_spectrum_m2_s, self%cell, &
+        self%fixed_outer &
+        )
       if (.not. success) then
         error stop 'fixed_reservoir outflow refresh could not reconstruct the checkpoint outer state: '//trim(message)
       end if
       self%accepted_solves = receipt%iterations
       self%last_change = receipt%residual
       self%reflected_flux_m2_s = receipt%electron_outward_flux_m2_s
-    else if (receipt%state_valid) then
+    else if (receipt%state_valid .and. .not. self%fixed_reservoir) then
       if (receipt%photoelectron_outward_flux_m2_s == 0.0_dp) then
         ! Before the first SEE-only refresh, the saved source is zero and the root is Type C.
         call evaluate_surface_current_model(app, self%state, self%cell, self%outer)
@@ -151,7 +145,8 @@ contains
         if (present(initial_outer)) self%outer = initial_outer
         if (present(initial_fixed_outer)) self%fixed_outer = initial_fixed_outer
       else
-        call evaluate_surface_current_model(app, self%state, self%cell, self%outer, self%fixed_outer)
+        call evaluate_surface_current_model(app, self%state, self%cell, self%outer, self%fixed_outer, &
+                                            self%cell%wall_height_above_mesh(mesh))
       end if
       self%accepted_solves = 1_i32
       self%last_change = 0.0_dp
