@@ -27,7 +27,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 
-- sheath-model を v0.3.1 に上げた（固定入射モデルと結合 API、外側領域 `B_nw` の根の計算の高速化）。Zhao モデルの結果は
+- sheath-model を v0.3.2 に上げた（固定入射モデルと結合 API、外側領域 `B_nw` の根の計算の高速化）。Zhao モデルの結果は
   変わらない。
 - z-high の外部障壁の電位を流入の access 電位と分けて持つようにした。`matching_plane_photoelectron_barrier_potential_V`
   と `matching_plane_history.csv` の `photoelectron_barrier_potential_V` は外部障壁の電位を書く（Zhao モデルでは従来どおり

@@ -22,7 +22,7 @@ title: 外部シースとの接続（固定入射モデル）
 | `finite_column` | 上端面から高さ `height_m` に 0 V の上端を置く有限箱。上端の電場は自由 | `A`（箱の中に谷）、`B`（単調・壁が正）、`C`（単調・壁が負） |
 | `presheath` | 無衝突シースの外に、電子が置き換えられる準中性の外側領域 | `A`（シース内に谷）、`B_out`（外側領域に谷）、`B_nw`（谷なし・壁が正）、`C`（壁が負） |
 
-枝と仮定の詳細は sheath-model の[固定入射モデル](https://github.com/Nkzono99/sheath-model/blob/v0.3.1/docs/model.md#fixed-reservoir)にあります。
+枝と仮定の詳細は sheath-model の[固定入射モデル](https://github.com/Nkzono99/sheath-model/blob/v0.3.2/docs/model.md#fixed-reservoir)にあります。
 `sheath.fixed_reservoir.branch="auto"` では、`finite_column` は単調解を先に試し、`presheath` は sheath-model の
 分岐判定の順に試します。`a`・`b` などを書くとその枝だけを、初期根でも外部根の更新でも解きます。
 
