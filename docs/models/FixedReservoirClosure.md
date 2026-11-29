@@ -1,0 +1,147 @@
+title: 外部シースとの接続（固定入射モデル）
+
+# 外部シースとの接続（固定入射モデル）
+
+周期表面のセルの上端面（z-high 面）を、遠方の電子分布と密度を固定した外部シースへ接続したいときに読むページです。
+[Zhao 定常シース](ZhaoStationaryClosure.md)は上流電子の密度を未知数として解きますが、固定入射モデル
+（`sheath.closure="fixed_reservoir"`）は設定した電子の分布をそのまま遠方に置き、有限の箱または準中性の外側領域で
+外部シースを閉じます。上流の電子分布を観測値などで決めたい場合に使います。
+
+根から上端面の条件（粒子種ごとの電流、壁電位 $\phi_0$、法線電場、流入分布、流出障壁）を作り、外部根を観測流出で
+更新する流れは Zhao モデルと共通です。このページは固定入射モデルで違う点だけを説明します。
+
+## 何を解くか
+
+遠方（電位 0 V）の電子を、設定の電子種の密度 $n_e$・温度 $T_e$・内向き drift の Maxwell 分布 1 成分で固定します。
+イオンは Zhao モデルと同じ上流から連続する超音速の流体（圧力係数 1）、放出電子は PE の表面放出（初期根）または
+上端面で観測した流出スペクトルです。表面への正味電流が 0 になる壁電位 $\phi_0$ を解きます。外部シースの閉じ方は
+`sheath.fixed_reservoir.closure` で選びます。
+
+| 閉じ方 | 外部シースの形 | 枝 |
+|---|---|---|
+| `finite_column` | 上端面から高さ `height_m` に 0 V の上端を置く有限箱。上端の電場は自由 | `A`（箱の中に谷）、`B`（単調・壁が正）、`C`（単調・壁が負） |
+| `presheath` | 無衝突シースの外に、電子が置き換えられる準中性の外側領域 | `A`（シース内に谷）、`B_out`（外側領域に谷）、`B_nw`（谷なし・壁が正）、`C`（壁が負） |
+
+枝と仮定の詳細は sheath-model の[固定入射モデル](https://github.com/Nkzono99/sheath-model/blob/v0.3.1/docs/model.md#fixed-reservoir)にあります。
+`sheath.fixed_reservoir.branch="auto"` では、`finite_column` は単調解を先に試し、`presheath` は sheath-model の
+分岐判定の順に試します。`a`・`b` などを書くとその枝だけを、初期根でも外部根の更新でも解きます。
+
+## BEACH での扱い
+
+### 電子をそのまま入れる
+
+Zhao モデルと違い、外部根は電子の密度を調整しません。上端面からの電子流入は設定の $n_e$ のまま、外部シースの
+経路の最低電位（`A` と `B_out` の谷、それ以外は 0 V）に届く分だけを入れます。この流入束は外部根の電子流入束
+（sheath-model の `plane_electron_inward_flux_m2_s`）と一致し、電子の吸収目標の倍率は統計誤差の範囲で 1 になります。
+`presheath` は遠方の準中性を前提にするので、電子とイオンの数密度を等しくします（違えば設定エラー）。
+`finite_column` の上端は非中性でもかまいません。
+
+### 外向き電子の 3 区分
+
+上端面を外向きに横切った電子（PE、SEE、セル内で反射した上流電子）は、横切った点の電位 $\phi_c$ と法線運動エネルギー
+$K$ [eV] で 3 つに分けます。
+
+| 法線エネルギー | 外部シースでの行き先 | BEACH の扱い |
+|---|---|---|
+| $K \le \phi_c - \phi_{refl}$ | 無衝突シースの中で折り返す | 同じ $K$ で上端面へ戻す（反射） |
+| $\phi_c - \phi_{refl} < K < \phi_c - \min(\phi_c, \phi_{path})$ | 外側領域で折り返し、遠方の分布で置き換えられる | セルから除き、置き換えた電子を別に入れる |
+| $K \ge \phi_c - \min(\phi_c, \phi_{path})$ | 遠方へ脱出する | セルから除く |
+
+$\phi_{path}$ は経路の最低電位、$\phi_{refl}$ はそのまま戻る電子の最も低い折り返し電位です。置き換えが起きるのは
+`B_out` と `B_nw` だけで（$\phi_{refl}$ は準中性接合点の帯の電位）、他の枝では $\phi_{refl}=\phi_{path}$ となり、
+除く電子はすべて脱出です。
+
+置き換えた電子は、外部根が返す遠方エネルギー $E$ の bin 表（bin ごとの数流束）に従って、上流電子の粒子種として
+上端面から入れます。bin を数流束の割合で選び、bin の中では $E$ を一様に選び、上端面での法線運動エネルギーを
+$E+\phi_f$（$\phi_f$ はバッチ開始時の上端面の平均電位）とします。接線速度は電子種の温度と drift の Maxwell 分布です。
+1 バッチの粒子数は数流束 × 面積 × バッチ幅 / 重みで、端数はバッチ番号から決まる乱数で切り上げるか切り捨てます
+（全 rank で同じ数になり、checkpoint に残差を持ちません）。
+
+### 電流の目標
+
+| 経路 | 目標 |
+|---|---|
+| 電子の吸収 | $-e(\Gamma_{e,in}+\Gamma_{repl})$。$\Gamma_{repl}$ は置き換えて戻す電子の数流束 |
+| イオンの吸収 | $e\Gamma_i$ |
+| 光電子の脱出 | $e\Gamma_{removed}$。$\Gamma_{removed}$ は外部源のうち反射で戻らない分（脱出と置き換え） |
+| 光電子の帰還 | $e\Gamma_{removed}$ − PE の放出 |
+
+零電流根では $\Gamma_{e,in}+\Gamma_{repl}-\Gamma_i-\Gamma_{removed}=0$ なので、表面の電流は Zhao モデルと同じく毎バッチ閉じます。
+SEE と反射電子の配分は Zhao モデルと同じです（[外部根を更新する](ZhaoStationaryClosure.md#外部根を更新する)）。
+「脱出」の目標と receipt には置き換えられる外向き電子も入ります。
+
+### 外部根の更新と再開
+
+外部根の更新（`sheath.coupling.outflow_refresh_batches`）は Zhao モデルと同じ窓の集計と放出源を使い、sheath-model の
+`fixed_reservoir_matching_iteration` で解き直します。現在の枝を先に試し、`B_out` は前回の谷から続けます。
+根が見つからなければ警告して直前の根を保ちます。
+
+再開では、`summary.txt` に保存した放出源（スペクトル）と枝（`matching_plane_branch`）から根を作り直します。
+`A` と `B_out` はどちらも谷を持ち、壁電位の符号だけでは区別できないため、枝を保存します。保存した枝を先に試し、
+`branch="auto"` なら残りの枝も試します。
+
+### 計算時間
+
+1 回の零電流根の計算時間は閉じ方と枝で大きく違います。release ビルド・1 コア・sheath-model の既定の数値設定で、
+設定例と同じ太陽風（8.7 cm⁻³、$T_e$ = 12 eV、PE 2.2 eV）では次のとおりでした。
+
+| 閉じ方・枝 | 1 回の根 |
+|---|---:|
+| `finite_column` の `B` / `A` | 0.01 s / 0.6 s |
+| `presheath` の `A` | 約 6 s |
+| `presheath` の `B_nw` | 約 20 s（観測スペクトルでの更新は 1 回約 13 s） |
+
+新規の run は開始時に初期根を 1 回、更新のたびに 1 回以上（枝が変わればその分）解きます。再開では、summary 用の
+初期根と、保存した放出源からの根の 2 回を解きます。
+`presheath` では `outflow_refresh_batches` を、根の計算時間がバッチの時間に比べて小さくなるように選びます。
+
+## 設定
+
+```toml
+[sheath]
+closure = "fixed_reservoir"
+
+[sheath.fixed_reservoir]
+closure = "finite_column"
+height_m = 50.0
+branch = "auto"
+
+[sheath.species]
+electron = "solar_wind_electron"
+ion = "solar_wind_ion"
+photoelectron = "photoelectron"
+
+[sheath.photoelectrons]
+solar_elevation_deg = 60.0
+ref_density_m3 = 6.4e7
+
+[sheath.coupling]
+outflow_refresh_batches = 2
+```
+
+- 粒子種の役割、流入と開放境界、周期セルと場の条件は Zhao モデルと同じです（[入力パラメータ](../reference/Parameters.md#sheath)）。
+- PE が必須です。sheath-model の固定入射モデルは正の放出源を必要とするので、`source_scale=0.0` は設定エラーになります。
+- `[sheath.zhao]` は書きません。イオンの圧力係数は 1（等温）です。
+- 電子の drift はそのまま遠方の分布に入ります。Zhao モデルのような上流の帯の制約（`upstream_field_floor_v_m`）はありません。
+
+完全な例は [`examples/fixed_reservoir_finite_column.toml`](../../examples/fixed_reservoir_finite_column.toml) と
+[`examples/fixed_reservoir_presheath.toml`](../../examples/fixed_reservoir_presheath.toml) です。
+
+## 確認する出力
+
+| 出力 | 見るもの |
+|---|---|
+| `summary.txt` | `surface_current_model_fixed_reservoir_closure`、`surface_current_model_fixed_reservoir_branch`、`surface_current_model_replaced_return_flux_m2_s`（初期根）。外部根の更新では `matching_plane_branch` と `matching_plane_*` |
+| 標準出力 | 更新ごとの `fixed_reservoir outflow refresh:` 行（枝、$\phi_0$、置き換えて戻す電子の数流束） |
+| `fixed_current_history.csv` | 電子・イオン・PE の倍率が 1 の近く |
+| `matching_plane_history.csv` | `photoelectron_barrier_potential_V` は外向き電子を反射させる電位（`B_out`・`B_nw` では帯）、`electron_access_potential_V` は流入の経路の最低電位 |
+
+出力の列と receipt の定義は[出力形式](../reference/OutputReference.md#zhao_stationary)にあります。
+
+## 適用範囲
+
+- 外部シースの仮定（平面、無衝突、非磁化、定常、セルは厚さ 0 の壁）と、box 外の過渡を解かない点は
+  [Zhao モデルの適用範囲](ZhaoStationaryClosure.md#適用範囲)と同じです。
+- 遠方の電子は Maxwell 分布 1 成分です。κ 分布や複数成分は BEACH の設定から指定できません。
+- 置き換えて戻す電子の bin 内の分布は一様とし、上端面の位置による電位の違いは面平均電位で代表させます。
+- `presheath` の外側領域の長さ（電子置換長）はセルより十分長いと仮定し、外側領域での粒子の時間・横移動は扱いません。

@@ -32,9 +32,12 @@ module bem_surface_closure_contract
     !> kinetic_face での流入写像（上流 0 V の貯留部からの流入）と外部障壁（外向きに抜けた粒子の戻り）の有無。
     logical :: has_inflow_kinetic_map = .false.
     logical :: has_outflow_kinetic_barrier = .false.
-    !> 上流 0 V と kinetic_face の間でこの species が越える経路の極値電位 [V]。
-    !! 流入写像の access 電位と外部障壁の電位を兼ねる（同じ外部シース経路の値なので、両者は一致する）。
+    !> 上流 0 V と kinetic_face の間でこの species が越える経路の極値電位 [V]。流入写像の access 電位。
     real(dp) :: kinetic_path_potential_v = 0.0_dp
+    !> 外部障壁の電位 [V]。kinetic_face を外向きに抜けた粒子は、法線エネルギーがこの電位と局所電位の差に
+    !! 届かなければ戻る。Zhao モデルでは経路の極値電位と同じで、固定入射モデルの B_out・B_nw では
+    !! 無衝突シース内で折り返す最も低い電位（準中性接合点の帯）になる。
+    real(dp) :: outflow_barrier_potential_v = 0.0_dp
     !> 流入写像の0 V貯留部にあるMaxwellianの密度 [m^-3]。0以下ならspecies設定の密度を使う。
     real(dp) :: inflow_reservoir_density_m3 = 0.0_dp
   end type species_closure_channel_type
@@ -51,6 +54,11 @@ module bem_surface_closure_contract
     real(dp) :: top_field_v_m = 0.0_dp
     !> 外部障壁で戻る粒子を周期セル内の一様な位置へ戻す。
     logical :: outer_return_cell_uniform = .false.
+    !> 外部モデルが吸収して置き換えた電子を kinetic_face から入れる species（0 なら無し）と、そのスペクトル。
+    !! 遠方エネルギー E [eV] の bin 境界と bin ごとの数流束 [1/(m^2 s)]。面での法線エネルギーは E + 面の電位。
+    integer(i32) :: replaced_return_species = 0_i32
+    real(dp), allocatable :: replaced_return_energy_edges_ev(:)
+    real(dp), allocatable :: replaced_return_flux_m2_s(:)
   end type surface_closure_contract_type
 
 contains

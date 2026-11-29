@@ -226,7 +226,7 @@ contains
         if (.not. ieee_is_finite(cfg%sim%batch_duration) .or. cfg%sim%batch_duration <= 0.0_dp) then
           error stop 'run.batch.duration_s must be > 0 for fixed_current.'
         end if
-        automatic_current_species = trim(lower_ascii(cfg%surface_current%model)) == 'zhao_stationary' .and. &
+        automatic_current_species = outer_sheath_model(lower_ascii(cfg%surface_current%model)) .and. &
                                     (trim(spec%species_key) == trim(cfg%surface_current%electron_species) .or. &
                                      trim(spec%species_key) == trim(cfg%surface_current%ion_species) .or. &
                                      trim(spec%species_key) == trim(cfg%surface_current%photoelectron_species))

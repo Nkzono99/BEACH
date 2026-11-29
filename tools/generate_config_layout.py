@@ -91,9 +91,25 @@ def generate_schema(schema):
         'type': 'integer', 'minimum': 0, 'maximum': 2147483647, 'default': 3}
     schema['$defs']['surfaceCurrentModel']['properties']['secondary_electron_species'] = {
         'type': 'string', 'maxLength': 64}
+    surface = schema['$defs']['surfaceCurrentModel']['properties']
+    surface['fixed_reservoir_closure'] = {
+        'type': 'string', 'enum': ['finite_column', 'presheath'],
+        'description': 'Fixed-reservoir model only. finite_column puts a 0 V top at height_m above the matching plane; '
+                       'presheath adds a quasi-neutral outer region with electron replacement.'}
+    surface['fixed_reservoir_height_m'] = {
+        'type': 'number', 'exclusiveMinimum': 0,
+        'description': 'Height [m] of the 0 V top above the matching plane. Required by, and only allowed for, '
+                       'closure finite_column.'}
+    surface['fixed_reservoir_branch'] = {
+        'type': 'string', 'enum': ['auto', 'a', 'b', 'c', 'b_out', 'b_nw'], 'default': 'auto',
+        'description': 'auto or one branch of the closure (finite_column: a, b, c; presheath: a, b_out, b_nw, c). '
+                       'An explicit branch is the only one tried, also on outflow refresh.'}
+    surface['outflow_refresh_batches']['description'] = (
+        'Outer sheath closures only. Re-solve the outer zero-current root every N accepted batches from the '
+        'electron outflow observed at the z-high matching plane. 0 keeps the initial root.')
     schema['$defs']['surfaceCurrentModel']['properties']['include_reflected_electrons'] = {
         'type': 'boolean', 'default': True,
-        'description': 'Zhao stationary only; takes effect with outflow_refresh_batches > 0. Add ambient electrons that reflect '
+        'description': 'Outer sheath closures only; takes effect with outflow_refresh_batches > 0. Add ambient electrons that reflect '
                        'inside the cell and leave through the z-high matching plane to the outer emitted source; '
                        'the closure credits their tracked escape to the electron absorbed target and subtracts it '
                        'from the emitted-electron targets. Without photoelectrons and secondary electrons the reflected '
@@ -150,7 +166,7 @@ def generate_schema(schema):
         'mesh':'Surface geometry, OBJ input, groups, and templates.',
         'particles':'Boundary actions, reservoir, tracking, species and sampling.',
         'fields':'Field boundary, imposed fields, solver and periodic backend.',
-        'sheath':'External sheath zero-current closure, roles, photoelectron source and outer-root refresh.',
+        'sheath':'External sheath zero-current closure (Zhao or fixed reservoir), roles, photoelectron source and outer-root refresh.',
         'output':'Files, history, checkpoints and diagnostics.'}
     for key,description in descriptions.items():
         grouped['properties'][key]['description']=description

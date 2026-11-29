@@ -7,7 +7,7 @@ title: プラズマ中の周期表面を設定する
 決める必要があります。このページでは上端の閉じ方を 4 つの方式から選び、方式ごとの設定の差分と、
 実行後に確認する出力を示します。
 
-外部シースと整合した帯電を求めるなら、外部シースとの接続（Zhao 定常シース）を使います。
+外部シースと整合した帯電を求めるなら、外部シースとの接続（Zhao 定常シース、または遠方の電子分布を固定する固定入射モデル）を使います。
 表面内での電荷の再分配だけを比べるなら、閉じた光電子が最も単純です。
 
 ## 共通の構成
@@ -135,6 +135,13 @@ lower_boundary_model = "e_bottom_zero"
 外部根を更新する例は [`zero_current_refresh.toml`](../../examples/zero_current_refresh.toml)、
 光電子なし（Type C）の例は [`zero_current_no_photo.toml`](../../examples/zero_current_no_photo.toml) です。
 モデルの仮定と既知の制約は[外部シースとの接続](../models/ZhaoStationaryClosure.md)にあります。
+
+上流の電子分布を設定の密度・温度・drift のまま固定したいときは、`sheath.closure="fixed_reservoir"` と
+`[sheath.fixed_reservoir]` に替えます（`[sheath.zhao]` は書かず、PE が必須）。外部シースを高さ `height_m` の有限箱で閉じる
+`finite_column` と、準中性の外側領域で閉じる `presheath` があり、`presheath` の根は 1 回に数秒から数十秒かかります。
+違いは[外部シースとの接続（固定入射モデル）](../models/FixedReservoirClosure.md)、完全な設定は
+[`examples/fixed_reservoir_finite_column.toml`](../../examples/fixed_reservoir_finite_column.toml) と
+[`fixed_reservoir_presheath.toml`](../../examples/fixed_reservoir_presheath.toml) です。
 
 ## 結果を確認する
 

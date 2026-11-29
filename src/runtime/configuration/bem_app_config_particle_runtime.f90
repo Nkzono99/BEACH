@@ -39,10 +39,12 @@ module bem_app_config_particle_runtime
   integer(i32), parameter, public :: slot_kind_volume = 1_i32
   integer(i32), parameter, public :: slot_kind_photo_ray = 2_i32
   integer(i32), parameter, public :: slot_kind_reservoir_face = 3_i32
+  !> 外部モデルが置き換えて kinetic face から戻す電子（closure の replaced_return スペクトル）。
+  integer(i32), parameter, public :: slot_kind_replaced_return = 4_i32
 
   !> 1 バッチの注入 layout。全 rank で同じ global 粒子数と面ごとの速度補正を持ち、
   !! `static` の rank 分割と `shared` の slot pool の両方がこれを基に粒子を作る。
-  !! segment は species 順に source（volume_seed または photo ray）、次に面 1..6 の reservoir が並ぶ。
+  !! segment は species 順に source（volume_seed または photo ray）、次に面 1..6 の reservoir、置き換えて戻す電子が並ぶ。
   type, public :: batch_injection_layout_type
     logical :: ready = .false.
     integer(i32) :: batch_idx = 0_i32
@@ -53,6 +55,12 @@ module bem_app_config_particle_runtime
     real(dp), allocatable :: boundary_barrier(:, :)
     !> 1 本の ray が当たったときのマクロ粒子重み（全 rank 合計の ray 数で分担）。
     real(dp), allocatable :: photo_ray_weight(:)
+    !> 置き換えて戻す電子の species・面・global 粒子数と、遠方エネルギーの bin 境界 [J]・流束の累積割合。
+    integer(i32) :: replaced_species = 0_i32
+    integer(i32) :: replaced_face = 0_i32
+    integer(i32) :: replaced_count = 0_i32
+    real(dp), allocatable :: replaced_edges_j(:)
+    real(dp), allocatable :: replaced_cumulative(:)
     integer(i32) :: nsegments = 0_i32
     integer(i32) :: total_slots = 0_i32
     integer(i32), allocatable :: segment_species(:)

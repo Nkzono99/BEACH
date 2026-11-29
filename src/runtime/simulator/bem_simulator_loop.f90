@@ -3,6 +3,7 @@ submodule(bem_simulator) bem_simulator_loop
   use, intrinsic :: iso_fortran_env, only: error_unit, output_unit
   use bem_app_config_runtime, only: compute_wall_box_potential_statistics
   use bem_zhao_outflow_refresh, only: zhao_outflow_refresh_type
+  use sheath_model, only: sheath_matching_iteration, fixed_reservoir_matching_iteration
   use bem_types, only: adaptive_nonzero_mode_stats, charge_rel_change_threshold_reached
   use bem_simulator_workspace, only: fixed_charge_absorbed, fixed_charge_emission, fixed_charge_escaped
   use bem_periodic_zero_mode_plan, only: periodic_zero_mode_state_type
@@ -53,6 +54,9 @@ contains
   type(periodic_zero_mode_state_type) :: committed_zero_state
   type(charge_ledger_type) :: batch_ledger
   type(zhao_outflow_refresh_type) :: outflow_refresh
+  !> summary 用に解いた初期根の外部解。新規 run の外部根の更新はこれから始め、同じ根を解き直さない。
+  type(sheath_matching_iteration) :: initial_outer
+  type(fixed_reservoir_matching_iteration) :: initial_fixed_outer
   type(simulator_batch_workspace_type) :: workspace
   type(particle_source_plan_type) :: source_plan
   type(batch_injection_layout_type) :: injection_layout
@@ -178,7 +182,7 @@ contains
     call workspace%init(mesh%nelem, app%n_particle_species, nth, candidate_charge_enabled=adaptive_nonzero_mode)
     ! 初期 model と mesh の識別子は run 中に変わらないので、summary を書く checkpoint と最終出力はこれを使う。
     allocate (summary_identity%initial_model)
-    call evaluate_surface_current_model(app, summary_identity%initial_model, cell)
+    call evaluate_surface_current_model(app, summary_identity%initial_model, cell, initial_outer, initial_fixed_outer)
     surface_closure = summary_identity%initial_model%surface_closure_contract_type
     if (mpi_is_root(mpi_ctx) .and. app%write_output) then
       summary_identity%mesh_fingerprint = mesh_fingerprint(mesh)
@@ -248,7 +252,8 @@ contains
     call snapshot%init(mesh, app%sim, app%periodic2, mpi=mpi_ctx)
     call conductor_solver%init(mesh, app%sim, snapshot)
     call perf_region_end(perf_region_field_solver_init, t0)
-    call outflow_refresh%initialize(app, mesh, stats%matching_plane, surface_closure, cell)
+    call outflow_refresh%initialize(app, mesh, stats%matching_plane, surface_closure, cell, &
+                                    summary_identity%initial_model, initial_outer, initial_fixed_outer)
     call apply_surface_plane_gauge(cell, mesh, surface_closure, snapshot, mpi_ctx, .true.)
     call record_matching_fields(stats, snapshot, surface_closure, mesh)
 

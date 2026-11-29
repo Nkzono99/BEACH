@@ -567,7 +567,7 @@ contains
     if (.not. current_model%active) return
     if (.not. current_model%species(species_idx)%has_outflow_kinetic_barrier) return
     face = current_model%kinetic_face
-    barrier_potential_v = current_model%species(species_idx)%kinetic_path_potential_v
+    barrier_potential_v = current_model%species(species_idx)%outflow_barrier_potential_v
     axis = (face + 1_i32)/2_i32
     if (mod(face, 2_i32) == 0_i32) then
       contract%barrier_override_high(axis) = .true.

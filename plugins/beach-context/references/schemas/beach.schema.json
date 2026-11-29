@@ -201,6 +201,21 @@
                 "required": [
                   "include_reflected_electrons"
                 ]
+              },
+              {
+                "required": [
+                  "fixed_reservoir_closure"
+                ]
+              },
+              {
+                "required": [
+                  "fixed_reservoir_height_m"
+                ]
+              },
+              {
+                "required": [
+                  "fixed_reservoir_branch"
+                ]
               }
             ]
           }
@@ -263,6 +278,108 @@
                 ]
               }
             }
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "fixed_reservoir_closure"
+                ]
+              },
+              {
+                "required": [
+                  "fixed_reservoir_height_m"
+                ]
+              },
+              {
+                "required": [
+                  "fixed_reservoir_branch"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "properties": {
+            "model": {
+              "const": "fixed_reservoir"
+            },
+            "photoelectron_source_scale": {
+              "exclusiveMinimum": 0
+            }
+          },
+          "required": [
+            "electron_species",
+            "ion_species",
+            "photoelectron_species",
+            "solar_elevation_deg",
+            "photoelectron_ref_density_m3",
+            "fixed_reservoir_closure"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "zhao_branch"
+                ]
+              },
+              {
+                "required": [
+                  "zhao_upstream_band_tolerance"
+                ]
+              },
+              {
+                "required": [
+                  "zhao_upstream_field_floor_v_m"
+                ]
+              },
+              {
+                "required": [
+                  "zhao_ion_pressure_factor"
+                ]
+              }
+            ]
+          },
+          "oneOf": [
+            {
+              "properties": {
+                "fixed_reservoir_closure": {
+                  "const": "finite_column"
+                },
+                "fixed_reservoir_branch": {
+                  "enum": [
+                    "auto",
+                    "a",
+                    "b",
+                    "c"
+                  ]
+                }
+              },
+              "required": [
+                "fixed_reservoir_height_m"
+              ]
+            },
+            {
+              "properties": {
+                "fixed_reservoir_closure": {
+                  "const": "presheath"
+                },
+                "fixed_reservoir_branch": {
+                  "enum": [
+                    "auto",
+                    "a",
+                    "b_out",
+                    "b_nw",
+                    "c"
+                  ]
+                }
+              },
+              "not": {
+                "required": [
+                  "fixed_reservoir_height_m"
+                ]
+              }
+            }
           ]
         }
       ],
@@ -270,7 +387,8 @@
         "model": {
           "enum": [
             "none",
-            "zhao_stationary"
+            "zhao_stationary",
+            "fixed_reservoir"
           ]
         },
         "zhao_branch": {
@@ -322,7 +440,7 @@
           "type": "integer",
           "minimum": 0,
           "default": 0,
-          "description": "Zhao stationary only. Re-solve the outer zero-current root every N accepted batches from the photoelectron outflow observed at the z-high matching plane. 0 keeps the initial root."
+          "description": "Outer sheath closures only. Re-solve the outer zero-current root every N accepted batches from the electron outflow observed at the z-high matching plane. 0 keeps the initial root."
         },
         "zhao_upstream_band_tolerance": {
           "type": "number",
@@ -350,7 +468,33 @@
         "include_reflected_electrons": {
           "type": "boolean",
           "default": true,
-          "description": "Zhao stationary only; takes effect with outflow_refresh_batches > 0. Add ambient electrons that reflect inside the cell and leave through the z-high matching plane to the outer emitted source; the closure credits their tracked escape to the electron absorbed target and subtracts it from the emitted-electron targets. Without photoelectrons and secondary electrons the reflected electrons are the whole outer source and the electron targets are pinned to the root."
+          "description": "Outer sheath closures only; takes effect with outflow_refresh_batches > 0. Add ambient electrons that reflect inside the cell and leave through the z-high matching plane to the outer emitted source; the closure credits their tracked escape to the electron absorbed target and subtracts it from the emitted-electron targets. Without photoelectrons and secondary electrons the reflected electrons are the whole outer source and the electron targets are pinned to the root."
+        },
+        "fixed_reservoir_closure": {
+          "type": "string",
+          "enum": [
+            "finite_column",
+            "presheath"
+          ],
+          "description": "Fixed-reservoir model only. finite_column puts a 0 V top at height_m above the matching plane; presheath adds a quasi-neutral outer region with electron replacement."
+        },
+        "fixed_reservoir_height_m": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Height [m] of the 0 V top above the matching plane. Required by, and only allowed for, closure finite_column."
+        },
+        "fixed_reservoir_branch": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "a",
+            "b",
+            "c",
+            "b_out",
+            "b_nw"
+          ],
+          "default": "auto",
+          "description": "auto or one branch of the closure (finite_column: a, b, c; presheath: a, b_out, b_nw, c). An explicit branch is the only one tried, also on outflow refresh."
         }
       }
     },
@@ -2361,7 +2505,8 @@
               "type": "string",
               "enum": [
                 "none",
-                "zero_current"
+                "zero_current",
+                "fixed_reservoir"
               ]
             },
             "zhao": {
@@ -2395,6 +2540,38 @@
                   "exclusiveMinimum": 0,
                   "default": 1,
                   "description": "Pressure coefficient of the warm-ion fluid in the Zhao root (Sana & Mishra 2026): 1 isothermal, 3 adiabatic one-dimensional. The ion temperature is the ion species temperature; the entry must stay supersonic, m_i u^2/e > factor*T_i."
+                }
+              }
+            },
+            "fixed_reservoir": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "closure": {
+                  "type": "string",
+                  "enum": [
+                    "finite_column",
+                    "presheath"
+                  ],
+                  "description": "Fixed-reservoir model only. finite_column puts a 0 V top at height_m above the matching plane; presheath adds a quasi-neutral outer region with electron replacement."
+                },
+                "height_m": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "description": "Height [m] of the 0 V top above the matching plane. Required by, and only allowed for, closure finite_column."
+                },
+                "branch": {
+                  "type": "string",
+                  "enum": [
+                    "auto",
+                    "a",
+                    "b",
+                    "c",
+                    "b_out",
+                    "b_nw"
+                  ],
+                  "default": "auto",
+                  "description": "auto or one branch of the closure (finite_column: a, b, c; presheath: a, b_out, b_nw, c). An explicit branch is the only one tried, also on outflow refresh."
                 }
               }
             },
@@ -2458,17 +2635,17 @@
                   "type": "integer",
                   "minimum": 0,
                   "default": 0,
-                  "description": "Zhao stationary only. Re-solve the outer zero-current root every N accepted batches from the photoelectron outflow observed at the z-high matching plane. 0 keeps the initial root."
+                  "description": "Outer sheath closures only. Re-solve the outer zero-current root every N accepted batches from the electron outflow observed at the z-high matching plane. 0 keeps the initial root."
                 },
                 "include_reflected_electrons": {
                   "type": "boolean",
                   "default": true,
-                  "description": "Zhao stationary only; takes effect with outflow_refresh_batches > 0. Add ambient electrons that reflect inside the cell and leave through the z-high matching plane to the outer emitted source; the closure credits their tracked escape to the electron absorbed target and subtracts it from the emitted-electron targets. Without photoelectrons and secondary electrons the reflected electrons are the whole outer source and the electron targets are pinned to the root."
+                  "description": "Outer sheath closures only; takes effect with outflow_refresh_batches > 0. Add ambient electrons that reflect inside the cell and leave through the z-high matching plane to the outer emitted source; the closure credits their tracked escape to the electron absorbed target and subtracts it from the emitted-electron targets. Without photoelectrons and secondary electrons the reflected electrons are the whole outer source and the electron targets are pinned to the root."
                 }
               }
             }
           },
-          "description": "External sheath zero-current closure, roles, photoelectron source and outer-root refresh.",
+          "description": "External sheath zero-current closure (Zhao or fixed reservoir), roles, photoelectron source and outer-root refresh.",
           "oneOf": [
             {
               "properties": {
@@ -2590,6 +2767,42 @@
                         ]
                       }
                     }
+                  },
+                  {
+                    "required": [
+                      "fixed_reservoir"
+                    ],
+                    "properties": {
+                      "fixed_reservoir": {
+                        "required": [
+                          "closure"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "required": [
+                      "fixed_reservoir"
+                    ],
+                    "properties": {
+                      "fixed_reservoir": {
+                        "required": [
+                          "height_m"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "required": [
+                      "fixed_reservoir"
+                    ],
+                    "properties": {
+                      "fixed_reservoir": {
+                        "required": [
+                          "branch"
+                        ]
+                      }
+                    }
                   }
                 ]
               }
@@ -2700,6 +2913,195 @@
                         }
                       }
                     ]
+                  }
+                }
+              ],
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "fixed_reservoir"
+                    ],
+                    "properties": {
+                      "fixed_reservoir": {
+                        "required": [
+                          "closure"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "required": [
+                      "fixed_reservoir"
+                    ],
+                    "properties": {
+                      "fixed_reservoir": {
+                        "required": [
+                          "height_m"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "required": [
+                      "fixed_reservoir"
+                    ],
+                    "properties": {
+                      "fixed_reservoir": {
+                        "required": [
+                          "branch"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "properties": {
+                "closure": {
+                  "const": "fixed_reservoir"
+                },
+                "photoelectrons": {
+                  "type": "object",
+                  "properties": {
+                    "source_scale": {
+                      "exclusiveMinimum": 0
+                    }
+                  },
+                  "required": [
+                    "solar_elevation_deg",
+                    "ref_density_m3"
+                  ]
+                },
+                "species": {
+                  "required": [
+                    "electron",
+                    "ion",
+                    "photoelectron"
+                  ]
+                },
+                "fixed_reservoir": {
+                  "required": [
+                    "closure"
+                  ]
+                }
+              },
+              "required": [
+                "species",
+                "photoelectrons",
+                "fixed_reservoir"
+              ],
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "zhao"
+                    ],
+                    "properties": {
+                      "zhao": {
+                        "required": [
+                          "branch"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "required": [
+                      "zhao"
+                    ],
+                    "properties": {
+                      "zhao": {
+                        "required": [
+                          "upstream_band_tolerance"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "required": [
+                      "zhao"
+                    ],
+                    "properties": {
+                      "zhao": {
+                        "required": [
+                          "upstream_field_floor_v_m"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "required": [
+                      "zhao"
+                    ],
+                    "properties": {
+                      "zhao": {
+                        "required": [
+                          "ion_pressure_factor"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              },
+              "oneOf": [
+                {
+                  "properties": {
+                    "fixed_reservoir": {
+                      "type": "object",
+                      "properties": {
+                        "closure": {
+                          "const": "finite_column"
+                        },
+                        "branch": {
+                          "enum": [
+                            "auto",
+                            "a",
+                            "b",
+                            "c"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "height_m"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "fixed_reservoir"
+                  ]
+                },
+                {
+                  "properties": {
+                    "fixed_reservoir": {
+                      "type": "object",
+                      "properties": {
+                        "closure": {
+                          "const": "presheath"
+                        },
+                        "branch": {
+                          "enum": [
+                            "auto",
+                            "a",
+                            "b_out",
+                            "b_nw",
+                            "c"
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  "not": {
+                    "required": [
+                      "fixed_reservoir"
+                    ],
+                    "properties": {
+                      "fixed_reservoir": {
+                        "required": [
+                          "height_m"
+                        ]
+                      }
+                    }
                   }
                 }
               ]

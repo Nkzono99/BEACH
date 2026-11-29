@@ -15,6 +15,7 @@ module bem_injection_flux
   public :: compute_inflow_flux_from_drifting_maxwellian
   public :: compute_macro_particles_for_batch
   public :: sample_reservoir_face_particle_counter
+  public :: sample_tabulated_face_particle_counter
   public :: sample_flux_weighted_normal_component
 
 contains
@@ -165,6 +166,55 @@ contains
     x(axis_t1) = pos_low(axis_t1) + (pos_high(axis_t1) - pos_low(axis_t1))*uniform(2)
     x(axis_t2) = pos_low(axis_t2) + (pos_high(axis_t2) - pos_low(axis_t2))*uniform(3)
   end subroutine sample_reservoir_face_particle_counter
+
+  !> 遠方エネルギーの bin 表で与えた流入を 1 粒子、counter-based 乱数で面注入としてサンプルする。
+  !! draw 1 で bin を流束の累積から選び、draw 2 で bin 内のエネルギーを一様に、draw 3, 4 で面内位置を決める。
+  !! 面での法線運動エネルギーは遠方エネルギーから障壁 `2 q Δφ / m` を差し引いた分で、接線速度は温度と drift の
+  !! Maxwell 分布（draw 100 以降）とする。
+  !! @param[in] energy_edges_j 遠方エネルギーの bin 境界 [J]（昇順）。
+  !! @param[in] cumulative_fraction 各 bin 上端までの流束の累積割合（最後は 1）。
+  !! @param[in] barrier_normal_energy 法線エネルギー障壁 `2 q Δφ / m` [`m^2/s^2`]。
+  subroutine sample_tabulated_face_particle_counter( &
+    box_min, box_max, inject_face, pos_low, pos_high, drift_velocity, m_particle, temperature_k, &
+    energy_edges_j, cumulative_fraction, barrier_normal_energy, rng_seed, rng_counter, x, v &
+    )
+    real(dp), intent(in) :: box_min(3), box_max(3)
+    character(len=*), intent(in) :: inject_face
+    real(dp), intent(in) :: pos_low(3), pos_high(3), drift_velocity(3)
+    real(dp), intent(in) :: m_particle, temperature_k
+    real(dp), intent(in) :: energy_edges_j(:), cumulative_fraction(:), barrier_normal_energy
+    integer(i32), intent(in) :: rng_seed
+    integer(i64), intent(in) :: rng_counter(:)
+    real(dp), intent(out) :: x(3), v(3)
+    integer :: axis_n, axis_t1, axis_t2, bin, low, high
+    real(dp) :: boundary_value, inward_normal(3), sigma, energy_j, z(3, 1), uniform(4)
+
+    call resolve_face_geometry(box_min, box_max, inject_face, axis_n, boundary_value, inward_normal)
+    call resolve_face_axes(inject_face, axis_t1, axis_t2)
+    sigma = sqrt(k_boltzmann*temperature_k/m_particle)
+    call sample_standard_normal(z, sigma_cutoff=default_velocity_sigma_cutoff, rng_seed=rng_seed, rng_counter=rng_counter)
+    v = sigma*z(:, 1) + drift_velocity
+    call counter_uniforms(rng_seed, rng_counter, 1_i64, uniform)
+    ! 累積割合が uniform(1) を超える最初の bin。
+    low = 1
+    high = size(cumulative_fraction)
+    do while (low < high)
+      bin = (low + high)/2
+      if (cumulative_fraction(bin) > uniform(1)) then
+        high = bin
+      else
+        low = bin + 1
+      end if
+    end do
+    bin = low
+    energy_j = energy_edges_j(bin) + (energy_edges_j(bin + 1) - energy_edges_j(bin))*uniform(2)
+    v(axis_n) = inward_normal(axis_n)*sqrt(max(0.0_dp, 2.0_dp*energy_j/m_particle - barrier_normal_energy))
+
+    x = 0.0_dp
+    x(axis_n) = nearest(boundary_value, inward_normal(axis_n))
+    x(axis_t1) = pos_low(axis_t1) + (pos_high(axis_t1) - pos_low(axis_t1))*uniform(3)
+    x(axis_t2) = pos_low(axis_t2) + (pos_high(axis_t2) - pos_low(axis_t2))*uniform(4)
+  end subroutine sample_tabulated_face_particle_counter
 
   !> 標準正規分布の PDF を返す。
   !! @param[in] x 評価点。

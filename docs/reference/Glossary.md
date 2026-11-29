@@ -51,14 +51,16 @@ BEACH のドキュメントで使う用語と、対応する英語、設定キ�
 
 | 用語 | 英語 | 識別子 | 意味 |
 |---|---|---|---|
-| 外部シースとの接続 | sheath closure | `sheath.closure = "zero_current"` | box 外に平面定常シースを仮定し、その零電流根から上端の電流・障壁・電位基準を与えること |
+| 外部シースとの接続 | sheath closure | `sheath.closure = "zero_current"`, `"fixed_reservoir"` | box 外に平面定常シースを仮定し、その零電流根から上端の電流・障壁・電位基準を与えること |
+| 固定入射モデル | fixed-reservoir model | `sheath.closure = "fixed_reservoir"`, `sheath.fixed_reservoir.closure` | 遠方の電子分布と密度を固定し、有限箱（`finite_column`）または準中性の外側領域（`presheath`）で閉じる外部シース |
+| 置き換えて戻す電子 | replaced-return electrons | `surface_current_model_replaced_return_flux_m2_s` | 固定入射モデルの `B_out`・`B_nw` で、外側領域で折り返して遠方の分布に置き換えられ、上端面へ戻る電子 |
 | 零電流根 | zero-current root | `sheath.zhao.branch` | 表面への正味電流が 0 になる外部シースの定常解（Zhao Type A / B / C） |
 | 壁電位 | wall potential（$\phi_0$） | `matching_plane_history.csv` の `phi_H_V` | 外部シースから見た表面（BEACH の上端面）の電位。上流のプラズマを 0 V とする |
 | 電位極小 | potential minimum（$\phi_m$） | — | Type A で、上流と壁の間にできる電位の最小値。電子と光電子の障壁になる |
 | 上流電子密度 | upstream electron density（$n_{e,\infty}$） | — | 外部シースの根が与える、無限遠の電子 Maxwell 分布の密度 |
 | 外部根の更新 | outflow refresh | `sheath.coupling.outflow_refresh_batches` | 上端面を出る光電子の観測値から、外部シースの根を定期的に解き直すこと |
 | 上端面 | top face（z-high） | `z_high` | box の上側の面。外部シースと接続する面 |
-| 電位障壁 | potential barrier | `infinity_barrier`, `zhao_barrier_v1` | reservoir 流入、または外部シースでの帰還・脱出を分ける位置エネルギーのしきい値 |
+| 電位障壁 | potential barrier | `infinity_barrier`, `zhao_barrier_v1`, `fixed_reservoir_barrier_v1` | reservoir 流入、または外部シースでの帰還・脱出を分ける位置エネルギーのしきい値 |
 | 上流の帯 | upstream band | `surface_current_model_upstream_negative_band_V` | 電子に drift を与えた A / C の根で、上流電位に接して $E^2<0$ になる電位の幅 |
 | 場の下限 | field floor | `sheath.zhao.upstream_field_floor_v_m` | 外部シースが上流プラズマへ引き渡す場のレベル。帯の内側の場の不足がこれ以下の根を受理する |
 | 場の不足 | field deficit | `surface_current_model_upstream_field_deficit_V_m` | 帯の内側で欠けている場 $\sqrt{-\min E^2}$。上流プラズマが外から供給する電場 |

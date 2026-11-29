@@ -234,6 +234,8 @@ contains
         call put_string(target, 'surface_current_model.model', 'none')
       case ('zero_current')
         call put_string(target, 'surface_current_model.model', 'zhao_stationary')
+      case ('fixed_reservoir')
+        call put_string(target, 'surface_current_model.model', 'fixed_reservoir')
       case default
         call stop_config_error('invalid sheath.closure')
       end select

@@ -116,10 +116,11 @@ meshを固定したまま経路積分や画像層だけを収束させても、m
 | `infinity_barrier` | reservoir面の平均電位、画像層依存性、面内電位ばらつきの警告 |
 | 光電子 | 放出・帰還・流出の電荷収支、ray samplingと時間刻みへの収束 |
 | `zhao_stationary` の外部根の更新 | `matching_plane_residual`の減少、窓幅`outflow_refresh_batches`と標本数への依存、branch の変化、`charge_ledger.csv`の倍率が1に近いこと、z-high面平均電位と$\phi_0$の一致、`matching_plane_history.csv`の`phi_H_V`の揺れが標本数で決まる幅に収まること、電子にdriftがあれば`surface_current_model_upstream_field_deficit_V_m`が`upstream_field_floor_v_m`以下であること、H高度依存性 |
+| `fixed_reservoir` | `zhao_stationary` と同じ項目（上流の帯を除く）。`presheath` の `B_out`・`B_nw` では `surface_current_model_replaced_return_flux_m2_s` と電子の倍率が 1 に近いこと、外部根の枝の変化と更新ごとの計算時間 |
 
 各診断の定義と適用範囲は、[プラズマ中の周期表面を設定する](PeriodicPlasmaSurface.md)と
 [box 境界での粒子の扱い](../models/ParticleEscapeReturn.md)にあります。外部シースのモデルと適用範囲は
-[外部シースとの接続](../models/ZhaoStationaryClosure.md)を参照してください。
+[外部シースとの接続](../models/ZhaoStationaryClosure.md)と[固定入射モデル](../models/FixedReservoirClosure.md)を参照してください。
 
 ## 6. 物理的な結論の範囲を確認する
 

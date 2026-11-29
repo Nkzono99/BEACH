@@ -54,19 +54,19 @@
     {
       "name": "matching_plane_history.csv",
       "producer": "src/runtime/bem_output_writer.f90",
-      "condition": "output.write_files=true and output.history_stride>0 and surface_current_model.model=zhao_stationary and surface_current_model.outflow_refresh_batches>0",
+      "condition": "output.write_files=true and output.history_stride>0 and surface_current_model.model in (zhao_stationary, fixed_reservoir) and surface_current_model.outflow_refresh_batches>0",
       "restart_role": "none"
     },
     {
       "name": "matching_plane_spectrum_history.csv",
       "producer": "src/runtime/bem_output_writer.f90",
-      "condition": "output.write_files=true and output.history_stride>0 and surface_current_model.model=zhao_stationary and surface_current_model.outflow_refresh_batches>0",
+      "condition": "output.write_files=true and output.history_stride>0 and surface_current_model.model in (zhao_stationary, fixed_reservoir) and surface_current_model.outflow_refresh_batches>0",
       "restart_role": "none"
     },
     {
       "name": "fixed_current_history.csv",
       "producer": "src/runtime/bem_output_writer.f90",
-      "condition": "output.write_files=true and output.history_stride>0 and (surface_current_model.model=zhao_stationary or an enabled species uses surface_charge_closure=fixed_current)",
+      "condition": "output.write_files=true and output.history_stride>0 and (surface_current_model.model in (zhao_stationary, fixed_reservoir) or an enabled species uses surface_charge_closure=fixed_current)",
       "restart_role": "none"
     },
     {

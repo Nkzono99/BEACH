@@ -13,7 +13,7 @@ module bem_matching_plane_summary
   public :: require_matching_plane_summary_keys
   public :: read_matching_summary_real
 
-  integer, parameter :: value_real = 1, value_integer = 2, value_logical = 3, value_spectrum = 4
+  integer, parameter :: value_real = 1, value_integer = 2, value_logical = 3, value_spectrum = 4, value_branch = 5
 
   !> summary の 1 キー。unique は重複を拒否し、required は schema 9 以降の checkpoint で必須、
   !! restored は再開時に読み戻す（top_cell_mean は snapshot から再計算するので読まない）。
@@ -52,7 +52,8 @@ module bem_matching_plane_summary
                                   receipt_key( &
                                   'matching_plane_photoelectron_escape_flux_m2_s', value_real, .true., .true., .true.), &
                                   receipt_key('matching_plane_iterations', value_integer, .true., .true., .true.), &
-                                  receipt_key('matching_plane_residual', value_real, .true., .true., .true.) &
+                                  receipt_key('matching_plane_residual', value_real, .true., .true., .true.), &
+                                  receipt_key('matching_plane_branch', value_branch, .true., .false., .true.) &
                                   ]
   integer, parameter :: matching_plane_summary_key_count = size(receipt_keys)
   integer, parameter :: receipt_real_count = count(receipt_keys%value_kind == value_real)
@@ -76,6 +77,8 @@ contains
         write (u, '(a,i0)') trim(receipt_keys(k)%name)//'=', receipt%iterations
       case (value_spectrum)
         write (u, '(a,*(1x,es24.16))') trim(receipt_keys(k)%name)//'=', receipt%photoelectron_spectrum_m2_s
+      case (value_branch)
+        write (u, '(a,a)') trim(receipt_keys(k)%name)//'=', trim(receipt%outer_branch)
       case (value_real)
         real_index = real_index + 1
         write (u, '(a,es24.16)') trim(receipt_keys(k)%name)//'=', real_values(real_index)
@@ -106,6 +109,9 @@ contains
     case (value_spectrum)
       read (value, *, iostat=ios) receipt%photoelectron_spectrum_m2_s
       if (ios /= 0) error stop 'Resume checkpoint matching-plane photoelectron spectrum could not be parsed.'
+    case (value_branch)
+      if (len_trim(value) > len(receipt%outer_branch)) error stop 'Resume checkpoint matching-plane branch is invalid.'
+      receipt%outer_branch = adjustl(value)
     case (value_real)
       call read_matching_summary_real(value, key, x)
       real_values = receipt_real_values(receipt)
@@ -138,16 +144,16 @@ contains
     type(matching_plane_stats), intent(in) :: receipt
     real(dp) :: values(receipt_real_count)
 
-    ! イオンの access 電位と外向き束は常に 0、光電子の障壁は電子の access 電位と同じ値を書く。
+    ! イオンの access 電位と外向き束は常に 0。
     values = [receipt%secondary_share, receipt%secondary_budget_residual_a_m2, receipt%displacement_c_m2, &
               receipt%phi_v, receipt%top_cell_mean_v_m, receipt%electron_inward_flux_m2_s, receipt%ion_inward_flux_m2_s, &
-              receipt%electron_access_potential_v, 0.0_dp, receipt%electron_access_potential_v, &
+              receipt%electron_access_potential_v, 0.0_dp, receipt%photoelectron_barrier_potential_v, &
               receipt%photoelectron_outward_flux_m2_s, receipt%photoelectron_mean_normal_energy_ev, &
               receipt%electron_outward_flux_m2_s, 0.0_dp, &
               receipt%photoelectron_return_flux_m2_s, receipt%photoelectron_escape_flux_m2_s, receipt%residual]
   end function receipt_real_values
 
-  !> 表の実数キー順の値を戻す。イオンの access 電位・外向き束と光電子の障壁（電子の access 電位と同じ）は読まない。
+  !> 表の実数キー順の値を戻す。イオンの access 電位・外向き束と光電子の障壁（外部根から作り直す）は読まない。
   subroutine restore_receipt_real_values(receipt, values)
     type(matching_plane_stats), intent(inout) :: receipt
     real(dp), intent(in) :: values(receipt_real_count)

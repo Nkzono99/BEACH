@@ -18,6 +18,20 @@ contains
     case ('zhao_branch')
       call get_toml_string(table, keys(ikey), cfg%surface_current%zhao_branch, 'sheath.zhao.branch')
       cfg%surface_current%zhao_branch = lower_ascii(trim(cfg%surface_current%zhao_branch))
+    case ('fixed_reservoir_closure')
+      call get_toml_string( &
+        table, keys(ikey), cfg%surface_current%fixed_reservoir_closure, 'sheath.fixed_reservoir.closure' &
+        )
+      cfg%surface_current%fixed_reservoir_closure = lower_ascii(trim(cfg%surface_current%fixed_reservoir_closure))
+    case ('fixed_reservoir_height_m')
+      call get_toml_real( &
+        table, keys(ikey), cfg%surface_current%fixed_reservoir_height_m, 'sheath.fixed_reservoir.height_m' &
+        )
+    case ('fixed_reservoir_branch')
+      call get_toml_string( &
+        table, keys(ikey), cfg%surface_current%fixed_reservoir_branch, 'sheath.fixed_reservoir.branch' &
+        )
+      cfg%surface_current%fixed_reservoir_branch = lower_ascii(trim(cfg%surface_current%fixed_reservoir_branch))
     case ('electron_species')
       call get_toml_string( &
         table, keys(ikey), cfg%surface_current%electron_species, 'sheath.species.electron' &

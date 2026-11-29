@@ -58,6 +58,9 @@ PATHS = {'sim.dt': 'particles.tracking.dt_s',
  'periodic2.max_nonzero_mode_potential_step': 'run.batch.adaptive.max_nonzero_mode_potential_step_v',
  'surface_current_model.model': 'sheath.closure',
  'surface_current_model.zhao_branch': 'sheath.zhao.branch',
+ 'surface_current_model.fixed_reservoir_closure': 'sheath.fixed_reservoir.closure',
+ 'surface_current_model.fixed_reservoir_height_m': 'sheath.fixed_reservoir.height_m',
+ 'surface_current_model.fixed_reservoir_branch': 'sheath.fixed_reservoir.branch',
  'surface_current_model.electron_species': 'sheath.species.electron',
  'surface_current_model.ion_species': 'sheath.species.ion',
  'surface_current_model.photoelectron_species': 'sheath.species.photoelectron',
@@ -133,7 +136,7 @@ SPECIES_PATHS.update({f'secondary_emission_{key}': f'surface_interaction.seconda
 TOP_LEVEL_ORDER = ("run", "domain", "mesh", "particles", "fields", "sheath", "output")
 PRESERVED = {"domain": "domain", "mesh.groups": "mesh.groups", "mesh.parts": "mesh.parts"}
 CHOICES = {
-    "sheath.closure": {"none": "none", "zero_current": "zhao_stationary"},
+    "sheath.closure": {"none": "none", "zero_current": "zhao_stationary", "fixed_reservoir": "fixed_reservoir"},
 }
 
 

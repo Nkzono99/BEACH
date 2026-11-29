@@ -17,6 +17,7 @@ module bem_app_config_types
   integer(i32), parameter :: particle_inflow_reservoir = 1_i32
 
   !> 外部シースの零電流根から species 別の表面電流と境界写像を与えるモデルの設定。
+  !! model は none、zhao_stationary（Zhao モデル）、fixed_reservoir（固定入射モデル）。
   type :: surface_current_model_config
     character(len=32) :: model = 'none'
     character(len=16) :: zhao_branch = 'auto'
@@ -29,7 +30,11 @@ module bem_app_config_types
     real(dp) :: photoelectron_source_scale = 1.0_dp
     real(dp) :: reference_area_m2 = 0.0_dp
     logical :: has_reference_area_m2 = .false.
-    !> zhao_stationary の外部シース源を観測PE流出で解き直す accepted batch 間隔。0 は初期根を固定する。
+    !> 固定入射モデル（fixed_reservoir）の閉じ方（finite_column / presheath）、有限箱の高さ [m]、枝（auto か閉じ方の枝）。
+    character(len=16) :: fixed_reservoir_closure = ''
+    real(dp) :: fixed_reservoir_height_m = 0.0_dp
+    character(len=16) :: fixed_reservoir_branch = 'auto'
+    !> 外部シース源を観測流出で解き直す accepted batch 間隔。0 は初期根を固定する。
     integer(i32) :: outflow_refresh_batches = 0_i32
     !> 外部根の源に、セル内で反射して z-high を外向きに抜けた上流電子を含める。外部根を更新する
     !! （outflow_refresh_batches>0）ときだけ効く。既定は sheath-model の結合ガイドどおり含める。
@@ -152,6 +157,13 @@ module bem_app_config_types
   end type app_config
 
 contains
+
+  !> 外部シースの零電流根を使う表面電流モデル（Zhao モデルまたは固定入射モデル）かを返す。
+  pure logical function outer_sheath_model(model) result(selected)
+    character(len=*), intent(in) :: model
+
+    selected = trim(model) == 'zhao_stationary' .or. trim(model) == 'fixed_reservoir'
+  end function outer_sheath_model
 
   !> 診断に使う公開 mesh 配列の添字付きパスを返す。
   function mesh_part_config_path(part_idx) result(path)

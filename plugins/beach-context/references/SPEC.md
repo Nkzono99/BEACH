@@ -25,7 +25,7 @@ BEACH がサポートする製品構成は、2 軸周期セルに外部 1-D シ�
 | 表面 | insulator accumulation、`mesh_id` ごとの浮遊 conductor 再配分 |
 | 粒子境界 | z は `open`。`reflect` / `redistributed_reflect` は closed photoelectron 用 |
 | 粒子源 | `volume_seed`、boundary reservoir 流入、`photo_raycast`、衝突時の `secondary_emission` |
-| closure | `explicit`、`fixed_current`、`neutral_return`、`zhao_stationary` と outflow refresh |
+| closure | `explicit`、`fixed_current`、`neutral_return`、`zhao_stationary`・`fixed_reservoir` と outflow refresh |
 
 参照構成として、free-space の direct / FMM と `volume_seed` のビルドとテストを維持します。
 参照構成に新しい機能は加えません。それ以外の組合せは lint と Fortran が拒否します。
@@ -47,7 +47,7 @@ BEACH がサポートする製品構成は、2 軸周期セルに外部 1-D シ�
 - species 別の simulation boundary reservoir 流入
 - 境界 reservoir の流入補正 (`source_vdf` / `infinity_barrier`)
 - closed photoelectron の局所反射と neutral-return closure
-- 外部 1-D シースの Zhao 零電流根による表面電流 closure と、観測 PE + SEE 流出による外部根の準定常更新
+- 外部 1-D シースの零電流根（Zhao モデル、固定入射モデル）による表面電流 closure と、観測 PE + SEE 流出による外部根の準定常更新
 - checkpoint 再開
 
 ### 2.3 未実装・予約
@@ -167,7 +167,7 @@ operator を当てはめます。セルは軸ごとの分割数でほぼ立方�
 `fields.periodic.upper_fourier.switch_height` は既定 `"off"`、`"auto"` または metre の実数です。
 有効時は periodic2 + cached 非零モード + exclude_k0 で、切替面以上の全 snapshot 局所評価を上部真空 Fourier 和へ切り替えます。
 幾何のみの決定論的な選択と次数、診断の契約は [periodic2 静電場](docs/models/PeriodicElectrostatics.md#上部真空の-fourier-評価への切替)に記載します。
-`e_top_from_sheath` は Zhao 専用で、根の法線電場を $E_\mathrm{bottom}=E_z(H^+)-Q/(\epsilon_0A)$ として渡します。
+`e_top_from_sheath` は外部シース（Zhao モデル・固定入射モデル）専用で、根の法線電場を $E_\mathrm{bottom}=E_z(H^+)-Q/(\epsilon_0A)$ として渡します。
 選択高さと外部根の場は再開時に再計算し、checkpoint schema は変更しません。
 
 ### 5.3 領域・粒子境界・reservoir
@@ -209,7 +209,7 @@ z_high = "reservoir"
 - `inflow`: 非周期 box 面全体から外部 reservoir VDF を流入させる
 - `source_vdf`: 指定した boundary VDF を補正せず境界から注入する
 - `infinity_barrier`: `particles.reservoir.phi_infty_v` と流入面平均電位の scalar barrier で法線 VDF を補正する
-- 通常の open 面到達で粒子を消滅する。Zhao の種別 kinetic 障壁がある面では外部根の電位で帰還／脱出を判定する
+- 通常の open 面到達で粒子を消滅する。外部シースの種別 kinetic 障壁がある面では外部根の電位で帰還／脱出を判定する
 
 `inflow` は外向き粒子作用を上書きしません。周期面への reservoir 流入、および有効な外向き作用が
 `open` でない流入面は拒否します。
@@ -393,6 +393,29 @@ $J_{return}=J_{escape}-J_{emit}$はセル内再吸収と外部returnの和です
 `matching_plane_spectrum_history.csv`へ出力します。checkpointからの再開では保存した放出源（スペクトル、無ければ
 half-Maxwellian）から根を再構成し、途中の窓は再開時点から数え直します。
 
+`sheath.closure="fixed_reservoir"`（固定入射モデル）は、遠方0 Vの電子分布と密度を固定した外部シースの零電流根を
+sheath-modelの`fixed_reservoir_matching_iteration`で解きます。遠方の電子はambient electronの密度・温度・内向きdriftの
+Maxwell分布1成分、イオンはZhaoと同じ超音速流体（圧力係数1）、放出源はZhaoと同じ（初期根は表面PEの半Maxwell源、更新後は観測流出の
+binスペクトル）です。`sheath.fixed_reservoir.closure`は`finite_column`（高さ`height_m`に0 Vの上端、枝A/B/C）か
+`presheath`（電子置換のある準中性の外側領域、枝A/B_out/B_nw/C）で、`branch`は`"auto"`か閉じ方の枝です。preflightは、
+PEの存在（sheath-modelの固定入射モデルは正の放出源を要求する）、`finite_column`の正の高さ、`presheath`の高さなしと
+電子・イオン密度の一致（相対$10^{-10}$）、枝名と閉じ方の対応、`[sheath.zhao]`を書かないことを検証します。
+種の役割、流入・開放境界、周期セルと場の条件、固定電流targetの割当、SEE・反射電子の配分、外部根の更新はZhaoと共通です。
+
+固定入射モデルは電子の密度を調整しないので、z-highの電子流入は設定の密度のまま経路の最低電位（A・B_outの谷、他は0 V）を
+access電位にして生成します。外向き電子は法線エネルギー$K$で3区分します。局所電位$\phi_c$で
+$K\le\phi_c-\phi_{refl}$（$\phi_{refl}$はそのまま戻る最低の折り返し電位、B_out・B_nwでは準中性接合点の帯、他は経路の最低電位）は
+反射、それ以上はセルから除きます。除いた電子のうち$K<\phi_c-\min(\phi_c,\phi_{path})$は外側領域で置き換えられ、外部根が返す
+遠方エネルギー$E$のbin表（bin別数流束）に従って、ambient electronのspeciesとしてz-highから注入します。binを数流束比で、bin内の
+$E$を一様に選び、z-high面平均電位$\phi_f$で法線エネルギー$E+\phi_f$へ写し、接線速度は電子種の温度とdriftのMaxwell分布です。
+1 batchの粒子数は数流束×面積×batch幅/重みで、端数は(batch, species, kind, face)のcounter乱数で確率的に丸めるため、
+全rankで同じ数になりcheckpointに残差を持ちません。targetは電子吸収$-e(\Gamma_{e,in}+\Gamma_{repl})$、イオン吸収$e\Gamma_i$、
+PE脱出$e\Gamma_{removed}$（外部源のうち反射で戻らない分）で、零電流根では$\Gamma_{e,in}+\Gamma_{repl}-\Gamma_i-\Gamma_{removed}=0$なので
+表面収支はZhaoと同じく毎batch閉じます。kinetic contractは`fixed_reservoir_barrier_v1`です。
+外部根の更新は現在の枝を先に試し（B_outは前回の谷から継続）、再開は`summary.txt`の`matching_plane_branch`の枝を先頭に
+保存した放出源から根を解き直します（AとB_outは壁電位の符号で区別できないため枝を保存する）。枝を持たない
+checkpointからの固定入射モデルの再開は停止します。
+
 このstationary modelはbox外の電場・空間電荷・Debye shielding・return軌道・遅延を解かず、
 `outflow_refresh_batches=0`ではrun中の表面電位に応じてtargetを再計算しません。z-high反射は外部turning pointまでの距離・飛行時間を省略するadiabaticな境界closureです。
 外部シースの過渡解ではなく、BEACHの軌道追跡から得る空間分布へ固定総電流を与えるclosureです。
@@ -452,7 +475,7 @@ SEE と同じ規格化で窓の源に加え、各バッチで追跡したその�
 - `mesh_sources.csv`
 - `mesh_potential.csv`（設定時）
 - `charge_history.csv` / `potential_history.csv` / `top_reference_history.csv`（設定時）
-- `matching_plane_history.csv` / `matching_plane_spectrum_history.csv`（`zhao_stationary`の外部根更新かつ履歴出力時）
+- `matching_plane_history.csv` / `matching_plane_spectrum_history.csv`（`zhao_stationary`・`fixed_reservoir`の外部根更新かつ履歴出力時）
 - `fixed_current_history.csv`（固定電流 closure があり履歴出力時。species・channel 別の追跡電荷と目標電荷）
 - `charge_ledger.csv`（ledger がある場合）
 - `secondary_emission_history.csv`（SEE 有効な入射種がある場合。受理バッチごと）

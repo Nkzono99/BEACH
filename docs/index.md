@@ -36,7 +36,7 @@ BEACH は、三角形表面上の電荷から電場を求め、その場の中�
 
 通常の表面電荷更新サイクルと `particles.tracking.dt_s`、`run.batch.duration_s`、`batch_count` の違いは
 [BEACH の計算サイクル](models/Algorithms.md)で図解しています。外部 sheath を接続する場合の分担は
-[Zhao closure](models/ZhaoStationaryClosure.md)を参照してください。
+[Zhao closure](models/ZhaoStationaryClosure.md)と[固定入射モデル](models/FixedReservoirClosure.md)を参照してください。
 
 ## 目的から選ぶ
 
@@ -46,7 +46,7 @@ BEACH は、三角形表面上の電荷から電場を求め、その場の中�
 | 粒子源や表面モデルを選ぶ | [粒子をどこから入れるか](guide/ParticleSourcesBoundaries.md) → [表面はどう帯電するか](models/SurfaceModels.md) |
 | open 境界と return を構成する | [境界から粒子を流入させる](guide/ReservoirInjection.md) → [粒子の escape と return](models/ParticleEscapeReturn.md) |
 | 光電子を扱う | [光電子の放出とライフサイクル](models/PhotoelectronEmission.md) |
-| 太陽風と光電子の中の周期表面を扱う | [プラズマ中の周期表面を設定する](guide/PeriodicPlasmaSurface.md) → [外部シースとの接続](models/ZhaoStationaryClosure.md) → [電子の drift と上流の帯](models/ZhaoUpstreamBand.md) |
+| 太陽風と光電子の中の周期表面を扱う | [プラズマ中の周期表面を設定する](guide/PeriodicPlasmaSurface.md) → [外部シースとの接続](models/ZhaoStationaryClosure.md) → [電子の drift と上流の帯](models/ZhaoUpstreamBand.md)。遠方の電子分布を固定するなら [固定入射モデル](models/FixedReservoirClosure.md) |
 | 場ソルバや周期境界を選ぶ | [場の評価](guide/FieldSolvers.md) → [periodic2 静電場](models/PeriodicElectrostatics.md) |
 | 出力を可視化する | [後処理チュートリアル](guide/PostprocessTutorial.md) → [Python API](reference/PythonPostprocessAPI.md) |
 | ソースを変更する | [アーキテクチャ](developer/Architecture.md) → [開発とテスト](developer/Workflow.md) |
@@ -70,7 +70,7 @@ BEACH は、三角形表面上の電荷から電場を求め、その場の中�
 
 ### モデルを理解する
 
-通常の計算サイクル、表面帯電、粒子源、光電子、open 境界、Zhao 定常シース、periodic2、matching plane、
+通常の計算サイクル、表面帯電、粒子源、光電子、open 境界、Zhao 定常シースと固定入射モデル、periodic2、matching plane、
 `run.batch.duration_s` を説明します。通常経路を先に読み、高度な model は必要なページだけを選びます。
 
 ### リファレンス
