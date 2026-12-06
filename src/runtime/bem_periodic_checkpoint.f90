@@ -20,6 +20,7 @@ module bem_periodic_checkpoint
   public :: maybe_write_periodic_checkpoint
   public :: periodic_checkpoint_due
   public :: resolve_latest_checkpoint_dir
+  public :: resolve_restart_source
   public :: invalidate_output_checkpoints
 
 contains
@@ -122,6 +123,30 @@ contains
     slot_dir = checkpoint_slot_dir(trim(base_dir), recovered_slot)
     if (slot_batch > root_batch) checkpoint_dir = trim(slot_dir)
   end subroutine resolve_latest_checkpoint_dir
+
+  !> run の開始点を決める。`output.checkpoint.resume = "auto"` で output.dir に完全な checkpoint があれば、
+  !! 中断した同じ run の再実行とみなし、`[run.restart]` の有無と `from` によらずそこから再開する。
+  !! 無ければ設定どおり、`[run.restart]` があればその読み込み元から再開し、なければ新規に始める。
+  !! @param[out] resume checkpoint を読む場合に `.true.`。
+  !! @param[out] restart_dir 読み込む checkpoint の directory（`resume` が偽なら空）。
+  subroutine resolve_restart_source(app, resume, restart_dir)
+    type(app_config), intent(in) :: app
+    logical, intent(out) :: resume
+    character(len=*), intent(out) :: restart_dir
+
+    resume = .false.
+    if (trim(app%checkpoint_resume) == 'auto') then
+      call resolve_latest_checkpoint_dir(trim(app%output_dir), restart_dir)
+      call inspect_checkpoint_directory(trim(restart_dir), resume)
+      if (resume) return
+    end if
+    restart_dir = ''
+    if (.not. app%resume_output) return
+    resume = .true.
+    restart_dir = app%output_dir
+    if (len_trim(app%output_restart_from) > 0) restart_dir = app%output_restart_from
+    call resolve_latest_checkpoint_dir(trim(restart_dir), restart_dir)
+  end subroutine resolve_restart_source
 
   subroutine read_active_slot(base_dir, active_slot)
     character(len=*), intent(in) :: base_dir

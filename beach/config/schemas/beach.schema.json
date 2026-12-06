@@ -1903,6 +1903,15 @@
           "type": "string",
           "maxLength": 256,
           "description": "Checkpoint input directory used when resume=true. New outputs are still written to output.dir."
+        },
+        "checkpoint_resume": {
+          "type": "string",
+          "enum": [
+            "off",
+            "auto"
+          ],
+          "default": "off",
+          "description": "auto resumes from the newest complete checkpoint in output.dir when one exists (a rerun of an interrupted run), ahead of run.restart; otherwise the run starts as configured. Requires output.enabled. off reads output.dir only through run.restart."
         }
       },
       "allOf": [
@@ -2284,6 +2293,15 @@
                   "minimum": 0,
                   "default": 0,
                   "description": "Output interval for restart checkpoints [accepted batches]. 0 disables periodic checkpoints; final output remains restartable."
+                },
+                "resume": {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "auto"
+                  ],
+                  "default": "off",
+                  "description": "auto resumes from the newest complete checkpoint in output.dir when one exists (a rerun of an interrupted run), ahead of run.restart; otherwise the run starts as configured. Requires output.enabled. off reads output.dir only through run.restart."
                 }
               }
             }

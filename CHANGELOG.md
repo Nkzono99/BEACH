@@ -5,6 +5,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Added
+
+- `[output.checkpoint]` に `resume`（`"off"` / `"auto"`、既定 `"off"`）を追加した。`"auto"` では、起動時に `output.dir` の
+  最終出力と定期 checkpoint の slot に完全な checkpoint があれば、`[run.restart]` より優先してそこから再開する。無ければ
+  設定どおり `[run.restart]` の読み込み元から、または新規に始める。Slurm の requeue や再投入で同じ入力・同じ出力先の
+  job が実行し直されたとき、新規実行が前の checkpoint を無効化して最初からやり直すのを防ぐ。
+
 ## [4.4.0] - 2026-11-29
 
 ### Added

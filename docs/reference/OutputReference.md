@@ -469,7 +469,7 @@ Python reader は、旧版でヘッダに存在しない補正列には従来の
 | 段階 | 契約 |
 | --- | --- |
 | 更新 | 非 active slot を書き終えてから `checkpoint_latest.txt` を原子的に切り替える。保持は最大 2 世代 |
-| 探索 | `run.restart.from` 直下の最終出力と `slot0` / `slot1` を検査する |
+| 探索 | `run.restart.from` 直下の最終出力と `slot0` / `slot1` を検査する。`output.checkpoint.resume = "auto"` では先に `output.dir` で同じ検査をし、完全な checkpoint があればそれを読む |
 | 選択 | 必須ファイルが揃う load 可能な候補のうち、`batches` が最大のものを選ぶ |
 | index 障害 | `checkpoint_latest.txt` が欠落、破損、古い場合も、完了 manifest を持つ slot を回収する |
 | 不整合 | 必須ファイル、mesh fingerprint、保存状態の配列形状が不一致なら停止する。乱数は (seed, batch, slot, ...) で決まる PCG64 の counter-based 乱数で状態を持たないので、MPI rank 数は保存時と違ってよい。モデル・粒子種の設定変更はハッシュで照合しない |
@@ -483,7 +483,7 @@ Python reader は、旧版でヘッダに存在しない補正列には従来の
 
 | 実行 | `output.dir` への処理 |
 | --- | --- |
-| 新規実行（`[run.restart]` なし） | まず前の run の最終出力と `checkpoints/slot0`、`slot1` から `summary.txt` と `checkpoint_complete.txt` を、続けて `checkpoint_latest.txt` を削除し、どれも再開候補でなくする。次に、今回は書かないかもしれない history CSV 7 種、`mesh_potential.csv`、`performance_profile.csv` を削除する |
+| 新規実行（`[run.restart]` なし。`output.checkpoint.resume = "auto"` では `output.dir` に完全な checkpoint が無い場合） | まず前の run の最終出力と `checkpoints/slot0`、`slot1` から `summary.txt` と `checkpoint_complete.txt` を、続けて `checkpoint_latest.txt` を削除し、どれも再開候補でなくする。次に、今回は書かないかもしれない history CSV 7 種、`mesh_potential.csv`、`performance_profile.csv` を削除する |
 | 再開 | 各 history から、再開した checkpoint の `batches` より後の行と、改行で終わらない末尾の行を除く。除く行があるファイルだけを一時ファイル経由で原子的に置き換える。header だけ、0 byte、存在しない history はそのまま残し、有効な history には writer が header を書く |
 
 削除するのは上の名前のファイルだけで、出力先にある他のファイルとディレクトリには触れません。
@@ -496,6 +496,7 @@ checkpoint の `batches` までの history 行はすべて完全で、再開後�
 新規実行が途中で止まった場合、出力先の直下には `summary.txt` がないので `load_run` では読めません。
 今回の run が定期 checkpoint を 1 つ以上書いていれば、その checkpoint から再開できます。最初の定期 checkpoint
 より前に止まった場合は、前の run の checkpoint をすでに無効化しているので再開できる checkpoint はありません。
+同じ入力のまま実行し直すだけで続きから始めるには、`output.checkpoint.resume = "auto"` を設定しておきます。
 前の run の checkpoint から続けたい場合は、新規実行ではなく再開してください。前の run を残したまま別の
 条件で始める場合は、新規実行の前に出力先を分けてください。
 

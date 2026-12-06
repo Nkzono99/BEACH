@@ -119,6 +119,11 @@ def generate_schema(schema):
         properties[f'secondary_emission_{key}'] = copy.deepcopy(rule)
     if 'secondary_emission' not in properties['source_mode']['enum']:
         properties['source_mode']['enum'].append('secondary_emission')
+    schema['$defs']['output']['properties']['checkpoint_resume'] = {
+        'type': 'string', 'enum': ['off', 'auto'], 'default': 'off',
+        'description': 'auto resumes from the newest complete checkpoint in output.dir when one exists (a rerun of an '
+                       'interrupted run), ahead of run.restart; otherwise the run starts as configured. Requires '
+                       'output.enabled. off reads output.dir only through run.restart.'}
     periodic = schema['$defs']['periodic2']['properties']
     periodic['upper_fourier_switch_height'] = {
         'oneOf': [{'type': 'string', 'enum': ['off', 'auto']}, {'type': 'number'}],

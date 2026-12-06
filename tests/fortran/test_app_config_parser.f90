@@ -85,6 +85,18 @@ program test_app_config_parser
   call assert_true(cfg%resume_output, 'restart table presence enables resume')
   call write_grouped_config(input_contract_path, '[run.restart]')
   call assert_config_rejected(input_contract_path, 'run.restart requires output.enabled=true')
+  call assert_true(trim(cfg%checkpoint_resume) == 'off', 'checkpoint resume defaults to off')
+  call write_grouped_config(input_contract_path, '[output.checkpoint]'//new_line('a')//'resume = "AUTO"', &
+                            output_enabled=.true.)
+  call default_app_config(cfg)
+  call load_app_config(input_contract_path, cfg)
+  call assert_true(trim(cfg%checkpoint_resume) == 'auto', 'checkpoint resume auto')
+  call assert_true(.not. cfg%resume_output, 'auto resume alone must not request a restart')
+  call write_grouped_config(input_contract_path, '[output.checkpoint]'//new_line('a')//'resume = "auto"')
+  call assert_config_rejected(input_contract_path, 'output.checkpoint.resume="auto" requires output.enabled=true')
+  call write_grouped_config(input_contract_path, '[output.checkpoint]'//new_line('a')//'resume = "required"', &
+                            output_enabled=.true.)
+  call assert_config_rejected(input_contract_path, 'output.checkpoint.resume must be "off" or "auto"')
   call test_end()
 
   call test_begin('species_distribution_units_resolve_at_load')

@@ -149,6 +149,8 @@ contains
       reader_path = 'output.history_stride'
     case ('output.checkpoint.stride_batches')
       reader_path = 'output.checkpoint_stride'
+    case ('output.checkpoint.resume')
+      reader_path = 'output.checkpoint_resume'
     case ('run.restart.from')
       reader_path = 'output.restart_from'
     case ('fields.boundary')

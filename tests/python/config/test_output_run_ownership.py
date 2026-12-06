@@ -2,8 +2,9 @@
 
 A fresh run must not leave the previous run's checkpoints or histories behind, and a
 resume from an older checkpoint must rewrite every history so the strict readers accept
-it. ``make test-config-contract`` supplies the executable; each run tracks one electron
-for a few batches.
+it. Rerunning an interrupted run with ``output.checkpoint.resume = "auto"`` and the same
+input continues from its own newest checkpoint. ``make test-config-contract`` supplies
+the executable; each run tracks one electron for a few batches.
 """
 
 from __future__ import annotations
@@ -29,6 +30,10 @@ def _run(beach: Path, tmp_path: Path, output: Path, **settings) -> str:
     config["output"]["dir"] = str(output)
     config["output"]["history"] = {"stride_batches": settings["history_stride"]}
     config["output"]["checkpoint"] = {"stride_batches": settings["checkpoint_stride"]}
+    if settings.get("auto_resume"):
+        config["output"]["checkpoint"]["resume"] = "auto"
+    if settings.get("restart_from"):
+        config["run"]["restart"] = {"from": str(settings["restart_from"])}
     path = tmp_path / "beach.toml"
     path.write_text(tomli_w.dumps(config), encoding="utf-8")
     env = dict(os.environ, OMP_NUM_THREADS="1", BEACH_CACHE_DIR=str(tmp_path / "cache"))
@@ -85,3 +90,51 @@ def test_resume_from_an_older_checkpoint_rewrites_histories(
     history = load_run(output).history.charge
     np.testing.assert_array_equal(history.batch_indices, [1, 2, 3, 4])
     np.testing.assert_array_equal(history[4], final_charge)
+
+
+def _interrupt_after_last_batch(output: Path) -> None:
+    """Leave only the older periodic slot complete, as a job killed after its last batch would."""
+    for directory in (output, output / "checkpoints" / "slot1"):
+        (directory / "checkpoint_complete.txt").unlink()
+
+
+def test_auto_resume_continues_an_interrupted_run(native_checker: Path, tmp_path: Path) -> None:
+    output = tmp_path / "out"
+    settings = dict(batch_count=4, history_stride=1, checkpoint_stride=2, auto_resume=True)
+    stdout = _run(native_checker, tmp_path, output, **settings)
+    assert "resuming_from" not in stdout, "auto must start fresh without a checkpoint"
+    final_charge = load_run(output).history.charge[4]
+
+    _interrupt_after_last_batch(output)
+    stdout = _run(native_checker, tmp_path, output, **settings)
+    assert "resuming_from_batches=2" in stdout
+    history = load_run(output).history.charge
+    np.testing.assert_array_equal(history.batch_indices, [1, 2, 3, 4])
+    np.testing.assert_array_equal(history[4], final_charge)
+
+    # A finished run is its own checkpoint: running it again advances no batch.
+    stdout = _run(native_checker, tmp_path, output, **settings)
+    assert "resuming_from_batches=4" in stdout
+    result = load_run(output)
+    assert result.summary.batches == 4
+    np.testing.assert_array_equal(result.history.charge.batch_indices, [1, 2, 3, 4])
+
+
+def test_auto_resume_prefers_its_own_checkpoint_over_run_restart(
+    native_checker: Path, tmp_path: Path,
+) -> None:
+    parent = tmp_path / "parent"
+    _run(native_checker, tmp_path, parent, batch_count=2, history_stride=0, checkpoint_stride=0)
+
+    child = tmp_path / "child"
+    settings = dict(batch_count=6, history_stride=1, checkpoint_stride=2, auto_resume=True,
+                    restart_from=parent)
+    stdout = _run(native_checker, tmp_path, child, **settings)
+    assert "resuming_from_batches=2" in stdout, "the first start reads run.restart.from"
+    final_charge = load_run(child).history.charge[6]
+
+    _interrupt_after_last_batch(child)
+    stdout = _run(native_checker, tmp_path, child, **settings)
+    assert "resuming_from_batches=4" in stdout, "a rerun continues the child, not the parent"
+    assert f"resuming_from_dir={child}" in stdout
+    np.testing.assert_array_equal(load_run(child).history.charge[6], final_charge)
