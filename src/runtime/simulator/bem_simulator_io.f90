@@ -16,14 +16,19 @@ contains
   module procedure maybe_write_history_snapshot
   if (.not. history_enabled) return
   if (mod(stats%batches - 1_i32, hist_stride) /= 0_i32) return
-  call write_history_snapshot(hist_unit, stats%batches, stats%processed_particles, rel, q_elem)
+  call write_history_snapshot(hist_unit, stats%batches, stats%processed_particles, rel, q_elem, binary_history)
   end procedure maybe_write_history_snapshot
 
-  !> 全要素電荷を履歴CSV形式で1バッチ分書き出す。
+  !> 全要素電荷を履歴へ1バッチ分書き出す。
   module procedure write_history_snapshot
   integer(i32) :: elem_idx
   ! 最長行: i32 batch(11) + i64 粒子数(20) + es24.16 + i32 要素番号(11) + es24.16 + 区切り 4 = 94 文字。
   character(len=96), allocatable :: rows(:)
+
+  if (binary_history) then
+    write (unit_id) batch_idx, 0_i32, processed_particles, rel_change, q_elem
+    return
+  end if
 
   allocate (rows(size(q_elem)))
   !$omp parallel do default(none) schedule(static) shared(rows, q_elem, batch_idx, processed_particles, rel_change)
@@ -40,7 +45,7 @@ contains
   real(dp) :: top_phi_mean, top_phi_std, top_phi_min, top_phi_max, switch_phi_rms, switch_ez_rms
 
   call snapshot%compute_mesh_potential(mesh, sim, potential_buf)
-  call write_potential_history_snapshot(pot_hist_unit, stats%batches, potential_buf)
+  call write_potential_history_snapshot(pot_hist_unit, stats%batches, potential_buf, binary_history)
   if (top_reference_history_enabled) then
     call compute_wall_box_potential_statistics( &
       mesh, sim, snapshot, top_phi_mean, top_phi_std, top_phi_min, top_phi_max, &
@@ -54,11 +59,16 @@ contains
   end if
   end procedure write_potential_history_outputs
 
-  !> 全要素電位を電位履歴CSV形式で1バッチ分書き出す。
+  !> 全要素電位を履歴へ1バッチ分書き出す。
   module procedure write_potential_history_snapshot
   integer(i32) :: elem_idx
   ! 最長行: i32 batch(11) + i32 要素番号(11) + es24.16 + 区切り 2 = 48 文字。
   character(len=48), allocatable :: rows(:)
+
+  if (binary_history) then
+    write (unit_id) batch_idx, 0_i32, potential_v
+    return
+  end if
 
   allocate (rows(size(potential_v)))
   !$omp parallel do default(none) schedule(static) shared(rows, potential_v, batch_idx)

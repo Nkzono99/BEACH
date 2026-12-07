@@ -10,7 +10,7 @@ program test_output_writer_io
                                open_matching_plane_spectrum_history_writer, write_matching_plane_spectrum_history_rows, &
                                write_matching_plane_history_snapshot, &
                                open_secondary_emission_history_writer, write_secondary_emission_history_rows, &
-                               open_potential_history_writer, trim_history_files
+                               open_history_writer, open_potential_history_writer, trim_history_files
   use bem_outflow_spectrum, only: outflow_spectrum_bins, outflow_spectrum_edges_ev
   use bem_app_config, only: app_config, default_app_config, load_app_config
   use bem_external_boundary_contract, only: external_inflow_scalar_barrier
@@ -18,7 +18,7 @@ program test_output_writer_io
   use bem_charge_ledger, only: charge_ledger_type
   use bem_electrostatic_snapshot, only: electrostatic_diagnostics_type
   use test_support, only: test_init, test_begin, test_end, test_summary, &
-                          assert_true, assert_equal_i32, assert_close_dp, assert_allclose_1d, delete_file_if_exists, &
+                      assert_true, assert_equal_i32, assert_equal_i64, assert_close_dp, assert_allclose_1d, delete_file_if_exists, &
                           remove_empty_directory
   use, intrinsic :: ieee_arithmetic, only: ieee_is_nan
   implicit none
@@ -68,7 +68,7 @@ program test_output_writer_io
     end function c_rmdir
   end interface
 
-  call test_init(12)
+  call test_init(13)
 
   call build_two_element_mesh(mesh)
   mesh%q_elem = [2.0d-12, -1.0d-12]
@@ -401,6 +401,10 @@ program test_output_writer_io
   call assert_true(all(saw_refresh_receipts), 'summary should record the outflow refresh contract')
   call test_end()
 
+  call test_begin('resume_trims_binary_histories')
+  call test_resume_trims_binary_histories()
+  call test_end()
+
   call test_begin('fixed_current_history_rows')
   call test_fixed_current_history_rows()
   call test_end()
@@ -417,6 +421,55 @@ program test_output_writer_io
   call test_summary()
 
 contains
+
+  subroutine test_resume_trims_binary_histories()
+    character(len=*), parameter :: dir = 'test_output_writer_io_binary_tmp'
+    character(len=*), parameter :: charge_path = dir//'/charge_history.bin'
+    character(len=*), parameter :: potential_path = dir//'/potential_history.bin'
+    type(app_config) :: app
+    integer :: unit_id, ios
+    integer(i32) :: batch, version, dtype_code, nelem, reserved, pad
+    integer(i64) :: marker, processed, file_size
+    real(dp) :: rel, charge(2)
+    character(len=8) :: magic
+    logical :: opened
+
+    call default_app_config(app)
+    app%output_dir = dir
+    app%history_format = 'binary'
+    app%write_potential_history = .true.
+    call open_history_writer(app, .false., opened, unit_id, 2_i32)
+    call assert_true(opened, 'binary charge history must open')
+    write (unit_id) 3_i32, 0_i32, 3000000000_i64, 0.25_dp, [-1.0_dp, 2.0_dp]
+    write (unit_id) 7_i32, 0_i32, 4000000000_i64, 0.5_dp, [3.0_dp, 4.0_dp]
+    write (unit_id) 9_i32, 0_i32, 5000000000_i64
+    close (unit_id)
+    call open_potential_history_writer(app, .false., opened, unit_id, 2_i32)
+    call assert_true(opened, 'binary potential history must open')
+    write (unit_id) 3_i32, 0_i32, [1.0_dp, 2.0_dp]
+    write (unit_id) 5_i32, 0_i32, 3.0_dp
+    close (unit_id)
+
+    call trim_history_files(dir, 5_i32, 2_i32)
+    inquire (file=charge_path, size=file_size)
+    call assert_equal_i64(file_size, 72_i64, 'charge trim must discard the complete newer record and incomplete tail')
+    inquire (file=potential_path, size=file_size)
+    call assert_equal_i64(file_size, 56_i64, 'potential trim must discard a partial checkpoint record')
+    open (newunit=unit_id, file=charge_path, access='stream', form='unformatted', status='old', action='read')
+    read (unit_id, iostat=ios) magic, version, dtype_code, nelem, reserved, marker
+    call assert_true(ios == 0 .and. magic == 'BEACHCH1', 'trim must keep charge history magic')
+    call assert_true(version == 1 .and. dtype_code == 8 .and. nelem == 2 .and. reserved == 0, 'binary header fields')
+    call assert_equal_i64(marker, int(z'0102030405060708', i64), 'binary byte order marker')
+    read (unit_id) batch, pad, processed, rel, charge
+    close (unit_id)
+    call assert_equal_i32(batch, 3_i32, 'trim preserves the committed batch')
+    call assert_equal_i64(processed, 3000000000_i64, 'particle count stays 64-bit')
+    call assert_close_dp(rel, 0.25_dp, 0.0_dp, 'relative change preserved')
+    call assert_allclose_1d(charge, [-1.0_dp, 2.0_dp], 0.0_dp, 'charge values preserved')
+    call delete_file_if_exists(charge_path)
+    call delete_file_if_exists(potential_path)
+    call remove_empty_directory(dir)
+  end subroutine test_resume_trims_binary_histories
 
   !> checkpoint batch 5 から再開すると、各 history は header と batch 5 以下の完全な行だけを残す。
   !! 0 byte・header だけ・存在しない history はそのまま残し、writer が必要なときだけ header を書く。
@@ -457,7 +510,7 @@ contains
     call write_bytes(dir//'/matching_plane_history.csv', matching_header//achar(10))
     call write_bytes(dir//'/potential_history.csv', '')
 
-    call trim_history_files(dir, 5_i32)
+    call trim_history_files(dir, 5_i32, 1_i32)
 
     call read_lines(dir//'/charge_history.csv', lines, n)
     call assert_equal_i32(int(n, i32), 11_i32, 'rollback must keep the header and batches 1..5')
@@ -486,7 +539,7 @@ contains
     cfg%write_potential_history = .true.
     cfg%history_stride = 1_i32
     do b = 1, 2
-      call open_potential_history_writer(cfg, .true., opened, unit_id)
+      call open_potential_history_writer(cfg, .true., opened, unit_id, 1_i32)
       call assert_true(opened, 'resumed potential history must open')
       if (.not. opened) return
       write (unit_id, '(a)') '6,1,1.0'

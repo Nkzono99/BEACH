@@ -31,7 +31,7 @@ module bem_output_writer
   public :: write_checkpoint_state_files
   public :: ensure_output_dir
   public :: remove_previous_run_outputs
-  public :: trim_history_files
+  public :: trim_history_files, check_history_format_for_resume
   public :: summary_identity_type
 
   !> summary.txt に書く run 内不変量: mesh の幾何・材質の識別子と、設定から解いた初期 surface-current model。
@@ -45,9 +45,11 @@ module bem_output_writer
   end type summary_identity_type
 
   ! Optional products that one run may write and the next run may not; `remove_previous_run_outputs`
-  ! and `trim_history_files` own them by these names, so a new history must be added here.
+  ! and `trim_history_files` own them by these names.
   character(len=*), parameter :: charge_history_file = 'charge_history.csv'
   character(len=*), parameter :: potential_history_file = 'potential_history.csv'
+  character(len=*), parameter :: charge_history_binary_file = 'charge_history.bin'
+  character(len=*), parameter :: potential_history_binary_file = 'potential_history.bin'
   character(len=*), parameter :: top_reference_history_file = 'top_reference_history.csv'
   character(len=*), parameter :: matching_plane_history_file = 'matching_plane_history.csv'
   character(len=*), parameter :: matching_plane_spectrum_history_file = 'matching_plane_spectrum_history.csv'
@@ -61,15 +63,17 @@ module bem_output_writer
   character(len=*), parameter :: mesh_potential_file = 'mesh_potential.csv'
 
   interface
-    module subroutine open_history_writer(app, resumed, history_opened, history_unit)
+    module subroutine open_history_writer(app, resumed, history_opened, history_unit, nelem)
       type(app_config), intent(in) :: app
+      integer(i32), intent(in) :: nelem
       logical, intent(in) :: resumed
       logical, intent(out) :: history_opened
       integer, intent(out) :: history_unit
     end subroutine open_history_writer
 
-    module subroutine open_potential_history_writer(app, resumed, potential_history_opened, potential_history_unit)
+    module subroutine open_potential_history_writer(app, resumed, potential_history_opened, potential_history_unit, nelem)
       type(app_config), intent(in) :: app
+      integer(i32), intent(in) :: nelem
       logical, intent(in) :: resumed
       logical, intent(out) :: potential_history_opened
       integer, intent(out) :: potential_history_unit
@@ -86,9 +90,13 @@ module bem_output_writer
       character(len=*), intent(in) :: out_dir
     end subroutine remove_previous_run_outputs
 
-    module subroutine trim_history_files(out_dir, last_batch)
+    module subroutine check_history_format_for_resume(app)
+      type(app_config), intent(in) :: app
+    end subroutine check_history_format_for_resume
+
+    module subroutine trim_history_files(out_dir, last_batch, nelem)
       character(len=*), intent(in) :: out_dir
-      integer(i32), intent(in) :: last_batch
+      integer(i32), intent(in) :: last_batch, nelem
     end subroutine trim_history_files
 
     module subroutine write_top_reference_history_snapshot( &

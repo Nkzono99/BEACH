@@ -23,15 +23,19 @@ submodule(bem_output_writer) bem_output_writer_history
                                  'potential_min_V,potential_max_V'
   character(len=*), parameter :: top_history_header = &
                                  top_history_v3_header//',switch_phi_rms_mismatch_V,switch_Ez_rms_mismatch_V_m'
+  character(len=8), parameter :: charge_magic = 'BEACHCH1', potential_magic = 'BEACHPH1'
+  integer(i32), parameter :: binary_version = 1_i32, binary_dtype = 8_i32
+  integer(i64), parameter :: binary_header_bytes = 32_i64
+  integer(i64), parameter :: binary_endian_marker = int(z'0102030405060708', i64)
 contains
 
-  !> 履歴 CSV のオープンとヘッダ初期化を行う。
+  !> 履歴のオープンとヘッダ初期化を行う。
   !! @param[in] app 出力設定を含むアプリ設定。
   !! @param[in] resumed 再開実行かどうか。
   !! @param[out] history_opened 履歴ファイルを開けた場合に `.true.`。
-  !! @param[out] history_unit 履歴CSVの出力ユニット番号（未使用時は `-1`）。
+  !! @param[out] history_unit 履歴の出力ユニット番号（未使用時は `-1`）。
   module procedure open_history_writer
-  character(len=1024) :: history_path
+  character(len=:), allocatable :: history_dir
 
   history_opened = .false.
   history_unit = -1
@@ -40,22 +44,26 @@ contains
 
   call ensure_output_dir(app%output_dir)
 
-  history_path = trim(app%output_dir)//'/'//charge_history_file
-  call open_history_file( &
-    history_path, resumed, &
-    'batch,processed_particles,rel_change,elem_idx,charge_C', &
-    history_unit, 'Failed to open charge history file.' &
-    )
+  history_dir = trim(app%output_dir)//'/'
+  if (app%history_format == 'binary') then
+    call open_binary_history(history_dir//charge_history_binary_file, resumed, charge_magic, nelem, history_unit)
+  else
+    call open_history_file( &
+      history_dir//charge_history_file, resumed, &
+      'batch,processed_particles,rel_change,elem_idx,charge_C', &
+      history_unit, 'Failed to open charge history file.' &
+      )
+  end if
   history_opened = .true.
   end procedure open_history_writer
 
-  !> 電位履歴 CSV のオープンとヘッダ初期化を行う。
+  !> 電位履歴のオープンとヘッダ初期化を行う。
   !! @param[in] app 出力設定を含むアプリ設定。
   !! @param[in] resumed 再開実行かどうか。
   !! @param[out] potential_history_opened ファイルを開けた場合に `.true.`。
-  !! @param[out] potential_history_unit 電位履歴CSVの出力ユニット番号（未使用時は `-1`）。
+  !! @param[out] potential_history_unit 電位履歴の出力ユニット番号（未使用時は `-1`）。
   module procedure open_potential_history_writer
-  character(len=1024) :: path
+  character(len=:), allocatable :: history_dir
 
   potential_history_opened = .false.
   potential_history_unit = -1
@@ -65,12 +73,16 @@ contains
 
   call ensure_output_dir(app%output_dir)
 
-  path = trim(app%output_dir)//'/'//potential_history_file
-  call open_history_file( &
-    path, resumed, &
-    'batch,elem_idx,potential_V', &
-    potential_history_unit, 'Failed to open potential history file.' &
-    )
+  history_dir = trim(app%output_dir)//'/'
+  if (app%history_format == 'binary') then
+    call open_binary_history(history_dir//potential_history_binary_file, resumed, potential_magic, nelem, potential_history_unit)
+  else
+    call open_history_file( &
+      history_dir//potential_history_file, resumed, &
+      'batch,elem_idx,potential_V', &
+      potential_history_unit, 'Failed to open potential history file.' &
+      )
+  end if
   potential_history_opened = .true.
   end procedure open_potential_history_writer
 
@@ -295,6 +307,8 @@ contains
   do k = 1, size(history_files)
     call remove_output_file(trim(out_dir)//'/'//trim(history_files(k)))
   end do
+  call remove_output_file(trim(out_dir)//'/'//charge_history_binary_file)
+  call remove_output_file(trim(out_dir)//'/'//potential_history_binary_file)
   call remove_output_file(trim(out_dir)//'/'//mesh_potential_file)
   call remove_output_file(trim(out_dir)//'/'//performance_profile_file)
   end procedure remove_previous_run_outputs
@@ -307,18 +321,106 @@ contains
     if (status /= filesystem_success) error stop 'Failed to remove a previous-run output file: '//trim(path)
   end subroutine remove_output_file
 
-  !> 再開した checkpoint の batch より後の行と、末尾の改行のない不完全な行を各 history から除く。
-  !! 全 history は 1 列目が batch で、1 行目を header とする。
-  !! checkpoint batch 自身の snapshot は完全である。batch loop は history 行を書いてから checkpoint を書き、
-  !! checkpoint を書く batch では history unit を flush してから完了 manifest を公開するので、
-  !! 再開できる checkpoint の batch 以下の行は、checkpoint が見える時点で全て改行まで書かれている。
+  !> 同じ出力先に別形式の履歴があれば、追記前に設定の変更を検出する。
+  module procedure check_history_format_for_resume
+  character(len=:), allocatable :: dir
+  logical :: charge_exists, potential_exists
+
+  if (app%history_stride <= 0_i32) return
+  dir = trim(app%output_dir)//'/'
+  if (app%history_format == 'binary') then
+    inquire (file=dir//charge_history_file, exist=charge_exists)
+    inquire (file=dir//potential_history_file, exist=potential_exists)
+  else
+    inquire (file=dir//charge_history_binary_file, exist=charge_exists)
+    inquire (file=dir//potential_history_binary_file, exist=potential_exists)
+  end if
+  if (charge_exists .or. potential_exists) then
+    error stop 'Resume requires the existing output.history.format or a different output.dir.'
+  end if
+  end procedure check_history_format_for_resume
+
+  !> checkpoint より後の batch と、末尾の不完全な CSV 行やバイナリレコードを除く。
+  !! checkpoint の完了 manifest は履歴の flush 後に公開される。
   module procedure trim_history_files
   integer :: k
+  character(len=:), allocatable :: dir
 
+  dir = trim(out_dir)//'/'
+  call trim_binary_history(dir//charge_history_binary_file, charge_magic, nelem, last_batch, 24_i64)
+  call trim_binary_history(dir//potential_history_binary_file, potential_magic, nelem, last_batch, 8_i64)
   do k = 1, size(history_files)
-    call trim_history_file(trim(out_dir)//'/'//trim(history_files(k)), last_batch)
+    call trim_history_file(dir//trim(history_files(k)), last_batch)
   end do
   end procedure trim_history_files
+
+  !> batch 順に並ぶ完全レコードを二分探索し、残す範囲の直後を stream の終端にする。
+  subroutine trim_binary_history(path, magic, nelem, last_batch, prefix_bytes)
+    character(len=*), intent(in) :: path, magic
+    integer(i32), intent(in) :: nelem, last_batch
+    integer(i64), intent(in) :: prefix_bytes
+    integer(i32) :: batch, version, dtype_code, file_nelem, reserved
+    integer(i64) :: file_size, marker, record_bytes, lo, hi, mid, keep_bytes
+    integer :: unit_id, ios
+    logical :: exists
+    character(len=8) :: file_magic
+
+    inquire (file=path, exist=exists, size=file_size)
+    if (.not. exists .or. file_size == 0_i64) return
+    open (newunit=unit_id, file=path, access='stream', form='unformatted', status='old', action='readwrite', iostat=ios)
+    if (ios /= 0) error stop 'Failed to open binary history for resume: '//path
+    read (unit_id, iostat=ios) file_magic, version, dtype_code, file_nelem, reserved, marker
+    if (ios /= 0) error stop 'Incomplete binary history header: '//path
+    if (file_magic /= magic .or. version /= binary_version .or. dtype_code /= binary_dtype .or. &
+        reserved /= 0_i32 .or. marker /= binary_endian_marker) error stop 'Invalid binary history header: '//path
+    if (file_nelem /= nelem) error stop 'Binary history element count does not match the mesh: '//path
+
+    record_bytes = prefix_bytes + int(binary_dtype, i64)*int(nelem, i64)
+    lo = 0_i64
+    hi = (file_size - binary_header_bytes)/record_bytes
+    do while (lo < hi)
+      mid = lo + (hi - lo)/2_i64
+      read (unit_id, pos=binary_header_bytes + mid*record_bytes + 1_i64, iostat=ios) batch
+      if (ios /= 0) error stop 'Failed to read a batch from binary history: '//path
+      if (batch <= last_batch) then
+        lo = mid + 1_i64
+      else
+        hi = mid
+      end if
+    end do
+    keep_bytes = binary_header_bytes + lo*record_bytes
+    if (keep_bytes < file_size) then
+      write (unit_id, pos=keep_bytes + 1_i64, iostat=ios)
+      if (ios == 0) endfile (unit_id, iostat=ios)
+      if (ios /= 0) error stop 'Failed to truncate binary history: '//path
+    end if
+    close (unit_id, iostat=ios)
+    if (ios /= 0) error stop 'Failed to close binary history: '//path
+  end subroutine trim_binary_history
+
+  !> stream には処理系のレコードマーカーが付かない。ヘッダの最後の値で書き手のバイト順を識別する。
+  subroutine open_binary_history(path, resumed, magic, nelem, unit_id)
+    character(len=*), intent(in) :: path, magic
+    logical, intent(in) :: resumed
+    integer(i32), intent(in) :: nelem
+    integer, intent(out) :: unit_id
+    integer :: ios
+    integer(i64) :: file_size
+    logical :: exists
+
+    inquire (file=path, exist=exists, size=file_size)
+    if (resumed) then
+      open (newunit=unit_id, file=path, access='stream', form='unformatted', &
+            status='unknown', position='append', action='write', iostat=ios)
+    else
+      open (newunit=unit_id, file=path, access='stream', form='unformatted', status='replace', action='write', iostat=ios)
+    end if
+    if (ios /= 0) error stop 'Failed to open binary history: '//path
+    if (.not. resumed .or. .not. exists .or. file_size == 0_i64) then
+      write (unit_id, iostat=ios) magic, binary_version, binary_dtype, nelem, 0_i32, binary_endian_marker
+      if (ios /= 0) error stop 'Failed to write binary history header: '//path
+    end if
+  end subroutine open_binary_history
 
   !> 除く行があるときだけ、残す行を一時ファイルへ写して原子的に置き換える。
   !! 0 byte のファイルと存在しないファイルはそのまま残し、header は writer が開くときに書く。

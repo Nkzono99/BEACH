@@ -516,6 +516,8 @@ contains
     call resolve_latest_checkpoint_dir(dir, resolved_checkpoint_dir)
     call assert_true(trim(resolved_checkpoint_dir) == dir//'/checkpoints/slot0', 'run A slot fixture must resolve')
     call touch_file(dir//'/charge_history.csv')
+    call touch_file(dir//'/charge_history.bin')
+    call touch_file(dir//'/potential_history.bin')
     call touch_file(dir//'/mesh_potential.csv')
     call touch_file(dir//'/performance_profile.csv')
     call touch_file(dir//'/notes.txt')
@@ -524,7 +526,7 @@ contains
     run_cfg%checkpoint_stride = 0_i32
     run_cfg%history_stride = 0_i32
     run_cfg%write_mesh_potential = .false.
-    call open_run_outputs(run_cfg, .false., 0_i32, .true., outputs)
+    call open_run_outputs(run_cfg, .false., 0_i32, mesh%nelem, .true., outputs)
     call close_run_outputs(outputs)
     call inspect_checkpoint_directory(dir//'/checkpoints/slot0', complete)
     call assert_true(.not. complete, 'fresh run must retire the previous periodic slot')
@@ -534,6 +536,10 @@ contains
     call assert_true(.not. exists, 'fresh run must remove the previous checkpoint index')
     inquire (file=dir//'/charge_history.csv', exist=exists)
     call assert_true(.not. exists, 'fresh run without history must remove the previous charge history')
+    inquire (file=dir//'/charge_history.bin', exist=exists)
+    call assert_true(.not. exists, 'fresh run must remove the previous binary charge history')
+    inquire (file=dir//'/potential_history.bin', exist=exists)
+    call assert_true(.not. exists, 'fresh run must remove the previous binary potential history')
     inquire (file=dir//'/mesh_potential.csv', exist=exists)
     call assert_true(.not. exists, 'fresh run must remove the previous mesh potential')
     inquire (file=dir//'/performance_profile.csv', exist=exists)

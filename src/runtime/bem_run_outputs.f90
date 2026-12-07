@@ -6,7 +6,8 @@ module bem_run_outputs
   use bem_output_writer, only: open_history_writer, open_potential_history_writer, open_top_reference_history_writer, &
                                open_matching_plane_history_writer, open_fixed_current_history_writer, &
                                open_matching_plane_spectrum_history_writer, open_secondary_emission_history_writer, &
-                               remove_previous_run_outputs, trim_history_files, summary_identity_type
+                               remove_previous_run_outputs, trim_history_files, check_history_format_for_resume, &
+                               summary_identity_type
   use bem_periodic_checkpoint, only: invalidate_output_checkpoints
   implicit none
   private
@@ -31,6 +32,7 @@ module bem_run_outputs
     !> history を書く accepted batch の間隔。0 以下なら matching-plane・spectrum・固定電流 history を書かず、
     !! 電荷・要素電位 history は毎 batch の扱いになる（CLI の writer はこのとき開かれない）。
     integer(i32) :: history_stride = 1_i32
+    logical :: binary_history = .false.
     !> 終了時に要素重心の電位を mesh_potential_v へ求める（root rank だけ）。
     logical :: mesh_potential = .false.
     real(dp), allocatable :: mesh_potential_v(:)
@@ -42,21 +44,22 @@ contains
 
   !> root rank で出力先をこの run のものにしてから、設定どおりに history writer を開く。root 以外は全て無効（unit=-1）。
   !! @param[in] resume_batch 再開した checkpoint の batch 数（`resumed` のときだけ使う）。
-  subroutine open_run_outputs(app, resumed, resume_batch, is_root, outputs)
+  subroutine open_run_outputs(app, resumed, resume_batch, nelem, is_root, outputs)
     type(app_config), intent(in) :: app
     logical, intent(in) :: resumed, is_root
-    integer(i32), intent(in) :: resume_batch
+    integer(i32), intent(in) :: resume_batch, nelem
     type(run_outputs_type), intent(out) :: outputs
     logical :: opened
     integer :: unit_id
 
     outputs%history_stride = app%history_stride
+    outputs%binary_history = app%history_format == 'binary'
     outputs%mesh_potential = app%write_mesh_potential
     if (.not. is_root) return
-    if (app%write_output) call claim_output_dir(app, resumed, resume_batch)
-    call open_history_writer(app, resumed, opened, unit_id)
+    if (app%write_output) call claim_output_dir(app, resumed, resume_batch, nelem)
+    call open_history_writer(app, resumed, opened, unit_id, nelem)
     if (opened) outputs%history_unit = unit_id
-    call open_potential_history_writer(app, resumed, opened, unit_id)
+    call open_potential_history_writer(app, resumed, opened, unit_id, nelem)
     if (opened) outputs%potential_history_unit = unit_id
     call open_top_reference_history_writer(app, resumed, opened, unit_id)
     if (opened) outputs%top_reference_history_unit = unit_id
@@ -76,13 +79,14 @@ contains
   !! fresh run では、まず前の run の checkpoint を再開候補から外し、次に今回書かないかもしれない任意出力を消す。
   !! 出力先を読み書きするのは root だけで（checkpoint の slot 選択も root が行って broadcast する）、
   !! fresh run の他の rank は出力先を読まないので、追加の barrier は要らない。
-  subroutine claim_output_dir(app, resumed, resume_batch)
+  subroutine claim_output_dir(app, resumed, resume_batch, nelem)
     type(app_config), intent(in) :: app
     logical, intent(in) :: resumed
-    integer(i32), intent(in) :: resume_batch
+    integer(i32), intent(in) :: resume_batch, nelem
 
     if (resumed) then
-      call trim_history_files(trim(app%output_dir), resume_batch)
+      call check_history_format_for_resume(app)
+      call trim_history_files(trim(app%output_dir), resume_batch, nelem)
     else
       call invalidate_output_checkpoints(trim(app%output_dir))
       call remove_previous_run_outputs(trim(app%output_dir))
@@ -90,7 +94,7 @@ contains
   end subroutine claim_output_dir
 
   !> 開いている history の行を書き出す。checkpoint の完了 manifest を公開する前に呼び、
-  !! 再開できる batch 以下の history 行がすべて改行まで書かれていることを保証する。
+  !! 再開できる batch 以下の history 行とバイナリレコードがすべて書かれていることを保証する。
   subroutine flush_run_outputs(outputs)
     type(run_outputs_type), intent(in) :: outputs
 

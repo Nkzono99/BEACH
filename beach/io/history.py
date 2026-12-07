@@ -3,18 +3,24 @@
 from __future__ import annotations
 
 from math import isfinite
+from os import fstat
 from pathlib import Path
+from struct import Struct
 
 import numpy as np
 
+_BINARY_HEADER = Struct("<8siiiiq")
+_ENDIAN_MARKER = 0x0102030405060708
+_HISTORY_MAGIC = {"charge_C": b"BEACHCH1", "potential_V": b"BEACHPH1"}
+
 
 class BatchHistory:
-    """Lazy accessor for per-element CSV values with batch-step indexing.
+    """Lazy accessor for per-element history values with batch-step indexing.
 
     Parameters
     ----------
     path : pathlib.Path
-        Path to ``charge_history.csv`` or ``potential_history.csv``.
+        Path to a charge or potential history in CSV or binary format.
     mesh_nelem : int
         Number of mesh elements. Used to shape per-step vectors.
     value_column : str, default "charge_C"
@@ -32,6 +38,7 @@ class BatchHistory:
         self.mesh_nelem = int(mesh_nelem)
         self._indexed = False
         self._history_matrix: np.ndarray | None = None
+        self._binary_record_dtype: np.dtype | None = None
         self._batch_indices = np.empty(0, dtype=np.int64)
         self._processed_particles_by_batch: np.ndarray | None = None
         self._rel_change_by_batch: np.ndarray | None = None
@@ -51,7 +58,7 @@ class BatchHistory:
         rel_change_by_batch: np.ndarray | None = None,
         value_column: str = "charge_C",
     ) -> BatchHistory:
-        """Construct an in-memory history object without reading CSV from disk.
+        """Construct an in-memory history object without reading from disk.
 
         Parameters
         ----------
@@ -261,6 +268,11 @@ class BatchHistory:
         if self._indexed:
             return
 
+        if self.path.suffix == ".bin" and self.path.exists():
+            self._index_binary()
+            self._indexed = True
+            return
+
         step_offsets: dict[int, tuple[int, int]] = {}
         batches: list[int] = []
         processed: list[int | None] = []
@@ -364,6 +376,74 @@ class BatchHistory:
         )
         self._indexed = True
 
+    def _index_binary(self) -> None:
+        with self.path.open("rb") as stream:
+            header = stream.read(_BINARY_HEADER.size)
+            if len(header) != _BINARY_HEADER.size:
+                raise ValueError(f"{self.path.name} has an incomplete binary header.")
+            magic, version, dtype_code, nelem, reserved, marker = _BINARY_HEADER.unpack(
+                header
+            )
+            byte_order = "<"
+            if marker != _ENDIAN_MARKER:
+                byte_order = ">"
+                magic, version, dtype_code, nelem, reserved, marker = Struct(
+                    ">8siiiiq"
+                ).unpack(header)
+            if (
+                marker != _ENDIAN_MARKER
+                or magic != _HISTORY_MAGIC.get(self.value_column)
+                or version != 1
+                or dtype_code != 8
+                or reserved != 0
+                or nelem < 0
+            ):
+                raise ValueError(f"{self.path.name} has an invalid binary header.")
+            if nelem != self.mesh_nelem:
+                raise ValueError(
+                    f"{self.path.name} has nelem={nelem}; expected mesh_nelem={self.mesh_nelem}."
+                )
+
+            charge = self.value_column == "charge_C"
+            fields = [("batch", byte_order + "i4"), ("pad", byte_order + "i4")]
+            if charge:
+                fields += [
+                    ("processed_particles", byte_order + "i8"),
+                    ("rel_change", byte_order + "f8"),
+                ]
+            record = np.dtype([*fields, ("values", byte_order + "f8", (nelem,))])
+            count, tail = divmod(
+                fstat(stream.fileno()).st_size - _BINARY_HEADER.size, record.itemsize
+            )
+            if count < 0 or tail:
+                raise ValueError(f"{self.path.name} has an incomplete binary record.")
+            records = (
+                np.memmap(
+                    stream,
+                    dtype=record,
+                    mode="r",
+                    offset=_BINARY_HEADER.size,
+                    shape=(count,),
+                )
+                if count
+                else np.empty(0, dtype=record)
+            )
+            batches = records["batch"].astype(np.int64)
+            if np.any(batches <= 0) or np.any(batches[1:] <= batches[:-1]):
+                raise ValueError(
+                    f"{self.path.name} batch values must be positive and strictly increasing."
+                )
+            if charge:
+                rel_change = records["rel_change"].astype(float)
+                if not np.isfinite(rel_change).all():
+                    raise ValueError(f"{self.path.name} has non-finite rel_change.")
+                self._rel_change_by_batch = rel_change
+                self._processed_particles_by_batch = records[
+                    "processed_particles"
+                ].astype(np.int64)
+            self._batch_indices = batches
+            self._binary_record_dtype = record
+
     def _validate_complete_batch(self, batch: int, seen_elem: np.ndarray) -> None:
         missing = ~seen_elem
         missing_count = int(np.count_nonzero(missing))
@@ -383,6 +463,8 @@ class BatchHistory:
         return charges
 
     def _read_step(self, step: int) -> np.ndarray:
+        if self._binary_record_dtype is not None:
+            return self._read_binary_step(step)
         start, end = self._step_offsets[step]
         charges = np.empty(self.mesh_nelem, dtype=float)
         with self.path.open("r", encoding="utf-8") as stream:
@@ -403,3 +485,21 @@ class BatchHistory:
                     )
                 charges[elem_idx] = charge
         return charges
+
+    def _read_binary_step(self, step: int) -> np.ndarray:
+        record = self._binary_record_dtype
+        assert record is not None
+        column = self._column_for_step(step)
+        with self.path.open("rb") as stream:
+            stream.seek(_BINARY_HEADER.size + column * record.itemsize)
+            rows = np.fromfile(stream, dtype=record, count=1)
+        if rows.size != 1:
+            raise ValueError(
+                f"{self.path.name} batch={step} has an incomplete binary record."
+            )
+        values = rows["values"][0].astype(float, copy=False)
+        if not np.isfinite(values).all():
+            raise ValueError(
+                f"{self.path.name} batch={step} has non-finite {self.value_column}."
+            )
+        return values

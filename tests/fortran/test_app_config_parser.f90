@@ -47,7 +47,7 @@ program test_app_config_parser
     error stop 'invalid config probe unexpectedly completed'
   end if
 
-  call test_init(55)
+  call test_init(56)
 
   call test_begin('volume_batch_count_integer_boundary')
   call default_app_config(cfg)
@@ -76,6 +76,16 @@ program test_app_config_parser
   call assert_close_dp(cfg%sim%e0(3), -5.0_dp, 1.0e-12_dp, 'external E')
   call assert_equal_i32(cfg%particle_species(1)%npcls_per_step, 0_i32, 'absent source has no volume particles')
   call assert_equal_i32(cfg%particle_species(1)%boundary_inflow_high(3), particle_inflow_reservoir, 'inflow')
+  call test_end()
+
+  call test_begin('grouped_input_history_format')
+  call assert_true(cfg%history_format == 'csv', 'history defaults to CSV')
+  call write_grouped_config(input_contract_path, '[output.history]'//new_line('a')//'format = "binary"')
+  call default_app_config(cfg)
+  call load_app_config(input_contract_path, cfg)
+  call assert_true(cfg%history_format == 'binary', 'grouped binary history setting must reach the runtime')
+  call write_grouped_config(input_contract_path, '[output.history]'//new_line('a')//'format = "raw"')
+  call assert_config_rejected(input_contract_path, 'output.history.format must be "csv" or "binary"')
   call test_end()
 
   call test_begin('grouped_input_restart')

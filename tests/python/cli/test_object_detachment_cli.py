@@ -308,7 +308,8 @@ class _FakeSnapshot:
 
 
 class _FakeHistory:
-    def __init__(self, batch_indices: list[int]) -> None:
+    def __init__(self, batch_indices: list[int], filename: str = "charge_history.csv") -> None:
+        self.path = Path(filename)
         self.batch_indices = np.asarray(batch_indices, dtype=np.int64)
 
     @property
@@ -406,7 +407,9 @@ def test_object_detachment_cli_forwards_snapshot_path_and_adhesion_options(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     captured: dict[str, object] = {}
-    _install_fake_evaluator(tmp_path, monkeypatch, captured=captured)
+    _install_fake_evaluator(
+        tmp_path, monkeypatch, captured=captured, result=_FakeResult(history=_FakeHistory([17]))
+    )
     artifact_dir = tmp_path / "analysis"
     cache_dir = tmp_path / "periodic-cache"
     library = tmp_path / "libbeach_field_kernel.so"
@@ -494,6 +497,7 @@ def test_object_detachment_cli_rejects_ambiguous_step_word(
     ("history", "expected_source", "expected_batch"),
     [
         (_FakeHistory([5, 9]), "charge_history.csv", 9),
+        (_FakeHistory([5, 9], "charge_history.bin"), "charge_history.bin", 9),
         (None, "charges.csv", 123),
     ],
 )

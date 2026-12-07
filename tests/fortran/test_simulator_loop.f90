@@ -24,13 +24,14 @@ program test_simulator_loop
   type(sim_stats) :: stats, stats_tree, stats_potential_history, stats_seed, stats_resume, stats_converged
   type(charge_ledger_type) :: charge_ledger
   real(dp) :: v0(3, 1), v1(3, 1), v2(3, 1)
-  real(dp) :: potential_value
+  real(dp) :: potential_value, csv_potential_value
   integer :: u, ios
   integer(i32) :: potential_batch_idx, potential_elem_idx
   character(len=256) :: line
   integer(i32) :: n_lines
   character(len=*), parameter :: history_path = 'test_simulator_loop_history_tmp.csv'
   character(len=*), parameter :: potential_history_path = 'test_simulator_loop_potential_history_tmp.csv'
+  character(len=*), parameter :: binary_potential_path = 'test_simulator_loop_potential_history_tmp.bin'
 
   v0(:, 1) = [0.0d0, 0.0d0, 0.0d0]
   v1(:, 1) = [1.0d0, 0.0d0, 0.0d0]
@@ -96,7 +97,7 @@ program test_simulator_loop
 
   call seed_particles_from_config(cfg)
 
-  call test_init(10)
+  call test_init(11)
 
   call test_begin('basic_simulation')
   call delete_file_if_exists(history_path)
@@ -195,6 +196,24 @@ program test_simulator_loop
   call assert_equal_i32(potential_elem_idx, 1_i32, 'potential history elem mismatch')
   call assert_true(potential_value > 0.0d0, 'FMM potential history should use post-commit charges')
   call delete_file_if_exists(potential_history_path)
+  call test_end()
+
+  call test_begin('binary_potential_history_matches_csv')
+  csv_potential_value = potential_value
+  call init_mesh(mesh_potential_history, v0, v1, v2)
+  mesh_potential_history%elem_vacuum_sign = 1_i32
+  call seed_particles_from_config(cfg_potential_history)
+  open (newunit=u, file=binary_potential_path, access='stream', form='unformatted', status='replace')
+  run_outputs = run_outputs_type(potential_history_unit=u, history_stride=1_i32, binary_history=.true.)
+  call run_absorption_insulator( &
+    mesh_potential_history, cfg_potential_history, stats_potential_history, outputs=run_outputs &
+    )
+  rewind (u)
+  read (u) potential_batch_idx, potential_elem_idx, potential_value
+  close (u, status='delete')
+  call assert_equal_i32(potential_batch_idx, 1_i32, 'binary potential history batch mismatch')
+  call assert_equal_i32(potential_elem_idx, 0_i32, 'binary potential history pad mismatch')
+  call assert_close_dp(potential_value, csv_potential_value, abs(csv_potential_value)*epsilon(1.0_dp), 'binary potential value')
   call test_end()
 
   call test_begin('resume_stats')

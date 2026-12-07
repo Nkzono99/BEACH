@@ -236,11 +236,9 @@ def _resolve_charge_provenance(
 ) -> tuple[str, int]:
     if step is None:
         return "charges.csv", int(result.summary.batches)
-    if step != -1:
-        return "charge_history.csv", int(step)
     history = result.history.charge
     if history is not None and history.has_data:
-        return "charge_history.csv", int(history.batch_indices[-1])
+        return history.path.name, int(history.batch_indices[-1] if step == -1 else step)
     return "charges.csv", int(result.summary.batches)
 
 

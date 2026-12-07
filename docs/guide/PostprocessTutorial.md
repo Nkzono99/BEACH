@@ -68,7 +68,7 @@ beachx animate outputs/tutorial \
 正常終了すると、`saved=outputs/tutorial/charge_history.gif`、`snapshots=1000`、
 `rendered_frames=30` が表示されます。
 
-`animate` は `charge_history.csv` の保存済み snapshot を使います。`potential` mode では、その電荷と
+`animate` は保存済みの[要素電荷履歴](../reference/OutputReference.md#履歴)を使います。`potential` mode では、その電荷と
 場の再構成情報に加えて native field kernel が必要です（4 節）。履歴がない別の run は、`output.history.stride_batches` を
 正にして simulation を再実行する必要があります。
 
@@ -107,7 +107,7 @@ native field kernel は不要です。保存値と異なる基準点で再評価
 ### 特定の mesh と batch を選ぶ
 
 `beachx inspect` または `mesh_sources.csv` で `mesh_id` を確認してから選択します。`step=None` は
-`charges.csv` の最終電荷、整数の `step` は `charge_history.csv` に保存された batch index を表します。
+`charges.csv` の最終電荷、整数の `step` は電荷履歴に保存された batch index を表します。
 
 ```python
 mesh_id = run.mesh_ids[0]

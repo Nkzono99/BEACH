@@ -1874,7 +1874,7 @@
         "write_potential_history": {
           "type": "boolean",
           "default": false,
-          "description": "Output element centroid potential snapshots to potential_history.csv at history_stride intervals."
+          "description": "Save element centroid potential snapshots at the history stride in the selected format."
         },
         "dir": {
           "type": "string",
@@ -1882,11 +1882,20 @@
           "default": "outputs/latest",
           "description": "Output directory path."
         },
+        "history_format": {
+          "type": "string",
+          "enum": [
+            "csv",
+            "binary"
+          ],
+          "default": "csv",
+          "description": "File format for charge and potential histories."
+        },
         "history_stride": {
           "type": "integer",
           "minimum": 0,
           "default": 1,
-          "description": "Output interval for charge_history.csv [batches]. 0 disables."
+          "description": "Output interval for per-element histories [batches]. 0 disables."
         },
         "checkpoint_stride": {
           "type": "integer",
@@ -2274,13 +2283,22 @@
                 "potential": {
                   "type": "boolean",
                   "default": false,
-                  "description": "Output element centroid potential snapshots to potential_history.csv at history_stride intervals."
+                  "description": "Save element centroid potential snapshots at the history stride in the selected format."
+                },
+                "format": {
+                  "type": "string",
+                  "enum": [
+                    "csv",
+                    "binary"
+                  ],
+                  "default": "csv",
+                  "description": "File format for charge and potential histories."
                 },
                 "stride_batches": {
                   "type": "integer",
                   "minimum": 0,
                   "default": 1,
-                  "description": "Output interval for charge_history.csv [batches]. 0 disables."
+                  "description": "Output interval for per-element histories [batches]. 0 disables."
                 }
               }
             },

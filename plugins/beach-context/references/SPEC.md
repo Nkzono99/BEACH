@@ -475,7 +475,7 @@ SEE と同じ規格化で窓の源に加え、各バッチで追跡したその�
 - `mesh_triangles.csv`
 - `mesh_sources.csv`
 - `mesh_potential.csv`（設定時）
-- `charge_history.csv` / `potential_history.csv` / `top_reference_history.csv`（設定時）
+- `charge_history.csv` / `potential_history.csv`（`output.history.format = "binary"` では `.bin`）、`top_reference_history.csv`（設定時）
 - `matching_plane_history.csv` / `matching_plane_spectrum_history.csv`（`zhao_stationary`・`fixed_reservoir`の外部根更新かつ履歴出力時）
 - `fixed_current_history.csv`（固定電流 closure があり履歴出力時。species・channel 別の追跡電荷と目標電荷）
 - `charge_ledger.csv`（ledger がある場合）

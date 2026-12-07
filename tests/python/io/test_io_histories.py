@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
+from struct import pack
 
 import numpy as np
 import pytest
@@ -43,6 +44,75 @@ def test_batch_history_reads_strided_batches_by_element_id(
         assert history.rel_change_by_batch is None
     with pytest.raises(ValueError, match="step=3 is not found"):
         history.get_step(3)
+
+
+@pytest.mark.parametrize("quantity", ["charge", "potential"])
+@pytest.mark.parametrize("byte_order", ["<", ">"])
+def test_binary_batch_history(tmp_path: Path, quantity: str, byte_order: str) -> None:
+    charge = quantity == "charge"
+    path = tmp_path / f"{quantity}_history.bin"
+    magic = b"BEACHCH1" if charge else b"BEACHPH1"
+    header = pack(byte_order + "8siiiiq", magic, 1, 8, 2, 0, 0x0102030405060708)
+    records = []
+    for batch, x, y in [(2, 1.0, -2.0), (7, 3.0, -4.0)]:
+        metadata = pack(byte_order + "qd", 3_000_000_000 + batch, batch / 8) if charge else b""
+        records.append(
+            pack(byte_order + "ii", batch, 0) + metadata + pack(byte_order + "dd", x, y)
+        )
+    path.write_bytes(header + b"".join(records))
+    column = "charge_C" if charge else "potential_V"
+    history = BatchHistory(path, mesh_nelem=2, value_column=column)
+
+    assert history.has_data
+    assert len(history) == 2
+    assert history.batch_indices.dtype == np.int64
+    np.testing.assert_array_equal(history.batch_indices, [2, 7])
+    np.testing.assert_array_equal(history[2], [1.0, -2.0])
+    np.testing.assert_array_equal(history.get_step(-1), [3.0, -4.0])
+    np.testing.assert_array_equal(history.as_array(), [[1.0, 3.0], [-2.0, -4.0]])
+    if charge:
+        assert history.processed_particles_by_batch.dtype == np.int64
+        np.testing.assert_array_equal(
+            history.processed_particles_by_batch, [3_000_000_002, 3_000_000_007]
+        )
+        np.testing.assert_array_equal(history.rel_change_by_batch, [0.25, 0.875])
+    else:
+        assert history.processed_particles_by_batch is None
+        assert history.rel_change_by_batch is None
+    with pytest.raises(ValueError, match="step=3 is not found"):
+        history.get_step(3)
+
+    path.write_bytes(header)
+    empty = BatchHistory(path, mesh_nelem=2, value_column=column)
+    assert not empty.has_data
+    assert len(empty) == 0
+    assert empty.as_array().shape == (2, 0)
+
+
+@pytest.mark.parametrize(
+    ("offset", "replacement", "error"),
+    [
+        (0, b"truncated", "incomplete binary header"),
+        (0, b"badmagic", "invalid binary header"),
+        (8, pack("<i", 2), "invalid binary header"),
+        (12, pack("<i", 4), "invalid binary header"),
+        (16, pack("<i", 3), "expected mesh_nelem=2"),
+        (24, bytes(8), "invalid binary header"),
+        (32, bytes(4), "incomplete binary record"),
+    ],
+)
+def test_binary_batch_history_rejects_corruption(
+    tmp_path: Path, offset: int, replacement: bytes, error: str
+) -> None:
+    path = tmp_path / "charge_history.bin"
+    header = pack("<8siiiiq", b"BEACHCH1", 1, 8, 2, 0, 0x0102030405060708)
+    if replacement == b"truncated":
+        path.write_bytes(header[: len(replacement)])
+    else:
+        path.write_bytes(header[:offset] + replacement + header[offset + len(replacement) :])
+
+    with pytest.raises(ValueError, match=error):
+        len(BatchHistory(path, mesh_nelem=2))
 
 
 def test_load_run_exposes_saved_potential_and_auxiliary_histories(

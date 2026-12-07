@@ -145,6 +145,7 @@ module bem_app_config_types
     logical :: write_potential_history = .false.
     character(len=256) :: output_dir = 'outputs/latest'
     character(len=256) :: output_restart_from = ''
+    character(len=16) :: history_format = 'csv'
     integer(i32) :: history_stride = 1
     integer(i32) :: checkpoint_stride = 0
     !> `output.checkpoint.resume`。"auto" は output.dir に完全な checkpoint があれば、設定した開始点より優先して再開する。
@@ -242,6 +243,7 @@ contains
     cfg%write_potential_history = .false.
     cfg%output_dir = 'outputs/latest'
     cfg%output_restart_from = ''
+    cfg%history_format = 'csv'
     cfg%history_stride = 1_i32
     cfg%checkpoint_stride = 0_i32
     cfg%checkpoint_resume = 'off'

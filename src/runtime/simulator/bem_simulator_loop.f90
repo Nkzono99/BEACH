@@ -29,7 +29,7 @@ contains
   integer(i32) :: trial_halvings, fresh_particle_count
   integer :: hist_unit, pot_hist_unit, top_ref_hist_unit, matching_hist_unit, fixed_hist_unit, spectrum_hist_unit
   integer :: secondary_hist_unit
-  logical :: history_enabled, potential_history_enabled, top_reference_history_enabled
+  logical :: history_enabled, potential_history_enabled, top_reference_history_enabled, binary_history
   ! potential_history_enabled は root だけが真。場の更新は全 rank で行うので、全 rank で同じ値の判定を別に持つ。
   logical :: potential_history_on_root, potential_history_due, snapshot_synced
   logical :: ledger_enabled, adaptive_nonzero_mode, omp_dynamic_before
@@ -210,6 +210,7 @@ contains
     fixed_hist_unit = -1
     secondary_hist_unit = -1
     history_stride = 1_i32
+    binary_history = .false.
     if (present(outputs)) then
       hist_unit = outputs%history_unit
       pot_hist_unit = outputs%potential_history_unit
@@ -219,6 +220,7 @@ contains
       fixed_hist_unit = outputs%fixed_current_history_unit
       secondary_hist_unit = outputs%secondary_emission_history_unit
       history_stride = outputs%history_stride
+      binary_history = outputs%binary_history
       if (allocated(outputs%mesh_potential_v)) deallocate (outputs%mesh_potential_v)
     end if
     history_enabled = hist_unit /= -1
@@ -575,7 +577,7 @@ contains
       call write_secondary_emission_history_rows(secondary_hist_unit, batch_idx, app, secondary_counts, secondary_values)
     end if
     call print_batch_progress(batch_idx, final_batch_idx, rel)
-    call maybe_write_history_snapshot(history_enabled, hist_unit, hist_stride, stats, rel, mesh%q_elem)
+    call maybe_write_history_snapshot(history_enabled, hist_unit, hist_stride, stats, rel, mesh%q_elem, binary_history)
     if (matching_history_enabled .and. mod(batch_idx - 1_i32, hist_stride) == 0_i32) then
       call write_matching_plane_history_snapshot(matching_hist_unit, batch_idx, stats%simulated_time, stats)
     end if
@@ -593,7 +595,7 @@ contains
     if (potential_history_due) then
       call write_potential_history_outputs( &
         pot_hist_unit, stats, snapshot, mesh, app%sim, potential_buf, top_reference_history_enabled, top_ref_hist_unit, &
-        cell=cell &
+        cell, binary_history &
         )
     end if
   end subroutine write_batch_history

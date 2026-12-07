@@ -955,8 +955,9 @@ split `[fields.periodic]` では z-high 面の水平平均電位を外部シー�
 
 | キー | 型 | 既定値 | 説明・条件 |
 |---|---|---:|---|
-| `potential` | bool | `false` | `potential_history.csv`を出力。`[domain]`があれば同じbatchの`top_reference_history.csv`も出力 |
-| `stride_batches` | int | `1` | 履歴 CSV の出力間隔 [batch]。`>=0`、0 は無効 |
+| `potential` | bool | `false` | 要素重心の電位履歴を出力。`[domain]`があれば同じbatchの`top_reference_history.csv`も出力 |
+| `format` | string | `"csv"` | 要素別の電荷・電位履歴の形式。`"binary"` はファイルサイズと入出力時間を減らす。[履歴の出力仕様](OutputReference.md#履歴) |
+| `stride_batches` | int | `1` | 履歴の出力間隔 [batch]。`>=0`、0 は無効 |
 
 #### `[output.checkpoint]`
 

@@ -1,8 +1,12 @@
 """Result io contracts."""
 
+import os
 from pathlib import Path
+from struct import pack
+import subprocess
 import numpy as np
 import pytest
+import tomli_w
 from beach import (
     MatchingPlaneHistoryEntry as PublicMatchingPlaneHistoryEntry,
     MatchingPlaneState as PublicMatchingPlaneState,
@@ -15,6 +19,7 @@ from beach import (
     list_runs,
     load_run,
 )
+from beach.config._toml import load_toml_file
 from result_fixtures import (
     _MATCHING_HISTORY_HEADER,
     _CHARGE_LEDGER_REQUIRED_HEADER,
@@ -128,6 +133,80 @@ def test_load_run(tmp_path: Path) -> None:
         result.history.charge.rel_change_by_batch, np.array([3.0e-1, 1.0e-8])
     )
     np.testing.assert_array_equal(result.history.charge.batch_indices, np.array([1, 3]))
+
+
+def test_load_run_prefers_binary_per_quantity(tmp_path: Path) -> None:
+    _write_minimal_result_fixture(tmp_path)
+    (tmp_path / "charge_history.csv").write_text("old charge history\n", encoding="utf-8")
+    (tmp_path / "potential_history.csv").write_text(
+        "batch,elem_idx,potential_V\n5,1,7.5\n5,2,-2.5\n", encoding="utf-8"
+    )
+    charge = tmp_path / "charge_history.bin"
+    charge.write_bytes(
+        pack("<8siiiiq", b"BEACHCH1", 1, 8, 2, 0, 0x0102030405060708)
+        + pack("<iiqddd", 5, 0, 10, 0.5, 1.0, -2.0)
+    )
+    result = load_run(tmp_path)
+    assert result.history.charge.path == charge
+    np.testing.assert_array_equal(result.history.charge[5], [1.0, -2.0])
+    np.testing.assert_array_equal(result.history.potential[5], [7.5, -2.5])
+
+
+def test_fortran_binary_history_roundtrip_and_resume(
+    native_checker: Path, tmp_path: Path,
+) -> None:
+    root = Path(__file__).resolve().parents[3]
+    config = load_toml_file(root / "examples/smoke_single_electron.toml")
+    config_path = tmp_path / "beach.toml"
+    csv_dir, binary_dir = tmp_path / "csv", tmp_path / "binary"
+    env = dict(os.environ, OMP_NUM_THREADS="1")
+
+    def run(
+        mode: str, output: Path, batches: int, *, resume: bool = False, error: str | None = None,
+    ) -> None:
+        config["run"]["batch_count"] = batches
+        if resume:
+            config["run"]["restart"] = {}
+        config["output"]["dir"] = str(output)
+        config["output"]["history"] = dict(format=mode, potential=True, stride_batches=2)
+        config_path.write_text(tomli_w.dumps(config), encoding="utf-8")
+        completed = subprocess.run(
+            [str(native_checker), str(config_path)],
+            cwd=tmp_path, env=env, capture_output=True, text=True, check=False,
+        )
+        if error is not None:
+            assert completed.returncode != 0
+            assert error in completed.stderr
+        else:
+            assert completed.returncode == 0, completed.stdout + completed.stderr
+
+    run("csv", csv_dir, 5)
+    run("binary", binary_dir, 3)
+    run("csv", binary_dir, 5, resume=True, error="Resume requires the existing output.history.format")
+    for quantity in ("charge", "potential"):
+        with (binary_dir / f"{quantity}_history.bin").open("ab") as stream:
+            stream.write(pack("<i", 5))  # Interrupted write before restart.
+    run("binary", binary_dir, 5, resume=True)
+
+    csv, binary = load_run(csv_dir), load_run(binary_dir)
+    for quantity in ("charge", "potential"):
+        expected = getattr(csv.history, quantity)
+        actual = getattr(binary.history, quantity)
+        np.testing.assert_array_equal(actual.batch_indices, [1, 3, 5])
+        np.testing.assert_array_equal(actual.batch_indices, expected.batch_indices)
+        np.testing.assert_allclose(actual.as_array(), expected.as_array(), rtol=1e-15, atol=0)
+        assert not (binary_dir / f"{quantity}_history.csv").exists()
+    np.testing.assert_array_equal(
+        binary.history.charge.processed_particles_by_batch,
+        csv.history.charge.processed_particles_by_batch,
+    )
+    np.testing.assert_allclose(
+        binary.history.charge.rel_change_by_batch,
+        csv.history.charge.rel_change_by_batch,
+        rtol=1e-15,
+        atol=0,
+    )
+    assert binary.top_reference_history == csv.top_reference_history
 
 
 @pytest.mark.parametrize("field_values", [None, "-2.7,-2.7", "NaN,NaN"])

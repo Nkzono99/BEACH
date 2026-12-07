@@ -107,19 +107,19 @@ grep -E '^(processed_particles|absorbed|escaped|escaped_boundary|survived_max_st
 
 ## 履歴が空、または大きすぎる
 
-**確認コマンド:** 保存間隔と実際の行数を確認します。
+**確認コマンド:** 保存間隔、形式、ファイルのサイズを確認します。
 
 ```bash
 grep -A 10 '^\[output\]' beach.toml
-ls -lh outputs/latest/*history.csv
-wc -l outputs/latest/*history.csv
+ls -lh outputs/latest/*history.*
+beachx inspect outputs/latest
 ```
 
-**期待:** `output.history.stride_batches > 0` なら `charge_history.csv` が生成されます。
-`potential_history.csv` は `output.history.potential=true` かつ `output.history.stride_batches > 0` のときだけ生成されます。
+**期待:** ファイル出力が有効で `output.history.stride_batches > 0` なら要素電荷履歴が生成されます。
+`output.history.potential=true` なら要素電位履歴も生成されます。拡張子は [履歴の出力仕様](../reference/OutputReference.md#履歴)を参照してください。
 
 **安全な対処:** 空な場合は `output.history.stride_batches`、`batch_count`、実際の `output.dir` を確認します。
-大きすぎる場合は `output.history.stride_batches` を増やし、電位履歴が必要なケースだけ `output.history.potential` を有効にします。
+サイズを抑えるには `output.history.format = "binary"` を指定するか、`output.history.stride_batches` を増やします。
 
 ## checkpointから再開できない
 

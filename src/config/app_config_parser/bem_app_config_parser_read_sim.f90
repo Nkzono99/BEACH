@@ -339,6 +339,8 @@ contains
       call get_toml_logical(table, keys(ikey), cfg%write_potential_history, 'output.history.potential')
     case ('dir')
       call get_toml_string(table, keys(ikey), cfg%output_dir, 'output.dir')
+    case ('history_format')
+      call get_toml_string(table, keys(ikey), cfg%history_format, 'output.history.format')
     case ('history_stride')
       call get_toml_int(table, keys(ikey), cfg%history_stride, 'output.history.stride_batches')
     case ('checkpoint_stride')

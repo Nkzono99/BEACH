@@ -185,7 +185,7 @@ class RunContext:
             if step == -1:
                 return self.result.charges
             raise ValueError(
-                "charge_history.csv is required when step is specified and must not be empty."
+                "Charge history is required when step is specified and must not be empty."
             )
         if step == -1:
             return history.get_step(-1)
@@ -216,6 +216,6 @@ class RunContext:
         history = self.result.history.charge
         if history is None or not history.has_data:
             raise ValueError(
-                "charge_history.csv is not found or empty. Enable history output and rerun."
+                "Charge history is not found or empty. Enable history output and rerun."
             )
         return history

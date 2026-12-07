@@ -122,9 +122,9 @@ def test_run_context_selection_and_missing_data_contracts(tmp_path: Path) -> Non
         context.require_triangles(),
         np.array([[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]]),
     )
-    with pytest.raises(ValueError, match="charge_history.csv is required"):
+    with pytest.raises(ValueError, match="Charge history is required"):
         context.charges_at(2)
-    with pytest.raises(ValueError, match="charge_history.csv is not found or empty"):
+    with pytest.raises(ValueError, match="Charge history is not found or empty"):
         context.require_history()
 
     history = BatchHistory.from_arrays(

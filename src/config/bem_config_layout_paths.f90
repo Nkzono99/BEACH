@@ -145,6 +145,8 @@ contains
       reader_path = 'output.write_mesh_potential'
     case ('output.history.potential')
       reader_path = 'output.write_potential_history'
+    case ('output.history.format')
+      reader_path = 'output.history_format'
     case ('output.history.stride_batches')
       reader_path = 'output.history_stride'
     case ('output.checkpoint.stride_batches')

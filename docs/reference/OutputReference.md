@@ -21,8 +21,8 @@ BEACH の出力について、**どのファイルが生成されるか、どの
 | `mesh_triangles.csv` | `output.enabled=true` | `elem_idx`, `v0x`, `v0y`, `v0z`, `v1x`, `v1y`, `v1z`, `v2x`, `v2y`, `v2z`, `charge_C`, `mesh_id` | `result.mesh.triangles`, `result.mesh.mesh_ids`。再開には不使用 |
 | `mesh_sources.csv` | OBJ または template mesh で `output.enabled=true` | `mesh_id`, `source_kind`, `template_kind`, `surface_model`, `epsilon_r`, `elem_count` | `result.mesh.mesh_sources`。再開には不使用 |
 | `mesh_potential.csv` | `output.enabled=true` かつ `output.final.mesh_potential=true` | `elem_idx`, `potential_V`。[電位の構成](#mesh-電位) | `result.mesh.mesh_potential_v`。再開には不使用 |
-| `charge_history.csv` | `output.enabled=true` かつ `output.history.stride_batches>0` | `batch`, `processed_particles`, `rel_change`, `elem_idx`, `charge_C` | `result.history.charge`。再開には不使用 |
-| `potential_history.csv` | `output.enabled=true`、`output.history.potential=true`、`output.history.stride_batches>0` | `batch`, `elem_idx`, `potential_V`。[基準電位との結合](#履歴) | `result.history.potential`。再開には不使用 |
+| `charge_history.csv` / `charge_history.bin` | `output.enabled=true` かつ `output.history.stride_batches>0` | [要素別の電荷とバッチ統計](#履歴) | `result.history.charge`。再開には不使用 |
+| `potential_history.csv` / `potential_history.bin` | `output.enabled=true`、`output.history.potential=true`、`output.history.stride_batches>0` | [要素重心の電位](#履歴) | `result.history.potential`。再開には不使用 |
 | `top_reference_history.csv` | `output.enabled=true`、`output.history.potential=true`、`output.history.stride_batches>0`、`[domain]` の box あり | `batch`, `simulated_time_s`, `z_high_m`, `sample_n`, `potential_mean_V`, `potential_std_V`, `potential_min_V`, `potential_max_V`, `switch_phi_rms_mismatch_V`, `switch_Ez_rms_mismatch_V_m` | `result.top_reference_history`。再開には不使用 |
 | `matching_plane_history.csv` | `output.enabled=true`、`output.history.stride_batches>0`、[`outflow_refresh_batches>0` の外部シース（`zero_current` / `fixed_reservoir`）](#zhao_stationary) | [21 列の外部状態](#zhao_stationary) | `result.matching_plane_history`。再開には不使用 |
 | `matching_plane_spectrum_history.csv` | `matching_plane_history.csv` と同じ | [外部源スペクトル](#zhao_stationary)の正の bin ごとに `batch`, `simulated_time_s`, `bin`, `energy_low_eV`, `energy_high_eV`, `photoelectron_outward_flux_m2_s` | `result.matching_plane_spectrum_history`。再開には不使用 |
@@ -255,7 +255,7 @@ Python の `MatchingPlaneState` では `top_sheath_field_v_m` と `top_cell_mean
 外部根を更新した batch ごとに、その更新で採用した源の正の bin を 1 行ずつ書きます。間隔は `output.history.stride_batches` によりません。
 根が見つからずに直前の根を保った更新では書きません。
 
-明示的な split `[fields.periodic]` では z-high 面平均電位を $\phi_0$ に固定するため、`potential_history.csv` と
+明示的な split `[fields.periodic]` では z-high 面平均電位を $\phi_0$ に固定するため、要素電位履歴と
 `mesh_potential.csv` の電位は上流プラズマ 0 V 基準です。`e_top_from_sheath` では電位差にも外部根の法線場が寄与します。
 電位の絶対値は $\phi_0$ を通じて外部モデルの branch と近似に依存します。
 
@@ -284,15 +284,29 @@ PE の設定放出量は PE だけの値です。新しい履歴は 21 列です
 
 | ファイル | 生成条件 | 列と解釈 | Python |
 | --- | --- | --- | --- |
-| `charge_history.csv` | `output.enabled=true` かつ `output.history.stride_batches>0` | `batch`, `processed_particles`, `rel_change`, `elem_idx`, `charge_C`。1 snapshot は全要素の電荷 | `result.history.charge` |
-| `potential_history.csv` | `output.enabled=true`、`output.history.potential=true`、`output.history.stride_batches>0` | `batch`, `elem_idx`, `potential_V`。1 snapshot は全要素重心の電位 | `result.history.potential` |
+| `charge_history.csv` / `charge_history.bin` | `output.enabled=true` かつ `output.history.stride_batches>0` | CSV 列は `batch`, `processed_particles`, `rel_change`, `elem_idx`, `charge_C` | `result.history.charge` |
+| `potential_history.csv` / `potential_history.bin` | `output.enabled=true`、`output.history.potential=true`、`output.history.stride_batches>0` | CSV 列は `batch`, `elem_idx`, `potential_V` | `result.history.potential` |
 | `top_reference_history.csv` | `output.enabled=true`、`output.history.potential=true`、`output.history.stride_batches>0`、`[domain]` の box あり | `batch`, `simulated_time_s`, `z_high_m`, `sample_n`, `potential_mean_V`, `potential_std_V`, `potential_min_V`, `potential_max_V`, `switch_phi_rms_mismatch_V`, `switch_Ez_rms_mismatch_V_m` | `result.top_reference_history` |
 | `matching_plane_history.csv` | 外部根の更新があり、stride 有効 | [21 列の外部状態](#zhao_stationary) | `result.matching_plane_history` |
 | `matching_plane_spectrum_history.csv` | 外部根の更新があり、stride 有効。外部根を更新した batch ごと | [bin ごとの外部源スペクトル](#zhao_stationary) | `result.matching_plane_spectrum_history` |
 | `fixed_current_history.csv` | 固定電流 closure があり、stride 有効 | [8 列の窓合計](#固定電流の倍率) | `result.fixed_current_history` |
 
+[`output.history.format`](Parameters.md#outputhistory) は要素別の電荷・電位に適用します。既定の `"csv"` は要素ごとに 1 行、
+`"binary"` はスナップショットごとに 1 レコードです。基準電位などのスカラー履歴は CSV です。
+`load_run` は履歴ごとに `.bin` を優先し、無ければ `.csv` を使います。バイナリの不正なヘッダ、
+メッシュとの要素数不一致、書きかけのレコードは、履歴にアクセスしたときに `ValueError` になります。
+
+バイナリ版 1 は 32 バイトのヘッダと固定長のレコードで構成されます。バイト順は書き込み処理系に従い、
+Python はヘッダのマーカーから判定します。整数は符号付き、実数は IEEE 754 float64 です。
+
+| 範囲 | フィールド順 |
+| --- | --- |
+| ヘッダ | 8 バイトの magic（電荷 `BEACHCH1`、電位 `BEACHPH1`）、int32 の版（1）、int32 の型コード（8）、int32 の要素数、int32 の予約領域（0）、int64 のバイト順マーカー（`0x0102030405060708`） |
+| 電荷レコード | int32 の batch、int32 の pad（0）、int64 の累積処理粒子数、float64 の相対変化量、要素順の float64 電荷 [C] |
+| 電位レコード | int32 の batch、int32 の pad（0）、要素順の float64 電位 [V] |
+
 `top_reference_history.csv` の基準は box の z-high 面平均であり、無限遠電位や plasma 電位ではありません。
-要素相対電位は同じ batch の `potential_history.csv` と結合し、
+要素相対電位は同じ batch の要素電位履歴と結合し、
 `potential_V - potential_mean_V` として求めます。
 
 外部根を更新した run では `result.receipts.matching_plane_state` と `result.matching_plane_history` を使うと、列番号を
@@ -483,14 +497,15 @@ Python reader は、旧版でヘッダに存在しない補正列には従来の
 
 | 実行 | `output.dir` への処理 |
 | --- | --- |
-| 新規実行（`[run.restart]` なし。`output.checkpoint.resume = "auto"` では `output.dir` に完全な checkpoint が無い場合） | まず前の run の最終出力と `checkpoints/slot0`、`slot1` から `summary.txt` と `checkpoint_complete.txt` を、続けて `checkpoint_latest.txt` を削除し、どれも再開候補でなくする。次に、今回は書かないかもしれない history CSV 7 種、`mesh_potential.csv`、`performance_profile.csv` を削除する |
-| 再開 | 各 history から、再開した checkpoint の `batches` より後の行と、改行で終わらない末尾の行を除く。除く行があるファイルだけを一時ファイル経由で原子的に置き換える。header だけ、0 byte、存在しない history はそのまま残し、有効な history には writer が header を書く |
+| 新規実行（`[run.restart]` なし。`output.checkpoint.resume = "auto"` では `output.dir` に完全な checkpoint が無い場合） | まず前の run の最終出力と `checkpoints/slot0`、`slot1` から `summary.txt` と `checkpoint_complete.txt` を、続けて `checkpoint_latest.txt` を削除し、どれも再開候補でなくする。次に、今回は書かないかもしれない CSV とバイナリの history ファイル、`mesh_potential.csv`、`performance_profile.csv` を削除する |
+| 再開 | 各 history から checkpoint の `batches` より後のデータと、末尾の不完全な行・レコードを除く。変更があれば CSV を原子的に置き換え、バイナリを切り詰める。履歴を追記する場合は出力先にある履歴と同じ形式を指定する |
 
 削除するのは上の名前のファイルだけで、出力先にある他のファイルとディレクトリには触れません。
-`run.restart.from` のディレクトリは読むだけで変更しません。
+`run.restart.from` のディレクトリは読むだけで変更しません。再開時に形式を変更する場合は、
+別の `output.dir` を指定します。新しい履歴は再開後のバッチから始まります。
 
 定期 checkpoint を書く batch では、history を flush してから完了 manifest を公開します。このため、再開できる
-checkpoint の `batches` までの history 行はすべて完全で、再開後の history も Python reader の厳密な検査
+checkpoint の `batches` までの history 行とレコードはすべて完全で、再開後の history も Python reader の厳密な検査
 （batch の単調増加、要素の重複・欠落なし）を通ります。
 
 新規実行が途中で止まった場合、出力先の直下には `summary.txt` がないので `load_run` では読めません。

@@ -208,15 +208,16 @@ module bem_simulator
       real(dp), intent(in) :: rel_change
     end subroutine print_batch_progress
 
-    module subroutine maybe_write_history_snapshot(history_enabled, hist_unit, hist_stride, stats, rel, q_elem)
-      logical, intent(in) :: history_enabled
+    module subroutine maybe_write_history_snapshot(history_enabled, hist_unit, hist_stride, stats, rel, q_elem, binary_history)
+      logical, intent(in) :: history_enabled, binary_history
       integer, intent(in) :: hist_unit
       integer(i32), intent(in) :: hist_stride
       type(sim_stats), intent(in) :: stats
       real(dp), intent(in) :: rel, q_elem(:)
     end subroutine maybe_write_history_snapshot
 
-    module subroutine write_history_snapshot(unit_id, batch_idx, processed_particles, rel_change, q_elem)
+    module subroutine write_history_snapshot(unit_id, batch_idx, processed_particles, rel_change, q_elem, binary_history)
+      logical, intent(in) :: binary_history
       integer, intent(in) :: unit_id
       integer(i32), intent(in) :: batch_idx
       integer(i64), intent(in) :: processed_particles
@@ -225,9 +226,10 @@ module bem_simulator
 
     module subroutine write_potential_history_outputs( &
       pot_hist_unit, stats, snapshot, mesh, sim, potential_buf, top_reference_history_enabled, top_reference_history_unit, &
-      cell &
+      cell, binary_history &
       )
       type(irradiation_cell_contract_type), intent(in) :: cell
+      logical, intent(in) :: binary_history
       integer, intent(in) :: pot_hist_unit
       type(sim_stats), intent(in) :: stats
       type(electrostatic_snapshot_type), intent(inout) :: snapshot
@@ -238,7 +240,8 @@ module bem_simulator
       integer, intent(in) :: top_reference_history_unit
     end subroutine write_potential_history_outputs
 
-    module subroutine write_potential_history_snapshot(unit_id, batch_idx, potential_v)
+    module subroutine write_potential_history_snapshot(unit_id, batch_idx, potential_v, binary_history)
+      logical, intent(in) :: binary_history
       integer, intent(in) :: unit_id
       integer(i32), intent(in) :: batch_idx
       real(dp), intent(in) :: potential_v(:)

@@ -96,7 +96,9 @@ def load_run(directory: str | Path) -> RunResult:
     )
     histories = {}
     for quantity, column in (("charge", "charge_C"), ("potential", "potential_V")):
-        path = out_dir / f"{quantity}_history.csv"
+        path = out_dir / f"{quantity}_history.bin"
+        if not path.exists():
+            path = path.with_suffix(".csv")
         histories[quantity] = (
             BatchHistory(path, mesh_nelem=mesh_nelem, value_column=column)
             if path.exists()
