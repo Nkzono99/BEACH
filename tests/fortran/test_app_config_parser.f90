@@ -550,6 +550,14 @@ program test_app_config_parser
   call write_sun_variant(zhao_refresh_variant_path, 'model = "diurnal"'//new_line('a')// &
                          'photo_species = ["photoelectron"]', 'examples/zero_current.toml')
   call assert_config_rejected(zhao_refresh_variant_path, 'requires sheath.coupling.outflow_refresh_batches > 0')
+  ! 固定入射モデルも外部根の更新で太陽（遠方の drift と入口速度）に追従する。更新があれば受け付け、なければ止める。
+  call write_fixed_reservoir_sun_variant(zhao_refresh_variant_path, 'outflow_refresh_batches = 2')
+  call default_app_config(cfg)
+  call load_app_config(zhao_refresh_variant_path, cfg)
+  call assert_true(trim(cfg%sun%model) == 'diurnal' .and. trim(cfg%surface_current%model) == 'fixed_reservoir', &
+                   'diurnal sun with a refreshed fixed-reservoir root parses')
+  call write_fixed_reservoir_sun_variant(zhao_refresh_variant_path, 'outflow_refresh_batches = 0')
+  call assert_config_rejected(zhao_refresh_variant_path, 'sheath.closure="fixed_reservoir" requires')
   call delete_file_if_exists(zhao_refresh_variant_path)
   call test_end()
 
@@ -1227,6 +1235,30 @@ contains
     write (target_unit, '(A)') sun_lines
     close (target_unit)
   end subroutine write_sun_variant
+
+  !> 固定入射モデルの有限箱の例の更新間隔を refresh_line に替え、光電子の日周の [particles.sun] を足す。
+  subroutine write_fixed_reservoir_sun_variant(path, refresh_line)
+    character(len=*), intent(in) :: path, refresh_line
+    character(len=1024) :: line
+    integer :: source_unit, target_unit, ios
+
+    open (newunit=source_unit, file='examples/fixed_reservoir_finite_column.toml', status='old', action='read', &
+          iostat=ios)
+    if (ios /= 0) error stop 'failed to open fixed-reservoir sun variant source'
+    open (newunit=target_unit, file=path, status='replace', action='write')
+    do
+      read (source_unit, '(A)', iostat=ios) line
+      if (ios /= 0) exit
+      if (index(adjustl(line), 'outflow_refresh_batches') == 1) line = refresh_line
+      write (target_unit, '(A)') trim(line)
+    end do
+    close (source_unit)
+    write (target_unit, '(A)') '[particles.sun]'
+    write (target_unit, '(A)') 'model = "diurnal"'
+    write (target_unit, '(A)') 'hour_angle_at_start_deg = -30.0'
+    write (target_unit, '(A)') 'photo_species = ["photoelectron"]'
+    close (target_unit)
+  end subroutine write_fixed_reservoir_sun_variant
 
   subroutine write_secondary_variant(path, extra, target, yield_max)
     character(len=*), intent(in) :: path, extra

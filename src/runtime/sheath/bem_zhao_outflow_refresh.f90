@@ -34,7 +34,8 @@ module bem_zhao_outflow_refresh
     logical :: active = .false.
     !> 固定入射モデル（fixed_reservoir）なら真、Zhao モデルなら偽。
     logical :: fixed_reservoir = .false.
-    !> 日周の太陽で上流の入口速度・太陽高度が動くとき、更新ごとに外部根を今の設定で解き直す。
+    !> 日周の太陽で上流の入口速度・太陽高度（固定入射モデルでは遠方リザーバーの drift と入口速度）が動くとき、
+    !! 更新ごとに外部根を今の設定で解き直す。
     logical :: rebuild_outer = .false.
     integer(i32) :: refresh_batches = 0_i32
     integer(i32) :: window_batches = 0_i32
@@ -192,6 +193,7 @@ contains
     logical, intent(out) :: refreshed
     type(surface_current_model_result_type) :: trial
     type(sheath_matching_iteration) :: rebuilt_outer
+    type(fixed_reservoir_matching_iteration) :: rebuilt_fixed_outer
     real(dp) :: batch_moments(3, 3), transmission, outer_flux, outer_energy_ev, displacement
     real(dp) :: photo_flux, secondary_flux, reflected_flux, attributed_secondary_current, total_escape_current
     real(dp) :: packed_values(3*(2 + outflow_spectrum_bins)), denominator, area
@@ -259,7 +261,15 @@ contains
           outer_energy_ev = outer_energy_ev + reflected_flux*self%window_moments(2, 3)/(self%window_moments(1, 3)*qe)
         end if
         outer_energy_ev = outer_energy_ev/outer_flux
-        if (self%fixed_reservoir) then
+        if (self%fixed_reservoir .and. self%rebuild_outer) then
+          ! 遠方リザーバーの電子 drift とイオンの入口速度（太陽風の法線成分）は app が持つ今の太陽で変わる。前回の根は
+          ! 別のリザーバーの解なので初期値にせず、今の枝を先に試して解き直す（設定で枝を明示したらその枝だけ）。
+          call solve_fixed_outflow_closure( &
+            app, outer_flux, outer_energy_ev, self%state%outer_branch, trial, success, message, outer_spectrum, &
+            self%cell, rebuilt_fixed_outer &
+            )
+          if (success) self%fixed_outer = rebuilt_fixed_outer
+        else if (self%fixed_reservoir) then
           call refresh_fixed_outflow_closure( &
             app, self%fixed_outer, outer_flux, outer_energy_ev, outer_spectrum, self%cell, trial, success, message &
             )

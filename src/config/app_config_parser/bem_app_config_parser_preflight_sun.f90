@@ -65,6 +65,11 @@ contains
     call stop_config_error('particles.sun.model="diurnal" with sheath.closure="zero_current" requires '// &
                            'sheath.coupling.outflow_refresh_batches > 0.')
   end if
+  if (trim(lower_ascii(cfg%surface_current%model)) == 'fixed_reservoir' .and. &
+      cfg%surface_current%outflow_refresh_batches <= 0_i32) then
+    call stop_config_error('particles.sun.model="diurnal" with sheath.closure="fixed_reservoir" requires '// &
+                           'sheath.coupling.outflow_refresh_batches > 0.')
+  end if
   end procedure validate_sun_schedule_config
 
   integer function sun_species_index(cfg, species_key, role) result(species_idx)

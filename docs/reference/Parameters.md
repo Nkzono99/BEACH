@@ -582,9 +582,10 @@ x/y 周期面の越境は光線の bounce に数えるので、低い太陽で�
 
 設定ファイルの光線・drift・太陽高度は参照値として通常どおり検査します。`emit_current_density_a_m2` は法線入射の値で、
 放出量は光線の向きから $\sin$(高度) に比例して変わります。reservoir の `target_macro_particles_per_batch` は設定の drift で
-重みを決めるので、法線束の変化はマクロ粒子数に出ます。`sheath.closure = "zero_current"` との併用には
-`sheath.coupling.outflow_refresh_batches > 0` が必要で、外部根は更新のたびにその時点の太陽（太陽風の法線入口速度、
-`couple_sheath` なら太陽高度）で解き直し、更新の間は前回の目標電流を使います。太陽風イオンを `wind_species` に入れると、
+重みを決めるので、法線束の変化はマクロ粒子数に出ます。`sheath.closure = "zero_current"`・`"fixed_reservoir"` との
+併用には `sheath.coupling.outflow_refresh_batches > 0` が必要で、外部根は更新のたびにその時点の太陽（太陽風の法線入口速度、
+固定入射モデルでは遠方の電子の法線 drift も、`couple_sheath` なら太陽高度）で前回の枝から解き直し、更新の間は前回の
+目標電流を使います。太陽風イオンを `wind_species` に入れると、
 外部根の超音速条件を `min_elevation_deg` での入口速度で確かめます。太陽の状態は外部根の更新ごと（更新しない run では
 `output.history.stride_batches` ごと）に標準出力へ `sun: batch=… t_s=… hour_angle_deg=… elevation_deg=…` の 1 行で出ます。
 
