@@ -22,7 +22,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 - 周期 FMM の M2L、近接場、周期殻の面平均、上部真空の評価を高速化した。履歴用の場が最新なら、次のバッチで
   再計算を省く。粒子追跡では衝突候補の絞り込みと、磁場がゼロのときの Boris 更新を高速化した。
-- `fields.solver.near_field_precision = "single"` では、近接場に加えて order-4 M2L も単精度 SIMD で評価する。既定値は `"double"`。
+- `fields.solver.near_field_precision` の既定値は `"auto"`。導体を含まないメッシュでは単精度、浮遊導体を含むメッシュでは
+  等電位条件を解くために倍精度を使う。単精度モードでは近接場に加えて order-4 M2L も単精度 SIMD で評価する。
 - カウンタ乱数生成器を PCG64 から Fortran 実装の SplitMix64 に変更した。同じ seed を指定しても、4.4 系とは乱数列が異なる。
 
 ## [4.4.0] - 2026-11-29

@@ -17,9 +17,8 @@ program test_output_writer_io
   use bem_types, only: mesh_type, sim_stats
   use bem_charge_ledger, only: charge_ledger_type
   use bem_electrostatic_snapshot, only: electrostatic_diagnostics_type
-  use test_support, only: test_init, test_begin, test_end, test_summary, &
-                      assert_true, assert_equal_i32, assert_equal_i64, assert_close_dp, assert_allclose_1d, delete_file_if_exists, &
-                          remove_empty_directory
+  use test_support, only: test_init, test_begin, test_end, test_summary, assert_true, assert_equal_i32, assert_equal_i64, &
+                          assert_close_dp, assert_allclose_1d, delete_file_if_exists, remove_empty_directory, file_contains
   use, intrinsic :: ieee_arithmetic, only: ieee_is_nan
   implicit none
 
@@ -124,6 +123,8 @@ program test_output_writer_io
     out_dir_disabled//'/summary.txt', 'fmm', saw_auto_resolved_fmm &
     )
   call assert_true(saw_auto_resolved_fmm, 'auto field solver receipt should record the resolved fmm backend')
+  call assert_true(file_contains(out_dir_disabled//'/summary.txt', 'field_near_field_precision=single'), &
+                   'FMM receipt must record the precision selected for an insulator')
   inquire (file=trim(out_dir_disabled)//'/mesh_potential.csv', exist=exists)
   call assert_true(.not. exists, 'mesh_potential.csv should not be written when output.write_mesh_potential=false')
   call test_end()

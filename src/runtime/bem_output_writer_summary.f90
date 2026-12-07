@@ -8,7 +8,7 @@ submodule(bem_output_writer) bem_output_writer_summary
   use bem_checkpoint_contract, only: checkpoint_schema_version_current
   use bem_field_solver, only: &
     field_solver_fmm_expansion_order, &
-    resolve_field_solver_mode, &
+    resolve_field_solver_mode, resolve_field_solver_near_field_precision, &
     resolve_field_solver_tree_params
   use bem_external_boundary_contract, only: &
     external_inflow_none, &
@@ -126,7 +126,8 @@ contains
   write (u, '(a)') 'field_reconstruction_schema_version=2'
   write (u, '(a,a)') 'field_reconstruction_resolved_field_solver=', trim(resolved_field_solver)
   write (u, '(a,i0)') 'field_reconstruction_fmm_expansion_order=', field_solver_fmm_expansion_order
-  write (u, '(a,a)') 'field_near_field_precision=', trim(cfg%sim%solver%near_field_precision)
+  write (u, '(a,a)') 'field_near_field_precision=', &
+    trim(resolve_field_solver_near_field_precision(mesh, cfg%sim%solver%near_field_precision, resolved_field_solver))
   write (u, '(a,a)') 'field_reconstruction_field_bc_mode=', trim(cfg%sim%field_bc_mode)
   write (u, '(a,es24.16)') 'field_reconstruction_tree_theta=', resolved_tree_theta
   write (u, '(a,i0)') 'field_reconstruction_tree_leaf_max=', resolved_tree_leaf_max

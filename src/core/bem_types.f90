@@ -55,8 +55,8 @@ module bem_types
     integer(i32) :: tree_leaf_max = 16_i32
     logical :: has_tree_leaf_max = .false.
     integer(i32) :: tree_min_nelem = 256_i32
-    !> 'double' (default) or SIMD-accelerated 'single' for the FMM near-field and M2L sums.
-    character(len=8) :: near_field_precision = 'double'
+    !> 'auto' selects single precision unless the mesh contains a floating conductor.
+    character(len=8) :: near_field_precision = 'auto'
   end type sim_solver_config
 
   !> periodic2 の遠方補正と Ewald・cache 設定（`fields.periodic.*`）。

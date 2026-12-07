@@ -932,11 +932,12 @@
         "near_field_precision": {
           "type": "string",
           "enum": [
-            "double",
-            "single"
+            "auto",
+            "single",
+            "double"
           ],
-          "default": "double",
-          "description": "Precision of the FMM near-field panel and M2L sums. \"double\" (default) uses double precision. \"single\" uses 3-tier single-precision SoA near-field and 8-lane SIMD M2L with relative field error around 1e-6 (order-4 FMM truncation is ~2e-4)."
+          "default": "auto",
+          "description": "Precision of FMM near-field panel and order-4 M2L sums. \"auto\" uses single precision for meshes without floating conductors and double precision for meshes with floating conductors. \"single\" and \"double\" select the precision explicitly."
         },
         "tree_min_nelem": {
           "type": "integer",
@@ -2384,11 +2385,12 @@
                 "near_field_precision": {
                   "type": "string",
                   "enum": [
-                    "double",
-                    "single"
+                    "auto",
+                    "single",
+                    "double"
                   ],
-                  "default": "double",
-                  "description": "Precision of the FMM near-field panel and M2L sums. \"double\" (default) uses double precision. \"single\" uses 3-tier single-precision SoA near-field and 8-lane SIMD M2L with relative field error around 1e-6 (order-4 FMM truncation is ~2e-4)."
+                  "default": "auto",
+                  "description": "Precision of FMM near-field panel and order-4 M2L sums. \"auto\" uses single precision for meshes without floating conductors and double precision for meshes with floating conductors. \"single\" and \"double\" select the precision explicitly."
                 }
               }
             },

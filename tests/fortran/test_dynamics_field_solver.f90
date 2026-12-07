@@ -3,7 +3,7 @@ program test_dynamics_field_solver
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   use bem_kinds, only: dp, i32
   use bem_constants, only: k_coulomb
-  use bem_types, only: mesh_type, sim_config
+  use bem_types, only: mesh_type, sim_config, surface_model_conductor
   use bem_mesh, only: init_mesh
   use bem_templates, only: make_plane, make_sphere
   use bem_field_solver, only: field_solver_type, resolve_field_solver_tree_params
@@ -92,6 +92,17 @@ contains
     call assert_true(trim(solver%mode) == 'fmm', 'auto solver should select FMM at tree_min_nelem')
     call assert_close_dp(solver%theta, 0.40d0, 1.0d-12, 'auto FMM must use the tuned theta, not the unset default')
     call assert_equal_i32(solver%leaf_max, 12_i32, 'auto FMM must use the tuned leaf_max, not the unset default')
+    call assert_true(solver%fmm_core_options%near_field_single, 'automatic precision is single for an insulator')
+    sim%solver%near_field_precision = 'double'
+    call solver%init(mesh_threshold, sim)
+    call assert_true(.not. solver%fmm_core_options%near_field_single, 'explicit double overrides the automatic precision')
+    mesh_threshold%elem_surface_model(1) = surface_model_conductor
+    sim%solver%near_field_precision = 'auto'
+    call solver%init(mesh_threshold, sim)
+    call assert_true(.not. solver%fmm_core_options%near_field_single, 'automatic precision is double for a conductor')
+    sim%solver%near_field_precision = 'single'
+    call solver%init(mesh_threshold, sim)
+    call assert_true(solver%fmm_core_options%near_field_single, 'explicit single overrides the automatic precision')
 
     ! The element-count table itself is the pure resolver used by init and by the summary writer.
     sim = sim_config()

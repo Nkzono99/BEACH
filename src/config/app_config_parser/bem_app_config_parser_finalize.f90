@@ -95,9 +95,12 @@ contains
         if (solver%tree_min_nelem < 1_i32) then
           error stop 'fields.solver.auto_fmm_min_elements must be >= 1 for tree-capable solvers.'
         end if
-        if (trim(solver%near_field_precision) /= 'double' .and. trim(solver%near_field_precision) /= 'single') then
-          error stop 'fields.solver.near_field_precision must be "double" or "single".'
-        end if
+        select case (solver%near_field_precision)
+        case ('auto', 'single', 'double')
+          continue
+        case default
+          error stop 'fields.solver.near_field_precision must be "auto", "single", or "double".'
+        end select
       end if
     end associate
     if (trim(cfg%sim%field_bc_mode) /= 'periodic2') return

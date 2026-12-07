@@ -57,6 +57,7 @@ module bem_field_solver
   public :: field_solver_type
   public :: resolve_field_solver_mode
   public :: resolve_field_solver_tree_params
+  public :: resolve_field_solver_near_field_precision
 
   interface
     !> 設定とメッシュから電場ソルバを初期化する。
@@ -89,6 +90,13 @@ module bem_field_solver
       type(sim_config), intent(in) :: sim
       character(len=16) :: mode
     end function resolve_field_solver_mode
+
+    !> FMM で使用する精度を、入力とメッシュの表面モデルから決める。
+    pure module function resolve_field_solver_near_field_precision(mesh, requested, mode) result(precision)
+      type(mesh_type), intent(in) :: mesh
+      character(len=*), intent(in) :: requested, mode
+      character(len=8) :: precision
+    end function resolve_field_solver_near_field_precision
 
     !> 現在の要素電荷から treecode/FMM モーメントを再計算する。`mpi` を与えると FMM の M2L を rank で分担する。
     module subroutine refresh_field_solver(self, mesh, mpi)

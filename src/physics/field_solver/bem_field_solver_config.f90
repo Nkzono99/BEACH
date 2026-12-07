@@ -2,6 +2,7 @@
 submodule(bem_field_solver) bem_field_solver_config
   use bem_coulomb_fmm_core, only: destroy_plan, destroy_state
   use bem_periodic2_axes, only: resolve_periodic2_axes
+  use bem_types, only: surface_model_conductor
   implicit none
 contains
 
@@ -85,7 +86,8 @@ contains
   self%fmm_core_options%theta = self%theta
   self%fmm_core_options%leaf_max = self%leaf_max
   self%fmm_core_options%order = field_solver_fmm_expansion_order
-  self%fmm_core_options%near_field_single = trim(sim%solver%near_field_precision) == 'single'
+  self%fmm_core_options%near_field_single = &
+    resolve_field_solver_near_field_precision(mesh, sim%solver%near_field_precision, self%mode) == 'single'
   self%fmm_core_options%softening = 0.0_dp
   self%fmm_core_options%use_periodic2 = use_periodic2
   self%fmm_core_options%periodic_far_correction = far_correction
@@ -221,5 +223,18 @@ contains
     error stop 'Unknown fields.solver.method in field solver mode resolution.'
   end select
   end procedure resolve_field_solver_mode
+
+  module procedure resolve_field_solver_near_field_precision
+  precision = 'double'
+  if (mode /= 'fmm') return
+
+  precision = requested
+  if (precision /= 'auto') return
+
+  precision = 'single'
+  if (.not. allocated(mesh%elem_surface_model)) return
+  ! The conductor influence matrix assumes superposition to the equipotential tolerance.
+  if (any(mesh%elem_surface_model == surface_model_conductor)) precision = 'double'
+  end procedure resolve_field_solver_near_field_precision
 
 end submodule bem_field_solver_config
