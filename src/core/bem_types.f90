@@ -55,8 +55,8 @@ module bem_types
     integer(i32) :: tree_leaf_max = 16_i32
     logical :: has_tree_leaf_max = .false.
     integer(i32) :: tree_min_nelem = 256_i32
-    !> 'single' (default, SIMD-accelerated ~1e-6 accuracy) or 'double' for the FMM near-field and M2L sums.
-    character(len=8) :: near_field_precision = 'single'
+    !> 'double' (default) or SIMD-accelerated 'single' for the FMM near-field and M2L sums.
+    character(len=8) :: near_field_precision = 'double'
   end type sim_solver_config
 
   !> periodic2 の遠方補正と Ewald・cache 設定（`fields.periodic.*`）。

@@ -720,7 +720,7 @@ solverとの組合せは
 | `normalization` | string | `"si"` | `si` / `box` / `mesh` / `length` |
 | `length_scale_m` | float | `1.0` | `fields.solver.normalization="length"` の長さ [m]。`>0` |
 | `auto_fmm_min_elements` | int | `256` | `auto` が direct から FMM へ切り替える要素数。`>=1` |
-| `near_field_precision` | string | `"single"` | FMM 近接場（階層求積・SoA panel 和）および order-4 M2L の評価精度。既定の `single` は単精度 8 レーン SIMD で高速に評価する（場の相対差は 10⁻⁶ 程度。展開次数 4 の FMM 打ち切り誤差は 2×10⁻⁴）。倍精度が必要なときは `double` を指定する。出力 `summary.txt` の `field_near_field_precision` に記録される |
+| `near_field_precision` | string | `"double"` | FMM 近接場（階層求積・SoA panel 和）および order-4 M2L の評価精度。`single` は単精度 8 レーン SIMD で評価する（場の相対差は 10⁻⁶ 程度。展開次数 4 の FMM 打ち切り誤差は 2×10⁻⁴）。周期導体の等電位を検証する場合は `double` を使う。出力 `summary.txt` の `field_near_field_precision` に記録される |
 
 `fields.solver.method` は、要素電荷から Coulomb 場を評価する方式を選びます。
 
