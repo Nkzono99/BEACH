@@ -504,6 +504,9 @@ summary に ledger metadata があれば、schema の世代によらず `charge_
 次に history CSV、`mesh_potential.csv`、`performance_profile.csv` を削除します。再開は各 history から
 checkpoint の `batches` より後の行と改行で終わらない末尾の行を除いてから追記します。
 どちらも既知の名前のファイルだけを扱い、`run.restart.from` のディレクトリは変更しません。
+`output.checkpoint.resume="auto"` では、起動時に `output.dir` の最終出力と両 slot を同じ規則で検査し、完全な checkpoint が
+あれば `[run.restart]` より優先してそこから再開します（中断した run の再実行）。無ければ設定どおり `[run.restart]` の
+読み込み元から再開するか、新規に始めます。
 
 `summary.txt` の checkpoint schema と ordered mesh fingerprint を照合します。
 メッシュの不一致は保存電荷を同じ要素へ対応付けられないため停止します。モデル・粒子種の設定はハッシュ化せず、

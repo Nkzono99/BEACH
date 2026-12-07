@@ -190,6 +190,23 @@ stride_batches = 1000
 この例は 1000 accepted batch ごとに再開状態を二重 slot へ保存します。`0` は定期保存を無効にしますが、
 正常終了時の最終 checkpoint は引き続き出力します。
 
+### job が実行し直されたときに続きから始める
+
+Slurm の requeue（node 障害などで job が最初から実行し直される）や job の再投入では、同じ入力が同じ出力先で
+もう一度実行されます。`[run.restart]` の無い入力は新規実行なので、そのままでは前の checkpoint を消して batch 0 から
+やり直します。定期 checkpoint と一緒に `resume = "auto"` を設定しておくと、出力先に完全な checkpoint があれば
+そこから続けます。
+
+```toml
+[output.checkpoint]
+stride_batches = 1000
+resume = "auto"
+```
+
+再開したときは stdout の先頭に `resuming_from_dir=` と `resuming_from_batches=` が出ます。完全な checkpoint が無ければ
+設定どおり、`[run.restart]` があればその読み込み元から、無ければ新規に始めます。出力先に残る checkpoint はこの run の
+ものとみなすので、run ごとに出力先を分けてください（[`[output.checkpoint]`](../reference/Parameters.md#outputcheckpoint)）。
+
 ### 同じ出力先へ続ける場合と MPI 再開
 
 元の出力ディレクトリへ続けて書く場合は、`run.restart.from` を省略し、`dir` を checkpoint のディレクトリにします。

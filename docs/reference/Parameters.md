@@ -180,7 +180,7 @@ beach.toml
 | `[output.diagnostics]` | `[output]` | 任意 | 電荷変化の監視値 |
 | `[output.final]` | `[output]` | 任意 | 最終電位の出力 |
 | `[output.history]` | `[output]` | 任意 | 履歴の種類と間隔 |
-| `[output.checkpoint]` | `[output]` | 任意 | 定期 checkpoint の間隔 |
+| `[output.checkpoint]` | `[output]` | 任意 | 定期 checkpoint の間隔と、再実行時の自動再開 |
 
 ---
 
@@ -224,6 +224,7 @@ beach.toml
 | `from` | string | `output.dir` | checkpoint 読み込み元。`output.enabled=true` が必須。新しい出力は `output.dir` へ書く |
 
 `[run.restart]` を書くと再開を有効にします。空の table では `output.dir` から読み込みます。
+`output.checkpoint.resume = "auto"` で `output.dir` に完全な checkpoint があるときは、`from` よりそちらを優先します（[`[output.checkpoint]`](#outputcheckpoint)）。
 
 `[run.restart]` の要件:
 
@@ -962,6 +963,24 @@ split `[fields.periodic]` では z-high 面の水平平均電位を外部シー�
 | キー | 型 | 既定値 | 説明・条件 |
 |---|---|---:|---|
 | `stride_batches` | int | `0` | 再開用 checkpoint の間隔 [accepted batch]。`>=0`、0 は定期出力なし、正値では `output.enabled=true` |
+| `resume` | string | `"off"` | `"auto"` は、`output.dir` に完全な checkpoint があればそこから再開し、無ければ設定どおりに始める。`"off"` は `output.dir` の checkpoint を `[run.restart]` からだけ読む。`"auto"` では `output.enabled=true` |
+
+`resume = "auto"` は、中断した run を同じ入力・同じ出力先で実行し直す（Slurm の requeue、job の再投入）ための設定です。
+起動時に `output.dir` 直下の最終出力と `checkpoints/slot0`、`slot1` を調べ、完了 manifest を持つ checkpoint が 1 つでもあれば、
+`[run.restart]` の有無や `from` によらず、そのうち `batches` が最大のものから再開します。history は再開と同じく checkpoint より
+後の行を除いてから追記します。完全な checkpoint が無ければ（初回、または最初の定期 checkpoint より前に止まった run）、
+`[run.restart]` があればその読み込み元から、無ければ新規に始めます。完了 manifest を持つ checkpoint が読めない場合
+（ファイルの欠落、mesh の不一致）は、新規実行に切り替えず停止します。
+
+`output.dir` に残る完全な checkpoint はすべて、この run のものとみなします。別の条件の run を同じ出力先で始めると、
+その前の run から再開します。run ごとに出力先を分けてください（runops の run は分かれています）。
+正常に終わった run の最終出力も checkpoint なので、実行し直すと `run.batch_count` まで続け、届いていれば batch を進めずに終わります。
+
+```toml
+[output.checkpoint]
+stride_batches = 5000
+resume = "auto"
+```
 
 ## 座標・配置の補助パラメータ
 

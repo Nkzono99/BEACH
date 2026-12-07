@@ -11,7 +11,7 @@ program main
                                      perf_region_history_open, perf_region_write_results, perf_region_write_checkpoint
   use bem_simulator, only: run_absorption_insulator
   use bem_restart, only: load_restart_checkpoint, write_macro_residuals_file
-  use bem_periodic_checkpoint, only: resolve_latest_checkpoint_dir
+  use bem_periodic_checkpoint, only: resolve_restart_source
   use bem_checkpoint_contract, only: publish_checkpoint_manifest
   use bem_output_writer, only: print_run_summary, write_result_files, ensure_output_dir
   use bem_run_outputs, only: run_outputs_type, open_run_outputs, close_run_outputs
@@ -157,8 +157,8 @@ contains
     logical, intent(out) :: resumed
     type(mpi_context), intent(in) :: mpi
     character(len=256) :: cfg_path
-    character(len=256) :: restart_dir
-    logical :: has_config
+    character(len=1024) :: restart_dir
+    logical :: has_config, resume_requested
 
     call default_app_config(app)
     call resolve_config_path(cfg_path, has_config)
@@ -166,17 +166,15 @@ contains
       call load_app_config(trim(cfg_path), app)
     end if
 
-    ! The cache-only mode never reads checkpoints; it only needs the mesh and field settings.
-    if (prepare_cache_only) app%resume_output = .false.
     call build_mesh_from_config(app, mesh)
     call prepare_built_periodic2_collision_mesh(mesh, app%sim)
     call initialize_injection_state(inject_state, app%n_particle_species)
     initial_stats = sim_stats()
     resumed = .false.
-    if (app%resume_output) then
-      restart_dir = app%output_dir
-      if (len_trim(app%output_restart_from) > 0) restart_dir = app%output_restart_from
-      call resolve_latest_checkpoint_dir(trim(restart_dir), restart_dir)
+    ! The cache-only mode never reads checkpoints; it only needs the mesh and field settings.
+    resume_requested = .false.
+    if (.not. prepare_cache_only) call resolve_restart_source(app, resume_requested, restart_dir)
+    if (resume_requested) then
       call load_restart_checkpoint( &
         trim(restart_dir), mesh, initial_stats, resumed, inject_state, &
         mpi=mpi, require_checkpoint=.true., app=app, charge_ledger=charge_ledger &

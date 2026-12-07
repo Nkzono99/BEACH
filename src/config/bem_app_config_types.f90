@@ -147,6 +147,8 @@ module bem_app_config_types
     character(len=256) :: output_restart_from = ''
     integer(i32) :: history_stride = 1
     integer(i32) :: checkpoint_stride = 0
+    !> `output.checkpoint.resume`。"auto" は output.dir に完全な checkpoint があれば、設定した開始点より優先して再開する。
+    character(len=8) :: checkpoint_resume = 'off'
     logical :: resume_output = .false.
 
     type(sim_config) :: sim
@@ -242,6 +244,7 @@ contains
     cfg%output_restart_from = ''
     cfg%history_stride = 1_i32
     cfg%checkpoint_stride = 0_i32
+    cfg%checkpoint_resume = 'off'
     cfg%resume_output = .false.
     cfg%sim = sim_config()
     cfg%sim%periodic%cache_dir = default_periodic_cache_directory(missing_ok=.true.)

@@ -13,6 +13,12 @@ contains
   if (cfg%sim%max_step < 1_i32) error stop 'particles.tracking.max_steps_per_particle must be >= 1.'
   ! 再開は checkpoint を読み、新しい checkpoint と出力を output.dir へ書く前提なので、ファイル出力を止められない。
   if (cfg%resume_output .and. .not. cfg%write_output) error stop 'run.restart requires output.enabled=true.'
+  if (trim(cfg%checkpoint_resume) /= 'off' .and. trim(cfg%checkpoint_resume) /= 'auto') then
+    error stop 'output.checkpoint.resume must be "off" or "auto".'
+  end if
+  if (trim(cfg%checkpoint_resume) == 'auto' .and. .not. cfg%write_output) then
+    error stop 'output.checkpoint.resume="auto" requires output.enabled=true.'
+  end if
   if (trim(cfg%sim%particle_distribution) /= 'static' .and. trim(cfg%sim%particle_distribution) /= 'shared') then
     error stop 'run.batch.particle_distribution must be "static" or "shared".'
   end if
