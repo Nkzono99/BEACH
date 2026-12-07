@@ -114,6 +114,33 @@ def generate_schema(schema):
                        'the closure credits their tracked escape to the electron absorbed target and subtracts it '
                        'from the emitted-electron targets. Without photoelectrons and secondary electrons the reflected '
                        'electrons are the whole outer source and the electron targets are pinned to the root.'}
+    species_names = {'type': 'array', 'items': {'type': 'string', 'minLength': 1, 'maxLength': 64}}
+    schema['$defs']['sun'] = {
+        'type': 'object', 'additionalProperties': False,
+        'description': 'Lunar diurnal sun. Local frame x=east, y=north, z=up (outward normal of the z-high cell plane). '
+                       'With model="diurnal" the hour angle advances with simulated time; photo_species rays become '
+                       '-s, wind_species drifts become -|v| s with the configured speed, and couple_sheath sets the '
+                       'outer sheath solar elevation, all at each batch midpoint. Configured rays, drifts and '
+                       'elevation remain references.',
+        'properties': {
+            'model': {'type': 'string', 'enum': ['fixed', 'diurnal'], 'default': 'fixed'},
+            'period_s': {'type': 'number', 'exclusiveMinimum': 0, 'default': 2551442.9,
+                         'description': 'Synodic period [s].'},
+            'hour_angle_at_start_deg': {'type': 'number', 'default': 0.0,
+                                        'description': 'Hour angle at simulated time 0; negative is morning, 0 is noon.'},
+            'latitude_deg': {'type': 'number', 'minimum': -90, 'maximum': 90, 'default': 0.0},
+            'declination_deg': {'type': 'number', 'minimum': -90, 'maximum': 90, 'default': 0.0},
+            'min_elevation_deg': {'type': 'number', 'exclusiveMinimum': 0, 'exclusiveMaximum': 90, 'default': 1.0,
+                                  'description': 'Run start stops if the batches it will run reach a lower elevation.'},
+            'photo_species': {**species_names, 'description': 'photo_raycast species (inject_face z_high) whose ray follows the sun.'},
+            'wind_species': {**species_names, 'description': 'Species whose drift direction follows the sun at the configured speed.'},
+            'couple_sheath': {'type': 'boolean', 'default': True,
+                              'description': 'Also set sheath.photoelectrons.solar_elevation_deg each batch.'},
+        },
+        # Schedule settings are rejected unless the schedule is diurnal.
+        'allOf': [{'if': {'required': ['model'], 'properties': {'model': {'const': 'diurnal'}}},
+                   'else': {'propertyNames': {'const': 'model'}}}],
+    }
     properties = schema['$defs']['species']['properties']
     for key, rule in SECONDARY_EMISSION_RULES.items():
         properties[f'secondary_emission_{key}'] = copy.deepcopy(rule)
@@ -169,7 +196,7 @@ def generate_schema(schema):
         'run':'Batch clock, stopping target, random seed, and restart.',
         'domain':'Finite box geometry and periodic topology.',
         'mesh':'Surface geometry, OBJ input, groups, and templates.',
-        'particles':'Boundary actions, reservoir, tracking, species and sampling.',
+        'particles':'Boundary actions, reservoir, tracking, species, sampling and the diurnal sun.',
         'fields':'Field boundary, imposed fields, solver and periodic backend.',
         'sheath':'External sheath zero-current closure (Zhao or fixed reservoir), roles, photoelectron source and outer-root refresh.',
         'output':'Files, history, checkpoints and diagnostics.'}
@@ -188,6 +215,7 @@ def generate_schema(schema):
             for key in schema['$defs']['surfaceCurrentModel']['properties']}),
         ('mesh', 'mesh', {key: PATHS.get('mesh.' + key, 'mesh.' + key).removeprefix('mesh.')
             for key in schema['$defs']['mesh']['properties']}),
+        ('sun', 'particles.sun', {key: key for key in schema['$defs']['sun']['properties']}),
     ]:
         target = lookup(grouped, container, schema)
         for composition in ('allOf', 'anyOf', 'oneOf'):

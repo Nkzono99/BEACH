@@ -17,6 +17,8 @@ submodule(bem_simulator) bem_simulator_loop
   use bem_run_outputs, only: flush_run_outputs
   use bem_output_writer, only: summary_identity_type
   use bem_charge_ledger, only: finite_charge_sum
+  use bem_sun_schedule, only: sun_schedule_active, apply_sun_schedule, require_sun_above_minimum, &
+                              require_photo_ray_reach, sun_hour_angle_deg, sun_elevation_deg
   implicit none
   integer(i32), parameter :: adaptive_max_halvings = 24_i32
 contains
@@ -46,6 +48,8 @@ contains
   integer(i64) :: batch_counts(batch_count_kinds), batch_retry_counts(2), batch_substep_counts(4)
   real(dp) :: bfield(3), rel, t0, sim_t0, batch_t0, batch_soft_discarded_abs_charge
   real(dp) :: trial_batch_duration, adaptive_potential_step
+  ! 受理した trial の太陽の時刻（batch 中点）[s]。
+  real(dp) :: sun_time
   type(particles_soa) :: pcls_batch
   type(mpi_context) :: mpi_ctx
   type(electrostatic_snapshot_type) :: snapshot
@@ -68,6 +72,8 @@ contains
   type(surface_closure_contract_type) :: surface_closure
   type(irradiation_cell_contract_type) :: cell
   type(app_config) :: trial_app
+  ! run 開始時刻の太陽を入れた設定。開始時の外部根と、再開時の外部根の再構成に使う。
+  type(app_config) :: start_app
   integer(i64) :: secondary_counts(3, app%n_particle_species)
   real(dp) :: secondary_values(2, app%n_particle_species)
   type(sim_stats) :: stats_candidate
@@ -106,6 +112,7 @@ contains
       if (present(outputs) .and. periodic_checkpoint_due(app, stats%batches)) call flush_run_outputs(outputs)
     end if
     call perf_region_end(perf_region_history_write, t0)
+    if (mpi_is_root(mpi_ctx)) call print_sun_state()
     call maybe_write_periodic_checkpoint(app, mesh, stats, inject_state, mpi_ctx, charge_ledger, summary_identity)
     call perf_region_end(perf_region_batch_total, batch_t0)
     ! 全 rank が同じ global q_elem から rel_change を得るので、同じ batch で抜ける。
@@ -129,6 +136,7 @@ contains
   subroutine initialize_run()
     integer(i32) :: team_size_min, team_size_max, boundary_status
     character(len=256) :: boundary_message
+    real(dp) :: end_time
 
     stats = sim_stats()
     if (present(initial_stats)) stats = initial_stats
@@ -186,9 +194,21 @@ contains
     call validate_soft_discard_initial_state(app%sim, stats)
     call enforce_soft_discard_limits(app%sim, stats, stats%batches, 0_i64, 0_i64, 0.0_dp, mpi_ctx)
     call workspace%init(mesh%nelem, app%n_particle_species, nth, candidate_charge_enabled=adaptive_nonzero_mode)
+    if (.not. adaptive_nonzero_mode .and. stats%batches > 0_i32 .and. stats%simulated_time == 0.0_dp) then
+      stats%simulated_time = real(stats%batches, dp)*app%sim%batch_duration
+    end if
+    ! 太陽の予定は simulated_time だけで決まる。開始時の外部根と再開時の外部根の再構成は開始時刻の太陽で解く。
+    start_app = app
+    if (sun_schedule_active(app%sun)) then
+      ! adaptive の半減 trial は batch_duration より短いので、この区間に収まる。
+      end_time = stats%simulated_time + real(max(0_i32, app%sim%batch_count - stats%batches), dp)*app%sim%batch_duration
+      call require_sun_above_minimum(app%sun, stats%simulated_time, end_time)
+      call require_photo_ray_reach(app, stats%simulated_time, end_time)
+      call apply_sun_schedule(start_app, stats%simulated_time)
+    end if
     ! 初期 model と mesh の識別子は run 中に変わらないので、summary を書く checkpoint と最終出力はこれを使う。
     allocate (summary_identity%initial_model)
-    call evaluate_surface_current_model(app, summary_identity%initial_model, cell, initial_outer, initial_fixed_outer, &
+    call evaluate_surface_current_model(start_app, summary_identity%initial_model, cell, initial_outer, initial_fixed_outer, &
                                         cell%wall_height_above_mesh(mesh))
     surface_closure = summary_identity%initial_model%surface_closure_contract_type
     if (mpi_is_root(mpi_ctx) .and. app%write_output) then
@@ -251,9 +271,6 @@ contains
     if (stats%batches < 0_i32 .or. stats%batches > final_batch_idx) then
       error stop 'checkpoint batch count is outside run.batch_count.'
     end if
-    if (.not. adaptive_nonzero_mode .and. stats%batches > 0_i32 .and. stats%simulated_time == 0.0_dp) then
-      stats%simulated_time = real(stats%batches, dp)*app%sim%batch_duration
-    end if
     batch_count_this_run = final_batch_idx - stats%batches
 
     call perf_region_begin(perf_region_simulation_total, sim_t0)
@@ -261,7 +278,7 @@ contains
     call snapshot%init(mesh, app%sim, app%periodic2, mpi=mpi_ctx)
     call conductor_solver%init(mesh, app%sim, snapshot)
     call perf_region_end(perf_region_field_solver_init, t0)
-    call outflow_refresh%initialize(app, mesh, stats%matching_plane, surface_closure, cell, &
+    call outflow_refresh%initialize(start_app, mesh, stats%matching_plane, surface_closure, cell, &
                                     summary_identity%initial_model, initial_outer, initial_fixed_outer)
     call apply_surface_plane_gauge(cell, mesh, surface_closure, snapshot, mpi_ctx, .true.)
     call record_matching_fields(stats, snapshot, surface_closure, mesh)
@@ -324,6 +341,10 @@ contains
         trial_app%particle_species(species_idx)%w_particle = &
           app%particle_species(species_idx)%w_particle*duration_ratio
       end do
+      ! 光線・太陽風 drift・外部シースの太陽高度を batch 中点の太陽に合わせる。reservoir の重みは設定の drift で
+      ! 決めたまま保つので、法線束の変化はマクロ粒子数に出る。
+      sun_time = stats%simulated_time + 0.5_dp*trial_batch_duration
+      call apply_sun_schedule(trial_app, sun_time)
 
       call perf_region_begin(perf_region_prepare_batch, t0)
       call build_particle_source_plan(trial_app, source_plan, mpi=mpi_ctx, closure=surface_closure)
@@ -599,6 +620,19 @@ contains
         )
     end if
   end subroutine write_batch_history
+
+  !> 日周の太陽の状態を、外部根を更新した batch（更新しない run では history の間隔）ごとに 1 行出す。
+  subroutine print_sun_state()
+    if (.not. sun_schedule_active(app%sun)) return
+    if (outflow_refresh%is_active()) then
+      if (.not. outflow_refreshed .and. local_batch_idx /= 1_i32) return
+    else if (mod(batch_idx - 1_i32, hist_stride) /= 0_i32) then
+      return
+    end if
+    write (output_unit, '(a,i0,a,es16.8,a,f10.4,a,f9.4)') 'sun: batch=', batch_idx, ' t_s=', sun_time, &
+      ' hour_angle_deg=', sun_hour_angle_deg(app%sun, sun_time), ' elevation_deg=', sun_elevation_deg(app%sun, sun_time)
+    flush (output_unit)
+  end subroutine print_sun_state
 
   !> 終了時のメッシュ電位と静電診断（z-high 参照電位の統計を含む）を返す。
   subroutine finish_run_outputs()

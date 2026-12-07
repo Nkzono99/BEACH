@@ -25,6 +25,7 @@ module bem_zhao_outflow_refresh
   use sheath_model, only: sheath_matching_iteration, fixed_reservoir_matching_iteration
   use bem_mpi, only: mpi_context, mpi_is_root, mpi_allreduce_sum_real_dp_array
   use bem_outflow_spectrum, only: outflow_spectrum_bins
+  use bem_sun_schedule, only: sun_schedule_active
   implicit none
   private
 
@@ -33,6 +34,8 @@ module bem_zhao_outflow_refresh
     logical :: active = .false.
     !> 固定入射モデル（fixed_reservoir）なら真、Zhao モデルなら偽。
     logical :: fixed_reservoir = .false.
+    !> 日周の太陽で上流の入口速度・太陽高度が動くとき、更新ごとに外部根を今の設定で解き直す。
+    logical :: rebuild_outer = .false.
     integer(i32) :: refresh_batches = 0_i32
     integer(i32) :: window_batches = 0_i32
     integer(i32) :: photo_idx = 0_i32
@@ -95,6 +98,7 @@ contains
       if (status /= irradiation_cell_ok) error stop trim(message)
     end if
     self%refresh_batches = app%surface_current%outflow_refresh_batches
+    self%rebuild_outer = sun_schedule_active(app%sun)
 
     if (receipt%state_valid .and. self%fixed_reservoir .and. any(receipt%photoelectron_spectrum_m2_s > 0.0_dp)) then
       ! 更新後の外部源は観測スペクトル。符号から枝を決められない（A と B_out はどちらも谷を持つ）ので、保存した枝から
@@ -187,6 +191,7 @@ contains
     type(surface_closure_contract_type), intent(inout) :: surface_closure
     logical, intent(out) :: refreshed
     type(surface_current_model_result_type) :: trial
+    type(sheath_matching_iteration) :: rebuilt_outer
     real(dp) :: batch_moments(3, 3), transmission, outer_flux, outer_energy_ev, displacement
     real(dp) :: photo_flux, secondary_flux, reflected_flux, attributed_secondary_current, total_escape_current
     real(dp) :: packed_values(3*(2 + outflow_spectrum_bins)), denominator, area
@@ -258,6 +263,14 @@ contains
           call refresh_fixed_outflow_closure( &
             app, self%fixed_outer, outer_flux, outer_energy_ev, outer_spectrum, self%cell, trial, success, message &
             )
+        else if (self%rebuild_outer) then
+          ! 外部根の上流状態（太陽風の法線入口速度、太陽高度）は app が持つ今の太陽で変わる。前回の根は別の上流状態の
+          ! 解なので初期値にせず、前回の branch を先に試して解き直す。
+          call solve_zhao_outflow_closure( &
+            app, outer_flux, outer_energy_ev, self%state%outer_branch(1:1), trial, success, message, &
+            outer_spectrum_m2_s=outer_spectrum, cell=self%cell, outer=rebuilt_outer &
+            )
+          if (success) self%outer = rebuilt_outer
         else
           call refresh_zhao_outflow_closure( &
             app, self%outer, outer_flux, outer_energy_ev, outer_spectrum, self%cell, trial, success, message &

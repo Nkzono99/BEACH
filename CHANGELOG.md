@@ -5,6 +5,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Added
+
+- `[particles.sun]`（`model = "diurnal"`）で、月の日周に沿って太陽方向を simulated time とともに動かせるようにした。
+  各 batch の中点時刻の時角から、指定した `photo_raycast` 種の光線、太陽風種の drift 方向（速さは設定値）、
+  `sheath.photoelectrons.solar_elevation_deg` を置き換える。`zero_current` の外部根は更新ごとにその時点の太陽で解き直し、
+  再開時は再開時刻の太陽で再構成する。実行区間で太陽高度が `min_elevation_deg` を下回るとき、または光線が x/y 周期面を
+  越える回数が `particles.raycast.max_bounces` を超えるときは開始時に停止する。例は `examples/zero_current_diurnal.toml`。
+
 ## [4.5.0] - 2026-12-07
 
 ### Added

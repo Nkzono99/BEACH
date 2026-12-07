@@ -18,6 +18,7 @@ contains
   call resolve_batch_duration(cfg, authoring%sim_input)
   call validate_simulation_config(cfg)
   call validate_particle_species_config(cfg, authoring)
+  call validate_sun_schedule_config(cfg)
   call resolve_sheath_secondary_role(cfg)
   call validate_surface_current_model_config( &
     cfg, authoring%periodic2%present .and. &

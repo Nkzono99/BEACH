@@ -50,6 +50,30 @@ module bem_app_config_types
     real(dp) :: zhao_ion_pressure_factor = 1.0_dp
   end type surface_current_model_config
 
+  !> 太陽方向の時間変化（月の日周）。局所系は x=東、y=北、z=上（照射セル上端面の外向き法線）。
+  !! model='fixed' では設定の静的な光線方向・drift・太陽高度をそのまま使う。'diurnal' では各 batch の中点時刻の
+  !! 時角から太陽方向を求め、指定した光電子種の光線と太陽風種の drift 方向（速さは設定値）を置き換える。
+  type :: sun_schedule_config
+    character(len=16) :: model = 'fixed'
+    !> model 以外の key を設定ファイルで指定したか。'fixed' ではそれらを受け付けない。
+    logical :: has_schedule_keys = .false.
+    !> 朔望周期 [s]。
+    real(dp) :: period_s = 2551442.9_dp
+    !> simulated_time=0 の時角 [deg]。負が午前、0 が南中。
+    real(dp) :: hour_angle_at_start_deg = 0.0_dp
+    real(dp) :: latitude_deg = 0.0_dp
+    real(dp) :: declination_deg = 0.0_dp
+    !> この process が進める batch の間で太陽高度がこれを下回るなら開始時に停止する [deg]。
+    real(dp) :: min_elevation_deg = 1.0_dp
+    character(len=64), allocatable :: photo_species(:)
+    character(len=64), allocatable :: wind_species(:)
+    !> preflight が解決した species index。
+    integer(i32), allocatable :: photo_species_idx(:)
+    integer(i32), allocatable :: wind_species_idx(:)
+    !> sheath.photoelectrons.solar_elevation_deg も太陽高度に合わせる。
+    logical :: couple_sheath = .true.
+  end type sun_schedule_config
+
   !> 1粒子種の注入設定を表す。
   type :: particle_species_spec
     character(len=64) :: species_key = ''
@@ -157,6 +181,7 @@ module bem_app_config_types
     type(external_boundary_contract_type) :: boundary_contract
     type(periodic2_physics_config) :: periodic2
     type(surface_current_model_config) :: surface_current
+    type(sun_schedule_config) :: sun
   end type app_config
 
 contains

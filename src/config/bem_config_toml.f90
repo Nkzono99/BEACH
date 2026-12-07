@@ -15,6 +15,7 @@ module bem_config_toml
   public :: get_toml_int
   public :: get_toml_logical
   public :: get_toml_string
+  public :: get_toml_string_array
   public :: get_toml_real_array
   public :: get_toml_real_scalar_or_array3
   public :: get_toml_particle_boundary_mode
@@ -94,6 +95,30 @@ contains
     value = ''
     value = trim(tmp)
   end subroutine get_toml_string
+
+  !> 文字列配列を読み、各要素を固定長文字列へ入れる。空配列も受け付ける。
+  subroutine get_toml_string_array(table, key, values, context)
+    type(toml_table), intent(inout) :: table
+    type(toml_key), intent(in) :: key
+    character(len=*), allocatable, intent(out) :: values(:)
+    character(len=*), intent(in) :: context
+    type(toml_array), pointer :: array
+    character(len=:), allocatable :: tmp
+    integer :: i, stat
+
+    nullify (array)
+    call get_value(table, key, array, stat=stat)
+    call require_toml_success(stat, context)
+    if (.not. associated(array)) call stop_config_error('Invalid TOML value for '//trim(context)//'.')
+    allocate (values(toml_len(array)))
+    do i = 1, size(values)
+      call get_value(array, i, tmp, stat=stat)
+      call require_toml_success(stat, context)
+      if (.not. allocated(tmp)) call stop_config_error(trim(context)//' must contain strings.')
+      if (len_trim(tmp) > len(values)) call stop_config_error(trim(context)//' has a too long entry.')
+      values(i) = trim(tmp)
+    end do
+  end subroutine get_toml_string_array
 
   subroutine get_toml_real_array(table, key, value, context)
     type(toml_table), intent(inout) :: table

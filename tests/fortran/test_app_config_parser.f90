@@ -47,7 +47,7 @@ program test_app_config_parser
     error stop 'invalid config probe unexpectedly completed'
   end if
 
-  call test_init(56)
+  call test_init(57)
 
   call test_begin('volume_batch_count_integer_boundary')
   call default_app_config(cfg)
@@ -510,6 +510,46 @@ program test_app_config_parser
   call default_app_config(cfg)
   call load_app_config(zhao_refresh_variant_path, cfg)
   call assert_true(cfg%surface_current%include_reflected_electrons, 'no-emitter refresh uses the default reflected source')
+  call delete_file_if_exists(zhao_refresh_variant_path)
+  call test_end()
+
+  call test_begin('diurnal_sun_config')
+  call write_sun_variant(zhao_refresh_variant_path, 'model = "diurnal"'//new_line('a')// &
+                         'hour_angle_at_start_deg = -60.0'//new_line('a')//'period_s = 1.0e4'//new_line('a')// &
+                         'photo_species = ["photoelectron"]'//new_line('a')// &
+                         'wind_species = ["solar_wind_electron", "solar_wind_ion"]')
+  call default_app_config(cfg)
+  call load_app_config(zhao_refresh_variant_path, cfg)
+  call assert_true(trim(cfg%sun%model) == 'diurnal' .and. cfg%sun%couple_sheath, 'diurnal sun parses')
+  call assert_close_dp(cfg%sun%period_s, 1.0e4_dp, 0.0_dp, 'sun period')
+  call assert_close_dp(cfg%sun%hour_angle_at_start_deg, -60.0_dp, 0.0_dp, 'sun start hour angle')
+  call assert_true(size(cfg%sun%photo_species_idx) == 1 .and. size(cfg%sun%wind_species_idx) == 2, 'sun role counts')
+  call assert_true(all(cfg%sun%photo_species_idx == [3_i32]) .and. all(cfg%sun%wind_species_idx == [1_i32, 2_i32]), &
+                   'sun roles resolve to species indices')
+  ! [particles.sun] がなければ固定の太陽で、役割は空。
+  call default_app_config(cfg)
+  call load_app_config('examples/zero_current_refresh.toml', cfg)
+  call assert_true(trim(cfg%sun%model) == 'fixed' .and. size(cfg%sun%wind_species_idx) == 0, 'fixed sun by default')
+  call write_sun_variant(zhao_refresh_variant_path, 'model = "fixed"'//new_line('a')//'period_s = 1.0e4')
+  call assert_config_rejected(zhao_refresh_variant_path, 'require particles.sun.model="diurnal"')
+  call write_sun_variant(zhao_refresh_variant_path, 'model = "diurnal"'//new_line('a')//'wind_species = ["proton"]')
+  call assert_config_rejected(zhao_refresh_variant_path, 'unknown or disabled species: proton')
+  call write_sun_variant(zhao_refresh_variant_path, 'model = "diurnal"'//new_line('a')// &
+                         'photo_species = ["solar_wind_electron"]')
+  call assert_config_rejected(zhao_refresh_variant_path, 'requires photo_raycast species')
+  call write_sun_variant(zhao_refresh_variant_path, 'model = "diurnal"')
+  call assert_config_rejected(zhao_refresh_variant_path, 'requires particles.sun.photo_species or')
+  call write_sun_variant(zhao_refresh_variant_path, 'model = "diurnal"'//new_line('a')// &
+                         'photo_species = ["photoelectron"]'//new_line('a')//'min_elevation_deg = 0.0')
+  call assert_config_rejected(zhao_refresh_variant_path, 'min_elevation_deg must satisfy')
+  ! 太陽風イオンの入口速度は |v| sin(高度) なので、最低高度で超音速でなければ外部根が定義できない。
+  call write_sun_variant(zhao_refresh_variant_path, 'model = "diurnal"'//new_line('a')// &
+                         'wind_species = ["solar_wind_ion"]'//new_line('a')//'min_elevation_deg = 0.1')
+  call assert_config_rejected(zhao_refresh_variant_path, 'at particles.sun.min_elevation_deg')
+  ! 外部根を更新しない zero_current は開始時の太陽で固定されるので、日周と組み合わせない。
+  call write_sun_variant(zhao_refresh_variant_path, 'model = "diurnal"'//new_line('a')// &
+                         'photo_species = ["photoelectron"]', 'examples/zero_current.toml')
+  call assert_config_rejected(zhao_refresh_variant_path, 'requires sheath.coupling.outflow_refresh_batches > 0')
   call delete_file_if_exists(zhao_refresh_variant_path)
   call test_end()
 
@@ -1163,6 +1203,30 @@ contains
     write (target_unit, '(A)') coupling_lines
     close (target_unit)
   end subroutine write_coupling_variant
+
+  !> Zhao の更新付き例に [particles.sun] を足す。
+  subroutine write_sun_variant(path, sun_lines, source_path)
+    character(len=*), intent(in) :: path, sun_lines
+    character(len=*), intent(in), optional :: source_path
+    character(len=1024) :: line
+    character(len=:), allocatable :: source
+    integer :: source_unit, target_unit, ios
+
+    source = 'examples/zero_current_refresh.toml'
+    if (present(source_path)) source = source_path
+    open (newunit=source_unit, file=source, status='old', action='read', iostat=ios)
+    if (ios /= 0) error stop 'failed to open sun variant source'
+    open (newunit=target_unit, file=path, status='replace', action='write')
+    do
+      read (source_unit, '(A)', iostat=ios) line
+      if (ios /= 0) exit
+      write (target_unit, '(A)') trim(line)
+    end do
+    close (source_unit)
+    write (target_unit, '(A)') '[particles.sun]'
+    write (target_unit, '(A)') sun_lines
+    close (target_unit)
+  end subroutine write_sun_variant
 
   subroutine write_secondary_variant(path, extra, target, yield_max)
     character(len=*), intent(in) :: path, extra

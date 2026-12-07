@@ -97,4 +97,39 @@ contains
   end do
   end procedure apply_surface_current_model_toml_table
 
+  module procedure apply_sun_toml_table
+  type(toml_key), allocatable :: keys(:)
+  integer :: ikey
+  character(len=:), allocatable :: k
+
+  call table%get_keys(keys)
+  do ikey = 1, size(keys)
+    k = lower_ascii(trim(keys(ikey)%key))
+    if (trim(k) /= 'model') cfg%sun%has_schedule_keys = .true.
+    select case (trim(k))
+    case ('model')
+      call get_toml_string(table, keys(ikey), cfg%sun%model, 'particles.sun.model')
+      cfg%sun%model = lower_ascii(trim(cfg%sun%model))
+    case ('period_s')
+      call get_toml_real(table, keys(ikey), cfg%sun%period_s, 'particles.sun.period_s')
+    case ('hour_angle_at_start_deg')
+      call get_toml_real(table, keys(ikey), cfg%sun%hour_angle_at_start_deg, 'particles.sun.hour_angle_at_start_deg')
+    case ('latitude_deg')
+      call get_toml_real(table, keys(ikey), cfg%sun%latitude_deg, 'particles.sun.latitude_deg')
+    case ('declination_deg')
+      call get_toml_real(table, keys(ikey), cfg%sun%declination_deg, 'particles.sun.declination_deg')
+    case ('min_elevation_deg')
+      call get_toml_real(table, keys(ikey), cfg%sun%min_elevation_deg, 'particles.sun.min_elevation_deg')
+    case ('photo_species')
+      call get_toml_string_array(table, keys(ikey), cfg%sun%photo_species, 'particles.sun.photo_species')
+    case ('wind_species')
+      call get_toml_string_array(table, keys(ikey), cfg%sun%wind_species, 'particles.sun.wind_species')
+    case ('couple_sheath')
+      call get_toml_logical(table, keys(ikey), cfg%sun%couple_sheath, 'particles.sun.couple_sheath')
+    case default
+      error stop 'Unknown key in [particles.sun]: '//trim(keys(ikey)%key)
+    end select
+  end do
+  end procedure apply_sun_toml_table
+
 end submodule bem_app_config_parser_read_surface

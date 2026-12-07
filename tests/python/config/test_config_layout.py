@@ -84,6 +84,21 @@ def test_outflow_refresh_uses_the_grouped_coupling_table():
     assert to_runtime_layout(grouped)['surface_current_model']['outflow_refresh_batches'] == 2
 
 
+def test_diurnal_sun_maps_to_the_internal_sun_table():
+    grouped = tomllib.loads((ROOT / 'examples/zero_current_refresh.toml').read_text())
+    grouped['particles']['sun'] = {
+        'model': 'diurnal', 'hour_angle_at_start_deg': -80.0,
+        'photo_species': ['photoelectron'], 'wind_species': ['solar_wind_electron', 'solar_wind_ion'],
+    }
+    runtime = normalize_config_document(grouped)
+    assert runtime['sun']['wind_species'] == ['solar_wind_electron', 'solar_wind_ion']
+    assert to_grouped_layout(runtime)['particles']['sun'] == grouped['particles']['sun']
+    # Schedule settings without the diurnal model would be silently unused.
+    grouped['particles']['sun'] = {'model': 'fixed', 'period_s': 1.0e4}
+    with pytest.raises(ConfigError):
+        normalize_config_document(grouped)
+
+
 @pytest.mark.parametrize('mutation', [
     lambda c: c.update(sim={'dt': 1e-9}),
     lambda c: c['particles']['species'][0].update(q_particle=-1e-19),

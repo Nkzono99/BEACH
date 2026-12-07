@@ -133,6 +133,7 @@ lower_boundary_model = "e_bottom_zero"
 `sheath.zhao.upstream_field_floor_v_m` を運動電場の目安 2 mV/m にします（[電子の drift と上流の帯](../models/ZhaoUpstreamBand.md)）。電子とイオンの数密度には、
 同じ太陽風密度を書きます。完全な設定は [`examples/zero_current.toml`](../../examples/zero_current.toml)、
 外部根を更新する例は [`zero_current_refresh.toml`](../../examples/zero_current_refresh.toml)、
+太陽が日周で動く例（[`particles.sun`](../reference/Parameters.md#particlessun)）は [`zero_current_diurnal.toml`](../../examples/zero_current_diurnal.toml)、
 光電子なし（Type C）の例は [`zero_current_no_photo.toml`](../../examples/zero_current_no_photo.toml) です。
 モデルの仮定と既知の制約は[外部シースとの接続](../models/ZhaoStationaryClosure.md)にあります。
 

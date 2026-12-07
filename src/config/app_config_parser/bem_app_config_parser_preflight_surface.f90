@@ -3,7 +3,7 @@ submodule(bem_app_config_parser) bem_app_config_parser_preflight_surface
   use, intrinsic :: iso_fortran_env, only: error_unit
   use bem_constants, only: qe, k_boltzmann, pi
   use bem_config_helpers, only: resolve_particle_boundaries
-  use bem_app_config_types, only: particle_inflow_reservoir
+  use bem_app_config_types, only: particle_inflow_reservoir, sun_schedule_config
   use bem_external_boundary_contract, only: external_inflow_none
   implicit none
 contains
@@ -299,7 +299,7 @@ contains
     type(app_config), intent(in) :: cfg
     logical, intent(in) :: photoelectron_active, fixed_reservoir
     integer, intent(in) :: electron_idx, ion_idx, photo_idx
-    real(dp) :: electron_temperature, ion_temperature, ion_entry_energy_ev, ion_pressure_energy_ev
+    real(dp) :: electron_temperature, ion_temperature, ion_entry_energy_ev, ion_pressure_energy_ev, ion_entry_speed
 
     if (-cfg%particle_species(electron_idx)%drift_velocity(3) < 0.0_dp .or. &
         -cfg%particle_species(ion_idx)%drift_velocity(3) <= 0.0_dp) then
@@ -339,14 +339,19 @@ contains
       end if
     end if
     ! 外部根のイオン流体 (Sana & Mishra 2026) は、入口が音速より速い場合だけ上流へ接続する。
-    ion_entry_energy_ev = 0.5_dp*cfg%particle_species(ion_idx)%m_particle* &
-                          cfg%particle_species(ion_idx)%drift_velocity(3)**2/qe
+    ion_entry_speed = cfg%particle_species(ion_idx)%drift_velocity(3)
+    if (sun_drives_species(cfg%sun, cfg%sun%wind_species_idx, ion_idx)) then
+      ! 日周では入口速度が |v| sin(太陽高度) で動くので、run 開始時に保証する最低高度で確かめる。
+      ion_entry_speed = norm2(cfg%particle_species(ion_idx)%drift_velocity)*sin(cfg%sun%min_elevation_deg*pi/180.0_dp)
+    end if
+    ion_entry_energy_ev = 0.5_dp*cfg%particle_species(ion_idx)%m_particle*ion_entry_speed**2/qe
     ion_pressure_energy_ev = cfg%surface_current%zhao_ion_pressure_factor*ion_temperature*k_boltzmann/qe
     if (.not. ieee_is_finite(ion_temperature) .or. ion_temperature < 0.0_dp) then
       error stop 'sheath ion temperature must be finite and nonnegative.'
     end if
     if (.not. (2.0_dp*ion_entry_energy_ev > ion_pressure_energy_ev)) then
-      error stop 'sheath ion entry must be supersonic: m_i u_z^2/e must exceed sheath.zhao.ion_pressure_factor*T_i.'
+      error stop 'sheath ion entry must be supersonic: m_i u_z^2/e must exceed sheath.zhao.ion_pressure_factor*T_i '// &
+        '(with particles.sun.model="diurnal", at particles.sun.min_elevation_deg).'
     end if
   end subroutine validate_zhao_species_physics
 
@@ -358,10 +363,16 @@ contains
     integer, intent(in) :: photo_idx
     real(dp), parameter :: current_tolerance = 0.05_dp, elevation_tolerance_deg = 1.0_dp
     real(dp) :: ray(3), ray_norm, ray_sin, ray_elevation_deg, thermal_speed, outer_current, surface_current
+    logical :: sun_coupled
 
+    ! 日周で光線と外部根の太陽高度が同じ太陽に従うなら、設定の静的な光線と高度は参照値にすぎない。
+    ! 両方の束が sin(高度) で動くので、法線入射の値だけを比べ、高度のずれは警告しない。
+    sun_coupled = sun_drives_species(cfg%sun, cfg%sun%photo_species_idx, photo_idx) .and. cfg%sun%couple_sheath
     ray = cfg%particle_species(photo_idx)%ray_direction
     ray_norm = sqrt(sum(ray*ray))
-    if (.not. ieee_is_finite(ray_norm) .or. ray_norm <= 0.0_dp) then
+    if (sun_coupled) then
+      ray_sin = sin(cfg%surface_current%solar_elevation_deg*pi/180.0_dp)
+    else if (.not. ieee_is_finite(ray_norm) .or. ray_norm <= 0.0_dp) then
       ! 省略時は inject_face の内向き法線（垂直入射）が validate 段で入る。
       ray_sin = 1.0_dp
     else
@@ -384,7 +395,7 @@ contains
         '.source.emit_current_density_a_m2 to the normal-incidence value and the ray to the solar elevation.'
       flush (error_unit)
     end if
-    if (abs(ray_elevation_deg - cfg%surface_current%solar_elevation_deg) > elevation_tolerance_deg) then
+    if (.not. sun_coupled .and. abs(ray_elevation_deg - cfg%surface_current%solar_elevation_deg) > elevation_tolerance_deg) then
       write (error_unit, '(a,f6.1,a,f6.1,a)') &
         'WARNING: photo_raycast ray elevation ', ray_elevation_deg, &
         ' deg differs from sheath.photoelectrons.solar_elevation_deg ', cfg%surface_current%solar_elevation_deg, &
@@ -455,6 +466,15 @@ contains
       error stop 'sheath species cannot also specify manual target currents.'
     end if
   end subroutine validate_automatic_current_species
+
+  !> 日周の太陽がこの種の光線または drift を動かすなら真。
+  pure logical function sun_drives_species(sun, driven_idx, species_idx) result(driven)
+    type(sun_schedule_config), intent(in) :: sun
+    integer(i32), intent(in) :: driven_idx(:)
+    integer, intent(in) :: species_idx
+
+    driven = trim(sun%model) == 'diurnal' .and. any(driven_idx == species_idx)
+  end function sun_drives_species
 
   logical function is_z_high_reservoir(spec) result(enabled)
     type(particle_species_spec), intent(in) :: spec

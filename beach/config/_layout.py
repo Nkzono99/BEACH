@@ -50,6 +50,15 @@ PATHS = {'sim.dt': 'particles.tracking.dt_s',
  'sim.multiple_box_events_soft_discard_abs_charge_limit': 'particles.tracking.events.discard_charge_warning_c',
  'sim.raycast_max_bounce': 'particles.raycast.max_bounces',
  'particles.secondary_emission_max_generations': 'particles.secondary_emission.max_generations',
+ 'sun.model': 'particles.sun.model',
+ 'sun.period_s': 'particles.sun.period_s',
+ 'sun.hour_angle_at_start_deg': 'particles.sun.hour_angle_at_start_deg',
+ 'sun.latitude_deg': 'particles.sun.latitude_deg',
+ 'sun.declination_deg': 'particles.sun.declination_deg',
+ 'sun.min_elevation_deg': 'particles.sun.min_elevation_deg',
+ 'sun.photo_species': 'particles.sun.photo_species',
+ 'sun.wind_species': 'particles.sun.wind_species',
+ 'sun.couple_sheath': 'particles.sun.couple_sheath',
  'periodic2.upper_fourier_switch_height': 'fields.periodic.upper_fourier.switch_height',
  'periodic2.upper_fourier_mode_layers': 'fields.periodic.upper_fourier.mode_layers',
  'periodic2.lower_boundary_model': 'fields.periodic.lower_boundary_model',
@@ -146,7 +155,7 @@ READER_DEFINITIONS = {
     "sim": "sim", "domain": "domain", "mesh": "mesh", "particles": "particles",
     "field_boundary": "fieldBoundary", "particle_boundary": "particleBoundary",
     "reservoir": "reservoir", "surface_current_model": "surfaceCurrentModel",
-    "periodic2": "periodic2", "output": "output",
+    "periodic2": "periodic2", "output": "output", "sun": "sun",
 }
 
 
@@ -168,7 +177,7 @@ def is_grouped(config: Mapping[str, Any]) -> bool:
         return True
     lowered = {str(k).lower(): v for k, v in config.items()}
     particles = lowered.get("particles", {})
-    if has(particles, {"boundary", "reservoir", "tracking", "raycast", "secondary_emission"}):
+    if has(particles, {"boundary", "reservoir", "tracking", "raycast", "secondary_emission", "sun"}):
         return True
     if isinstance(particles, Mapping):
         species = next((v for k,v in particles.items() if str(k).lower()=="species"), [])
