@@ -31,7 +31,7 @@ contains
   integer :: secondary_hist_unit
   logical :: history_enabled, potential_history_enabled, top_reference_history_enabled
   ! potential_history_enabled は root だけが真。場の更新は全 rank で行うので、全 rank で同じ値の判定を別に持つ。
-  logical :: potential_history_on_root, potential_history_due
+  logical :: potential_history_on_root, potential_history_due, snapshot_synced
   logical :: ledger_enabled, adaptive_nonzero_mode, omp_dynamic_before
   logical :: replay_active, matching_history_enabled, outflow_refreshed, fixed_history_enabled
   logical :: spectrum_history_enabled, secondary_history_enabled
@@ -81,7 +81,10 @@ contains
     call perf_region_begin(perf_region_batch_total, batch_t0)
     batch_idx = stats%batches + 1_i32
     call perf_region_begin(perf_region_field_refresh, t0)
-    call snapshot%refresh(mesh, mpi_ctx)
+    if (.not. snapshot_synced) then
+      call snapshot%refresh(mesh, mpi_ctx)
+      snapshot_synced = .true.
+    end if
     call perf_region_end(perf_region_field_refresh, t0)
 
     call run_accepted_trial()
@@ -93,7 +96,10 @@ contains
     call perf_region_begin(perf_region_history_write, t0)
     potential_history_due = potential_history_on_root .and. mod(stats%batches - 1_i32, hist_stride) == 0_i32
     ! 電位 history の場は全 rank で更新して M2L を分担する。root だけで更新すると M2L 全体を 1 rank が担う。
-    if (potential_history_due) call snapshot%refresh(mesh, mpi_ctx)
+    if (potential_history_due .and. .not. snapshot_synced) then
+      call snapshot%refresh(mesh, mpi_ctx)
+      snapshot_synced = .true.
+    end if
     if (mpi_is_root(mpi_ctx)) then
       call write_batch_history()
       ! 再開できる batch 以下の history 行を、checkpoint の完了 manifest より先にファイルへ出す。
@@ -257,6 +263,7 @@ contains
                                     summary_identity%initial_model, initial_outer, initial_fixed_outer)
     call apply_surface_plane_gauge(cell, mesh, surface_closure, snapshot, mpi_ctx, .true.)
     call record_matching_fields(stats, snapshot, surface_closure, mesh)
+    snapshot_synced = .true.
 
     if (replay_active) then
       if (present(inject_state)) then
@@ -524,6 +531,7 @@ contains
   subroutine commit_accepted_batch()
     call perf_region_begin(perf_region_commit_charge, t0)
     call commit_batch_charge(mesh, app%sim, snapshot, conductor_solver, workspace, rel, mpi_ctx)
+    snapshot_synced = .false.
     call perf_region_end(perf_region_commit_charge, t0)
     call outflow_refresh%commit_batch( &
       trial_app, mesh, mpi_ctx, workspace%matching_plane_moments_thread, &
@@ -597,7 +605,10 @@ contains
     if (present(outputs)) then
       outputs%summary_identity = summary_identity
       if (outputs%mesh_potential .and. mpi_is_root(mpi_ctx)) then
-        call snapshot%refresh(mesh)
+        if (.not. snapshot_synced) then
+          call snapshot%refresh(mesh)
+          snapshot_synced = .true.
+        end if
         allocate (outputs%mesh_potential_v(mesh%nelem))
         call snapshot%compute_mesh_potential(mesh, app%sim, outputs%mesh_potential_v)
       end if
@@ -605,7 +616,10 @@ contains
     if (present(electrostatic_diagnostics)) then
       call snapshot%get_diagnostics(electrostatic_diagnostics)
       if (mpi_is_root(mpi_ctx) .and. app%sim%use_box) then
-        call snapshot%refresh(mesh)
+        if (.not. snapshot_synced) then
+          call snapshot%refresh(mesh)
+          snapshot_synced = .true.
+        end if
         call compute_wall_box_potential_statistics( &
           mesh, app%sim, snapshot, top_phi_mean, top_phi_std, top_phi_min, top_phi_max, &
           cell=cell &

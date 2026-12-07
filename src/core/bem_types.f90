@@ -55,8 +55,8 @@ module bem_types
     integer(i32) :: tree_leaf_max = 16_i32
     logical :: has_tree_leaf_max = .false.
     integer(i32) :: tree_min_nelem = 256_i32
-    !> 'double' (default, bitwise-reproducible) or 'single' for the FMM near-field panel sums.
-    character(len=8) :: near_field_precision = 'double'
+    !> 'single' (default, SIMD-accelerated ~1e-6 accuracy) or 'double' for the FMM near-field and M2L sums.
+    character(len=8) :: near_field_precision = 'single'
   end type sim_solver_config
 
   !> periodic2 の遠方補正と Ewald・cache 設定（`fields.periodic.*`）。
@@ -186,6 +186,9 @@ module bem_types
     real(dp), allocatable :: v0(:, :)
     real(dp), allocatable :: v1(:, :)
     real(dp), allocatable :: v2(:, :)
+    real(dp), allocatable :: e1(:, :)
+    real(dp), allocatable :: e2(:, :)
+    real(dp), allocatable :: e1e2_sq(:)
     real(dp), allocatable :: centers(:, :)
     real(dp), allocatable :: normals(:, :)
     real(dp), allocatable :: bb_min(:, :)
@@ -202,12 +205,14 @@ module bem_types
     real(dp) :: grid_bb_max(3) = 0.0d0
     integer(i32) :: grid_ncell(3) = 1_i32
     real(dp) :: grid_inv_cell(3) = 1.0d0
+    real(dp) :: grid_cell_size(3) = 1.0d0
     integer(i32), allocatable :: grid_cell_start(:)
     integer(i32), allocatable :: grid_cell_elem(:)
     logical :: use_collision_grid = .false.
     logical :: periodic2_collision_ready = .false.
-    !> prepare_periodic2_collision_mesh が解決した周期軸と周期長。ray query のたびに設定を解き直さない。
+    !> prepare_periodic2_collision_mesh が解決した周期軸・非周期軸・周期長。ray query のたびに解き直さない。
     integer(i32) :: periodic2_axes(2) = 0_i32
+    integer(i32) :: periodic2_free_axis = 0_i32
     real(dp) :: periodic2_len(2) = 0.0d0
   end type mesh_type
 

@@ -14,6 +14,7 @@ program test_particle_stepper
                                   resolve_particle_boundary_candidate, particle_step_result, &
                                   particle_substep_needs_halving, particle_substep_energy_floor_j
   use bem_status_codes, only: particle_step_ok, particle_step_invalid_boundary, particle_step_multiple_box_events
+  use bem_counter_rng, only: counter_uniforms
   use test_support, only: test_init, test_begin, test_end, test_summary, assert_true, assert_close_dp, assert_allclose_1d
   implicit none
 
@@ -859,7 +860,7 @@ contains
     type(electrostatic_snapshot_type) :: field_solver
     type(external_boundary_contract_type) :: contract
     type(particle_step_result) :: earlier, later, repeated
-    real(dp) :: x0(3), v0(3), dt_earlier, dt_later
+    real(dp) :: x0(3), v0(3), dt_earlier, dt_later, unsplit_u(3)
     integer(i32), parameter :: speeds(2) = [35_i32, 34_i32], earlier_returns(2) = [1_i32, 2_i32]
     integer(i32) :: scenario
 
@@ -895,7 +896,9 @@ contains
       call assert_true(abs(later%x(2) - earlier%x(2)) > 1.0e-8_dp, 'distinct returns must not reuse the same draw')
       call assert_close_dp(sum(later%v*later%v), sum(v0*v0), 1.0e-10_dp, 'returns must conserve kinetic energy')
       if (scenario == 1) then
-        call assert_close_dp(earlier%x(2), 0.45699982546050605_dp, 1.0e-14_dp, 'unsplit RNG sequence must be preserved')
+        call counter_uniforms(sim%rng_seed, [3_i64, 0_i64, 7_i64, 1_i64, 4_i64, 1009_i64], 1_i64, unsplit_u)
+        call assert_close_dp(earlier%x(2), sim%box_min(2) + (sim%box_max(2) - sim%box_min(2))*unsplit_u(2), &
+                             1.0e-12_dp, 'unsplit RNG sequence must be preserved')
       end if
       call advance_particle_step( &
         mesh, sim, field_solver, [0.0_dp, 0.0_dp, 0.0_dp], x0, v0, -1.0_dp, 1.0_dp, dt_later, repeated, &

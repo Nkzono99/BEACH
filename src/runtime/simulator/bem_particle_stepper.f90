@@ -68,19 +68,26 @@ contains
   pure logical function particle_substep_needs_halving(e_mid, e_ref, q, x0, x1, change_max, energy_floor) result(needs)
     real(dp), intent(in) :: e_mid(3), e_ref(3), q, x0(3), x1(3), change_max
     real(dp), intent(in), optional :: energy_floor
-    real(dp) :: change, floor_j
+    real(dp) :: de(3), dx(3), de2, em2, er2, floor_j
 
+    de = e_mid - e_ref
+    de2 = de(1)*de(1) + de(2)*de(2) + de(3)*de(3)
+    em2 = e_mid(1)*e_mid(1) + e_mid(2)*e_mid(2) + e_mid(3)*e_mid(3)
+    er2 = e_ref(1)*e_ref(1) + e_ref(2)*e_ref(2) + e_ref(3)*e_ref(3)
+    if (de2 <= (change_max*change_max)*max(em2, er2)) then
+      needs = .false.
+      return
+    end if
     floor_j = particle_substep_energy_floor_j
     if (present(energy_floor)) floor_j = max(floor_j, energy_floor)
-    change = norm2(e_mid - e_ref)
-    needs = change > change_max*max(norm2(e_mid), norm2(e_ref)) .and. &
-            abs(q)*change*norm2(x1 - x0) > floor_j
+    dx = x1 - x0
+    needs = abs(q)*sqrt(de2*(dx(1)*dx(1) + dx(2)*dx(2) + dx(3)*dx(3))) > floor_j
   end function particle_substep_needs_halving
 
   !> 予測中点の電場と一様磁場を使い、次時刻の位置・速度候補を返す。
   subroutine build_particle_step_candidate( &
     mesh, sim, snapshot, bfield, x0, v0, q, m, dt, x1, v1, sampled_electric_field, &
-    use_upper_panel_fourier, field_available &
+    use_upper_panel_fourier, field_available, leaf_hint &
     )
     type(mesh_type), intent(in) :: mesh
     class(particle_domain_config), intent(in) :: sim
@@ -90,6 +97,7 @@ contains
     real(dp), intent(out), optional :: sampled_electric_field(3)
     logical, intent(in), optional :: use_upper_panel_fourier
     logical, intent(out), optional :: field_available
+    integer(i32), intent(inout), optional :: leaf_hint
     real(dp) :: x_mid(3), e_mid(3)
     logical :: available, use_upper
 
@@ -101,7 +109,7 @@ contains
     if (use_upper) then
       call snapshot%eval_upper_panel_fourier_e(mesh, x_mid, e_mid, available)
     else
-      call snapshot%eval_local_e(mesh, x_mid, e_mid)
+      call snapshot%eval_local_e(mesh, x_mid, e_mid, leaf_hint=leaf_hint)
     end if
     if (present(field_available)) field_available = available
     if (.not. available) then
@@ -125,6 +133,8 @@ contains
     logical :: crosses_boundary
 
     if (.not. sim%use_box) return
+    ! Fast path: strictly inside the box on all 3 axes (no boundary crossing and no periodic wrap needed).
+    if (all(position > sim%box_min) .and. all(position < sim%box_max)) return
     fraction = 1.0_dp
     crosses_boundary = .false.
     do axis = 1_i32, 3_i32

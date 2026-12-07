@@ -36,7 +36,7 @@ contains
       return
     end if
     ! periodic2 の周期軸と周期長は prepare_periodic2_collision_mesh が mesh に解決済み。query ごとに解き直さない。
-    if (present(sim)) use_periodic2 = trim(sim%field_bc_mode) == 'periodic2'
+    if (present(sim)) use_periodic2 = (sim%field_bc_mode == 'periodic2')
 
     if (use_periodic2) then
       call find_first_hit_periodic2( &
@@ -56,16 +56,22 @@ contains
     logical, intent(in), optional :: require_elem_inside
     integer(i32), intent(out) :: status
 
-    real(dp) :: d(3), seg_min(3), seg_max(3), best_t
+    real(dp) :: d(3), d_sq, seg_min(3), seg_max(3), best_t
     real(dp) :: box_min_local(3), box_max_local(3), box_tol
     logical :: use_box_filter, require_inside_elem
 
     call initialize_hit(hit)
     status = collision_query_ok
+    if (mesh%nelem <= 0_i32) return
 
-    d = p1 - p0
     seg_min = min(p0, p1)
     seg_max = max(p0, p1)
+    if (seg_max(1) < mesh%grid_bb_min(1) .or. seg_min(1) > mesh%grid_bb_max(1) .or. &
+        seg_max(2) < mesh%grid_bb_min(2) .or. seg_min(2) > mesh%grid_bb_max(2) .or. &
+        seg_max(3) < mesh%grid_bb_min(3) .or. seg_min(3) > mesh%grid_bb_max(3)) return
+
+    d = p1 - p0
+    d_sq = d(1)*d(1) + d(2)*d(2) + d(3)*d(3)
     best_t = huge(1.0d0)
 
     call resolve_box_filter_args( &
@@ -74,12 +80,12 @@ contains
 
     if (mesh%use_collision_grid) then
       call find_first_hit_base_grid( &
-        mesh, p0, p1, d, seg_min, seg_max, hit, best_t, &
+        mesh, p0, p1, d, d_sq, seg_min, seg_max, hit, best_t, &
         use_box_filter, box_min_local, box_max_local, box_tol, require_inside_elem, status &
         )
     else
       call find_first_hit_base_linear( &
-        mesh, p0, p1, seg_min, seg_max, hit, best_t, &
+        mesh, p0, p1, d, d_sq, seg_min, seg_max, hit, best_t, &
         use_box_filter, box_min_local, box_max_local, box_tol, require_inside_elem &
         )
     end if
@@ -95,7 +101,7 @@ contains
     logical, intent(in), optional :: require_elem_inside
     integer(i32), intent(out) :: status
 
-    integer(i32) :: periodic_axes(2), image_shift(2), nmin(2), nmax(2), iaxis
+    integer(i32) :: periodic_axes(2), image_shift(2), nmin(2), nmax(2), iaxis, fa
     integer(i64) :: image_count(2), total_image_count, n1, n2
     real(dp) :: periodic_len(2), shift_vec(3), candidate_pos(3), candidate_wrapped(3)
     real(dp) :: box_min_local(3), box_max_local(3), box_tol
@@ -108,9 +114,15 @@ contains
     if (.not. mesh%periodic2_collision_ready) then
       error stop 'periodic2 collision requires prepare_periodic2_collision_mesh before ray queries.'
     end if
+    if (mesh%nelem <= 0_i32) return
 
     periodic_axes = mesh%periodic2_axes
     periodic_len = mesh%periodic2_len
+    fa = mesh%periodic2_free_axis
+    if (fa <= 0_i32) fa = 6_i32 - periodic_axes(1) - periodic_axes(2)
+
+    ! Immediate non-periodic axis AABB rejection (most vacuum steps lie strictly above the mesh slab).
+    if (max(p0(fa), p1(fa)) < mesh%grid_bb_min(fa) .or. min(p0(fa), p1(fa)) > mesh%grid_bb_max(fa)) return
 
     call resolve_box_filter_args( &
       box_min, box_max, require_elem_inside, use_box_filter, box_min_local, box_max_local, box_tol, require_inside_elem &
@@ -190,10 +202,10 @@ contains
 
   !> 旧実装と同じ線形探索で最初の命中要素を探索する。
   subroutine find_first_hit_base_linear( &
-    mesh, p0, p1, seg_min, seg_max, hit, best_t, use_box_filter, box_min, box_max, box_tol, require_elem_inside &
+    mesh, p0, p1, d, d_sq, seg_min, seg_max, hit, best_t, use_box_filter, box_min, box_max, box_tol, require_elem_inside &
     )
     type(mesh_type), intent(in) :: mesh
-    real(dp), intent(in) :: p0(3), p1(3), seg_min(3), seg_max(3)
+    real(dp), intent(in) :: p0(3), p1(3), d(3), d_sq, seg_min(3), seg_max(3)
     type(hit_info), intent(inout) :: hit
     real(dp), intent(inout) :: best_t
     logical, intent(in) :: use_box_filter
@@ -201,9 +213,10 @@ contains
     logical, intent(in) :: require_elem_inside
 
     integer(i32) :: i
-    logical :: ok
+    logical :: ok, has_precomp
     real(dp) :: t, h(3)
 
+    has_precomp = allocated(mesh%e1e2_sq)
     do i = 1, mesh%nelem
       if (use_box_filter) then
         if (.not. segment_bbox_overlap_precomputed(mesh%bb_min(:, i), mesh%bb_max(:, i), box_min, box_max)) cycle
@@ -212,7 +225,13 @@ contains
         end if
       end if
       if (.not. segment_bbox_overlap_precomputed(seg_min, seg_max, mesh%bb_min(:, i), mesh%bb_max(:, i))) cycle
-      call segment_triangle_intersect(p0, p1, mesh%v0(:, i), mesh%v1(:, i), mesh%v2(:, i), ok, t, h)
+      if (has_precomp) then
+        call segment_triangle_intersect_precomp( &
+          p0, d, d_sq, mesh%v0(:, i), mesh%e1(:, i), mesh%e2(:, i), mesh%e1e2_sq(i), ok, t, h &
+          )
+      else
+        call segment_triangle_intersect(p0, p1, mesh%v0(:, i), mesh%v1(:, i), mesh%v2(:, i), ok, t, h)
+      end if
       if (.not. ok) cycle
       if (use_box_filter) then
         if (.not. point_inside_box(h, box_min, box_max, box_tol)) cycle
@@ -231,10 +250,11 @@ contains
 
   !> 一様グリッド + 3D-DDA で候補セルのみ探索し、最初の命中要素を返す。
   subroutine find_first_hit_base_grid( &
-    mesh, p0, p1, d, seg_min, seg_max, hit, best_t, use_box_filter, box_min, box_max, box_tol, require_elem_inside, status &
+    mesh, p0, p1, d, d_sq, seg_min, seg_max, hit, best_t, &
+    use_box_filter, box_min, box_max, box_tol, require_elem_inside, status &
     )
     type(mesh_type), intent(in) :: mesh
-    real(dp), intent(in) :: p0(3), p1(3), d(3), seg_min(3), seg_max(3)
+    real(dp), intent(in) :: p0(3), p1(3), d(3), d_sq, seg_min(3), seg_max(3)
     type(hit_info), intent(inout) :: hit
     real(dp), intent(inout) :: best_t
     logical, intent(in) :: use_box_filter
@@ -252,11 +272,11 @@ contains
     integer(i32) :: cell(3), step(3)
     integer(i32) :: k, start_idx, end_idx, elem_idx
     integer(i64) :: align_iterations, traversal_iterations, max_traversal_iterations
-    logical :: ok, hit_grid, advanced_cell
+    logical :: ok, hit_grid, advanced_cell, has_precomp
 
     status = collision_query_ok
     if (any(mesh%grid_ncell <= 0_i32) .or. &
-        any(.not. ieee_is_finite(mesh%grid_inv_cell)) .or. any(mesh%grid_inv_cell <= 0.0d0) .or. &
+        any(.not. (mesh%grid_inv_cell > 0.0d0)) .or. any(.not. ieee_is_finite(mesh%grid_inv_cell)) .or. &
         any(.not. ieee_is_finite(mesh%grid_bb_min)) .or. any(.not. ieee_is_finite(mesh%grid_bb_max))) then
       call report_collision_grid_stall('invalid_grid_geometry', mesh, p0, p1)
       status = collision_query_grid_stalled
@@ -294,7 +314,7 @@ contains
         t_max(axis) = huge(1.0d0)
         t_delta(axis) = huge(1.0d0)
       else
-        cell_size = 1.0d0/mesh%grid_inv_cell(axis)
+        cell_size = mesh%grid_cell_size(axis)
         if (.not. ieee_is_finite(cell_size) .or. cell_size <= 0.0d0) then
           call report_collision_grid_stall( &
             'invalid_cell_size', mesh, p0, p1, cell=cell, step=step, axis=axis, &
@@ -349,6 +369,7 @@ contains
 
     nx = mesh%grid_ncell(1)
     ny = mesh%grid_ncell(2)
+    has_precomp = allocated(mesh%e1e2_sq)
     traversal_iterations = 0_i64
     max_traversal_iterations = sum(int(mesh%grid_ncell, i64)) + 3_i64
 
@@ -400,9 +421,16 @@ contains
         end if
         if (.not. segment_bbox_overlap_precomputed( &
             seg_min, seg_max, mesh%bb_min(:, elem_idx), mesh%bb_max(:, elem_idx))) cycle
-        call segment_triangle_intersect( &
-          p0, p1, mesh%v0(:, elem_idx), mesh%v1(:, elem_idx), mesh%v2(:, elem_idx), ok, t, h &
-          )
+        if (has_precomp) then
+          call segment_triangle_intersect_precomp( &
+            p0, d, d_sq, mesh%v0(:, elem_idx), mesh%e1(:, elem_idx), mesh%e2(:, elem_idx), &
+            mesh%e1e2_sq(elem_idx), ok, t, h &
+            )
+        else
+          call segment_triangle_intersect( &
+            p0, p1, mesh%v0(:, elem_idx), mesh%v1(:, elem_idx), mesh%v2(:, elem_idx), ok, t, h &
+            )
+        end if
         if (.not. ok) cycle
         if (use_box_filter) then
           if (.not. point_inside_box(h, box_min, box_max, box_tol)) cycle
@@ -671,6 +699,48 @@ contains
     h = p0 + t*d
     ok = .true.
   end subroutine segment_triangle_intersect
+
+  !> Precomputed-edge zero-sqrt Möller–Trumbore triangle intersection.
+  pure subroutine segment_triangle_intersect_precomp(p0, d, d_sq, v0, e1, e2, e1e2_sq, ok, t, h)
+    real(dp), intent(in) :: p0(3), d(3), d_sq, v0(3), e1(3), e2(3), e1e2_sq
+    logical, intent(out) :: ok
+    real(dp), intent(out) :: t, h(3)
+
+    real(dp), parameter :: det_rel_eps_sq = (64.0d0*epsilon(1.0d0))**2
+    real(dp) :: q(3), s(3), hh(3), a, f, u, v, det_scale_sq
+
+    hh(1) = d(2)*e2(3) - d(3)*e2(2)
+    hh(2) = d(3)*e2(1) - d(1)*e2(3)
+    hh(3) = d(1)*e2(2) - d(2)*e2(1)
+    a = e1(1)*hh(1) + e1(2)*hh(2) + e1(3)*hh(3)
+    det_scale_sq = d_sq*e1e2_sq
+    if (det_scale_sq <= tiny(1.0d0) .or. a*a <= det_rel_eps_sq*det_scale_sq) then
+      ok = .false.; return
+    end if
+
+    f = 1.0d0/a
+    s = p0 - v0
+    u = f*(s(1)*hh(1) + s(2)*hh(2) + s(3)*hh(3))
+    if (u < 0.0d0 .or. u > 1.0d0) then
+      ok = .false.; return
+    end if
+
+    q(1) = s(2)*e1(3) - s(3)*e1(2)
+    q(2) = s(3)*e1(1) - s(1)*e1(3)
+    q(3) = s(1)*e1(2) - s(2)*e1(1)
+    v = f*(d(1)*q(1) + d(2)*q(2) + d(3)*q(3))
+    if (v < 0.0d0 .or. (u + v) > 1.0d0) then
+      ok = .false.; return
+    end if
+
+    t = f*(e2(1)*q(1) + e2(2)*q(2) + e2(3)*q(3))
+    if (t < 0.0d0 .or. t > 1.0d0) then
+      ok = .false.; return
+    end if
+
+    h = p0 + t*d
+    ok = .true.
+  end subroutine segment_triangle_intersect_precomp
 
   pure function cross(a, b) result(c)
     real(dp), intent(in) :: a(3), b(3)

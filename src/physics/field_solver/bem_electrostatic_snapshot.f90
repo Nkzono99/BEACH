@@ -15,7 +15,8 @@ module bem_electrostatic_snapshot
   use bem_periodic_zero_mode_plan, only: periodic_zero_mode_plan_type, periodic_zero_mode_state_type, &
                                          build_periodic_zero_mode_plan, refresh_periodic_zero_mode_state, &
                                          symmetric_vacuum_bottom_field, periodic_zero_mode_ok
-  use bem_periodic_zero_mode_eval, only: eval_periodic_zero_mode, zero_mode_trace_plus
+  use bem_periodic_zero_mode_eval, only: eval_periodic_zero_mode, eval_periodic_zero_mode_field, &
+                                         eval_periodic_zero_mode_potential, zero_mode_trace_plus
   use bem_coulomb_fmm_periodic_nonzero_reference, only: eval_periodic_nonzero_panel_reference
   use bem_coulomb_fmm_periodic_nonzero_upper_vacuum, only: &
     periodic_nonzero_upper_vacuum_plan_type
@@ -67,6 +68,11 @@ module bem_electrostatic_snapshot
     real(dp) :: matching_plane_z = 0.0_dp
     real(dp) :: matching_plane_phi = 0.0_dp
     real(dp) :: matching_plane_top_field = 0.0_dp
+    !> Precomputed exact difference between physical zero_mode and FMM symmetric k0 (the Q(z)/(eps0*A) terms cancel).
+    logical :: cached_k0_fast_ready = .false.
+    real(dp) :: cached_k0_z0 = 0.0_dp
+    real(dp) :: cached_k0_ez_offset = 0.0_dp
+    real(dp) :: cached_k0_phi_z0 = 0.0_dp
   contains
     procedure :: init => init_electrostatic_snapshot
     procedure :: refresh => refresh_electrostatic_snapshot
@@ -97,11 +103,12 @@ module bem_electrostatic_snapshot
       type(sim_config), intent(in) :: sim
       real(dp), intent(out) :: phi_rms, ez_rms
     end subroutine measure_snapshot_switch_mismatch
-    module subroutine eval_snapshot_local_e(self, mesh, position, electric_field)
+    module subroutine eval_snapshot_local_e(self, mesh, position, electric_field, leaf_hint)
       class(electrostatic_snapshot_type), intent(inout) :: self
       type(mesh_type), intent(in) :: mesh
       real(dp), intent(in) :: position(3)
       real(dp), intent(out) :: electric_field(3)
+      integer(i32), intent(inout), optional :: leaf_hint
     end subroutine eval_snapshot_local_e
 
     module subroutine eval_snapshot_upper_panel_fourier_e(self, mesh, position, electric_field, available)
@@ -120,12 +127,13 @@ module bem_electrostatic_snapshot
       logical, intent(out) :: available
     end subroutine eval_snapshot_upper_panel_fourier_phi
 
-    module subroutine eval_snapshot_local_phi(self, mesh, sim, position, potential)
+    module subroutine eval_snapshot_local_phi(self, mesh, sim, position, potential, leaf_hint)
       class(electrostatic_snapshot_type), intent(inout) :: self
       type(mesh_type), intent(in) :: mesh
       class(particle_domain_config), intent(in) :: sim
       real(dp), intent(in) :: position(3)
       real(dp), intent(out) :: potential
+      integer(i32), intent(inout), optional :: leaf_hint
     end subroutine eval_snapshot_local_phi
 
     module subroutine eval_snapshot_local_phi_without_primary_self(self, mesh, sim, element, potential)
@@ -173,6 +181,10 @@ contains
     self%matching_plane_z = 0.0_dp
     self%matching_plane_phi = 0.0_dp
     self%matching_plane_top_field = 0.0_dp
+    self%cached_k0_fast_ready = .false.
+    self%cached_k0_z0 = 0.0_dp
+    self%cached_k0_ez_offset = 0.0_dp
+    self%cached_k0_phi_z0 = 0.0_dp
     self%diagnostics = electrostatic_diagnostics_type()
 
     if (present(periodic_config)) then
@@ -217,8 +229,33 @@ contains
           self%zero_plan%break_z(1), 0.0_dp, self%zero_state &
           )
       end if
+      call update_cached_k0_cancellation(self)
     end if
   end subroutine refresh_snapshot_zero_mode
+
+  subroutine update_cached_k0_cancellation(self)
+    class(electrostatic_snapshot_type), intent(inout) :: self
+    real(dp) :: inv_l, z0, z0_scaled, phi_add, phi_sub_scaled, dummy_e
+
+    self%cached_k0_fast_ready = .false.
+    if (.not. (self%use_cached_kneq0 .and. self%use_zero_mode)) return
+    if (.not. self%nonzero_solver%fmm_core_ready) return
+    if (.not. self%nonzero_solver%fmm_core_plan%periodic_k0_ready) return
+    if (self%nonzero_solver%fmm_core_plan%periodic_k0_free_axis /= 3_i32) return
+    inv_l = self%nonzero_solver%field_inv_length_scale
+    z0 = self%zero_plan%break_z(1)
+    self%cached_k0_z0 = z0
+    self%cached_k0_ez_offset = self%zero_state%e_bottom - &
+                               inv_l*inv_l*self%nonzero_solver%fmm_core_state%periodic_k0_state%e_bottom
+    call eval_periodic_zero_mode(self%zero_plan, self%zero_state, z0, zero_mode_trace_plus, phi_add, dummy_e)
+    z0_scaled = (z0 - self%nonzero_solver%field_origin(3))*inv_l
+    call eval_periodic_zero_mode( &
+      self%nonzero_solver%fmm_core_plan%periodic_k0_plan, self%nonzero_solver%fmm_core_state%periodic_k0_state, &
+      z0_scaled, zero_mode_trace_plus, phi_sub_scaled, dummy_e &
+      )
+    self%cached_k0_phi_z0 = phi_add - inv_l*phi_sub_scaled
+    self%cached_k0_fast_ready = .true.
+  end subroutine update_cached_k0_cancellation
 
   !> 周期k=0成分の電位ゲージをmatching planeへ移す。
   !! 非ゼロモードのsolver/cacheは変更しない。次回refreshでもこのゲージを保持する。
@@ -243,6 +280,7 @@ contains
       self%zero_plan, mesh%q_elem, zero_mode_bottom_field(self, mesh%q_elem), &
       z_high, phi_high, self%zero_state &
       )
+    call update_cached_k0_cancellation(self)
   end subroutine set_snapshot_matching_plane_gauge
 
   !> Set E_z(H+) from the outer root. The selected zero-mode boundary model consumes it on refresh.
@@ -339,6 +377,7 @@ contains
     call self%nonzero_solver%init(mesh, sim, mpi=mpi)
     self%use_cached_kneq0 = .true.
     self%use_zero_mode = .true.
+    call update_cached_k0_cancellation(self)
     self%periodic_length = sim%box_max(1:2) - sim%box_min(1:2)
     self%periodic_origin = sim%box_min(1:2)
     self%diagnostics%split_periodic_active = .true.

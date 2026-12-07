@@ -15,7 +15,7 @@ contains
   end procedure eval_direct_points
 
   module procedure eval_point
-  call core_eval_point_impl(plan, state, r, e)
+  call core_eval_point_impl(plan, state, r, e, skip_k0=skip_k0, leaf_hint=leaf_hint)
   end procedure eval_point
 
   module procedure eval_potential_points
@@ -27,7 +27,7 @@ contains
   end procedure eval_direct_potential_points
 
   module procedure eval_potential_point
-  call core_eval_potential_point_impl(plan, state, r, phi)
+  call core_eval_potential_point_impl(plan, state, r, phi, skip_k0=skip_k0, leaf_hint=leaf_hint)
   end procedure eval_potential_point
 
 end submodule bem_coulomb_fmm_core_eval

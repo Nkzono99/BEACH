@@ -5,9 +5,12 @@ module bem_coulomb_fmm_basis
   implicit none
   private
 
+  integer(i32), parameter, public :: laplace_batch_width = 8_i32
+
   public :: initialize_basis_tables
   public :: build_axis_powers
   public :: compute_laplace_derivatives
+  public :: compute_laplace_derivatives_batch
   public :: compute_laplace_derivatives_reference
 
 contains
@@ -18,8 +21,8 @@ contains
   subroutine initialize_basis_tables(plan, order)
     type(fmm_plan_type), intent(inout) :: plan
     integer(i32), intent(in) :: order
-    integer(i32) :: idx, alpha_idx, beta_idx, ax, term_idx
-    integer(i32) :: sum_exp(3)
+    integer(i32) :: idx, alpha_idx, beta_idx, ax, axis, nu, nw, term_idx
+    integer(i32) :: sum_exp(3), al(3), lo(3)
     integer(i32), allocatable :: deriv_degree(:)
 
     plan%ncoef = count_multi_indices(order)
@@ -67,6 +70,66 @@ contains
       plan%eval_exp(:, term_idx) = plan%alpha(:, alpha_idx)
       plan%eval_deriv_idx(:, term_idx) = plan%alpha_plus_axis(:, alpha_idx)
       plan%eval_inv_factorial(term_idx) = 1.0d0/plan%alpha_factorial(alpha_idx)
+    end do
+
+    ! Precompute 1D Laplace-derivative recurrence stencils and harmonic identities (alpha1 >= 2 when softening == 0).
+    allocate (plan%deriv_is_harmonic(plan%nderiv), plan%deriv_harm_idx(2, plan%nderiv))
+    allocate (plan%deriv_u_count(plan%nderiv), plan%deriv_u_axis(3, plan%nderiv), &
+              plan%deriv_u_idx(3, plan%nderiv), plan%deriv_u_coeff(3, plan%nderiv))
+    allocate (plan%deriv_w_count(plan%nderiv), plan%deriv_w_idx(3, plan%nderiv), &
+              plan%deriv_w_coeff(3, plan%nderiv))
+    plan%deriv_is_harmonic = .false.
+    plan%deriv_harm_idx = 1_i32
+    plan%deriv_u_count = 0_i32
+    plan%deriv_u_axis = 1_i32
+    plan%deriv_u_idx = 1_i32
+    plan%deriv_u_coeff = 0.0_dp
+    plan%deriv_w_count = 0_i32
+    plan%deriv_w_idx = 1_i32
+    plan%deriv_w_coeff = 0.0_dp
+    do idx = 2_i32, plan%nderiv
+      al = plan%deriv_alpha(:, idx)
+      if (al(1) >= 2_i32) then
+        plan%deriv_is_harmonic(idx) = .true.
+        plan%deriv_harm_idx(1, idx) = plan%deriv_map(al(1) - 2_i32, al(2) + 2_i32, al(3))
+        plan%deriv_harm_idx(2, idx) = plan%deriv_map(al(1) - 2_i32, al(2), al(3) + 2_i32)
+      end if
+      axis = 0_i32
+      do ax = 1_i32, 3_i32
+        if (al(ax) <= 0_i32) cycle
+        if (axis == 0_i32) then
+          axis = ax
+        else if (al(ax) < al(axis)) then
+          axis = ax
+        end if
+      end do
+      nu = 0_i32
+      nw = 0_i32
+      do ax = 1_i32, 3_i32
+        if (al(ax) <= 0_i32) cycle
+        nu = nu + 1_i32
+        lo = al
+        lo(ax) = lo(ax) - 1_i32
+        plan%deriv_u_axis(nu, idx) = ax
+        plan%deriv_u_idx(nu, idx) = plan%deriv_map(lo(1), lo(2), lo(3))
+        if (ax == axis) then
+          plan%deriv_u_coeff(nu, idx) = real(2_i32*al(ax) - 1_i32, dp)
+        else
+          plan%deriv_u_coeff(nu, idx) = real(2_i32*al(ax), dp)
+        end if
+        if (al(ax) >= 2_i32) then
+          nw = nw + 1_i32
+          lo(ax) = lo(ax) - 1_i32
+          plan%deriv_w_idx(nw, idx) = plan%deriv_map(lo(1), lo(2), lo(3))
+          if (ax == axis) then
+            plan%deriv_w_coeff(nw, idx) = real((al(ax) - 1_i32)*(al(ax) - 1_i32), dp)
+          else
+            plan%deriv_w_coeff(nw, idx) = real(al(ax)*(al(ax) - 1_i32), dp)
+          end if
+        end if
+      end do
+      plan%deriv_u_count(idx) = nu
+      plan%deriv_w_count(idx) = nw
     end do
   end subroutine initialize_basis_tables
 
@@ -151,43 +214,123 @@ contains
     type(fmm_plan_type), intent(in) :: plan
     real(dp), intent(in) :: r(3)
     real(dp), intent(out) :: deriv(:)
-    real(dp) :: a, soft2, value
-    integer(i32) :: idx, axis, j, alpha(3), beta(3), lower(3)
+    real(dp) :: a, inv_a, w, u(3), soft2, acc, wacc
+    integer(i32) :: idx, nderiv
+    logical :: use_harmonic
 
-    if (size(deriv) /= plan%nderiv) error stop 'Derivative buffer size mismatch.'
+    nderiv = plan%nderiv
+    if (size(deriv) /= nderiv) error stop 'Derivative buffer size mismatch.'
     soft2 = plan%options%softening*plan%options%softening
-    a = dot_product(r, r) + soft2
+    a = r(1)*r(1) + r(2)*r(2) + r(3)*r(3) + soft2
     if (a <= tiny(1.0d0)) error stop 'Cannot expand Laplace kernel at r=0.'
 
-    deriv(plan%deriv_map(0_i32, 0_i32, 0_i32)) = 1.0d0/sqrt(a)
-    do idx = 1_i32, plan%nderiv
-      alpha = plan%deriv_alpha(:, idx)
-      if (sum(alpha) == 0_i32) cycle
-      axis = 1_i32
-      do while (alpha(axis) == 0_i32)
-        axis = axis + 1_i32
-      end do
-      beta = alpha
-      beta(axis) = beta(axis) - 1_i32
-      value = r(axis)*deriv(plan%deriv_map(beta(1), beta(2), beta(3)))
-      if (beta(axis) > 0_i32) then
-        lower = beta
-        lower(axis) = lower(axis) - 1_i32
-        value = value + real(beta(axis), dp)*deriv(plan%deriv_map(lower(1), lower(2), lower(3)))
+    inv_a = 1.0_dp/a
+    w = -inv_a
+    u(1) = r(1)*w
+    u(2) = r(2)*w
+    u(3) = r(3)*w
+    use_harmonic = (soft2 == 0.0_dp)
+
+    deriv(1_i32) = sqrt(inv_a)
+    do idx = 2_i32, nderiv
+      if (use_harmonic .and. plan%deriv_is_harmonic(idx)) then
+        deriv(idx) = -(deriv(plan%deriv_harm_idx(1, idx)) + deriv(plan%deriv_harm_idx(2, idx)))
+        cycle
       end if
-      do j = 1_i32, 3_i32
-        if (beta(j) == 0_i32) cycle
-        lower = alpha
-        lower(j) = lower(j) - 1_i32
-        value = value + 2.0d0*real(beta(j), dp)*r(j)*deriv(plan%deriv_map(lower(1), lower(2), lower(3)))
-        if (beta(j) > 1_i32) then
-          lower(j) = lower(j) - 1_i32
-          value = value + real(beta(j)*(beta(j) - 1_i32), dp)*deriv(plan%deriv_map(lower(1), lower(2), lower(3)))
-        end if
-      end do
-      deriv(idx) = -value/a
+      select case (plan%deriv_u_count(idx))
+      case (1_i32)
+        acc = (plan%deriv_u_coeff(1, idx)*u(plan%deriv_u_axis(1, idx)))*deriv(plan%deriv_u_idx(1, idx))
+      case (2_i32)
+        acc = (plan%deriv_u_coeff(1, idx)*u(plan%deriv_u_axis(1, idx)))*deriv(plan%deriv_u_idx(1, idx)) &
+              + (plan%deriv_u_coeff(2, idx)*u(plan%deriv_u_axis(2, idx)))*deriv(plan%deriv_u_idx(2, idx))
+      case default
+        acc = (plan%deriv_u_coeff(1, idx)*u(plan%deriv_u_axis(1, idx)))*deriv(plan%deriv_u_idx(1, idx)) &
+              + (plan%deriv_u_coeff(2, idx)*u(plan%deriv_u_axis(2, idx)))*deriv(plan%deriv_u_idx(2, idx)) &
+              + (plan%deriv_u_coeff(3, idx)*u(plan%deriv_u_axis(3, idx)))*deriv(plan%deriv_u_idx(3, idx))
+      end select
+      select case (plan%deriv_w_count(idx))
+      case (0_i32)
+        deriv(idx) = acc
+      case (1_i32)
+        deriv(idx) = acc + (plan%deriv_w_coeff(1, idx)*w)*deriv(plan%deriv_w_idx(1, idx))
+      case (2_i32)
+        wacc = plan%deriv_w_coeff(1, idx)*deriv(plan%deriv_w_idx(1, idx)) &
+               + plan%deriv_w_coeff(2, idx)*deriv(plan%deriv_w_idx(2, idx))
+        deriv(idx) = acc + w*wacc
+      case default
+        wacc = plan%deriv_w_coeff(1, idx)*deriv(plan%deriv_w_idx(1, idx)) &
+               + plan%deriv_w_coeff(2, idx)*deriv(plan%deriv_w_idx(2, idx)) &
+               + plan%deriv_w_coeff(3, idx)*deriv(plan%deriv_w_idx(3, idx))
+        deriv(idx) = acc + w*wacc
+      end select
     end do
   end subroutine compute_laplace_derivatives
+
+  !> Vectorized 8-lane batch computation of Laplace derivatives. Caller must ensure all 8 lanes
+  !! in rx, ry, rz are valid (nonzero norm when softening == 0); lanes beyond nvec may be padded with (1,0,0).
+  subroutine compute_laplace_derivatives_batch(plan, rx, ry, rz, deriv_batch)
+    type(fmm_plan_type), intent(in) :: plan
+    real(dp), intent(in) :: rx(laplace_batch_width), ry(laplace_batch_width), rz(laplace_batch_width)
+    real(dp), intent(out) :: deriv_batch(laplace_batch_width, plan%nderiv)
+    real(dp) :: a(laplace_batch_width), inv_a(laplace_batch_width), w(laplace_batch_width)
+    real(dp) :: u(laplace_batch_width, 3), acc(laplace_batch_width), wacc(laplace_batch_width)
+    real(dp) :: soft2
+    integer(i32) :: idx, nderiv
+    logical :: use_harmonic
+
+    nderiv = plan%nderiv
+    soft2 = plan%options%softening*plan%options%softening
+    a = rx*rx + ry*ry + rz*rz + soft2
+    if (any(a <= tiny(1.0d0))) error stop 'Cannot expand Laplace kernel at r=0.'
+
+    inv_a = 1.0_dp/a
+    w = -inv_a
+    u(:, 1) = rx*w
+    u(:, 2) = ry*w
+    u(:, 3) = rz*w
+    use_harmonic = (soft2 == 0.0_dp)
+
+    deriv_batch(:, 1_i32) = sqrt(inv_a)
+    do idx = 2_i32, nderiv
+      if (use_harmonic .and. plan%deriv_is_harmonic(idx)) then
+        deriv_batch(:, idx) = -(deriv_batch(:, plan%deriv_harm_idx(1, idx)) &
+                                + deriv_batch(:, plan%deriv_harm_idx(2, idx)))
+        cycle
+      end if
+      select case (plan%deriv_u_count(idx))
+      case (1_i32)
+        acc = (plan%deriv_u_coeff(1, idx)*u(:, plan%deriv_u_axis(1, idx))) &
+              *deriv_batch(:, plan%deriv_u_idx(1, idx))
+      case (2_i32)
+        acc = (plan%deriv_u_coeff(1, idx)*u(:, plan%deriv_u_axis(1, idx))) &
+              *deriv_batch(:, plan%deriv_u_idx(1, idx)) &
+              + (plan%deriv_u_coeff(2, idx)*u(:, plan%deriv_u_axis(2, idx))) &
+              *deriv_batch(:, plan%deriv_u_idx(2, idx))
+      case default
+        acc = (plan%deriv_u_coeff(1, idx)*u(:, plan%deriv_u_axis(1, idx))) &
+              *deriv_batch(:, plan%deriv_u_idx(1, idx)) &
+              + (plan%deriv_u_coeff(2, idx)*u(:, plan%deriv_u_axis(2, idx))) &
+              *deriv_batch(:, plan%deriv_u_idx(2, idx)) &
+              + (plan%deriv_u_coeff(3, idx)*u(:, plan%deriv_u_axis(3, idx))) &
+              *deriv_batch(:, plan%deriv_u_idx(3, idx))
+      end select
+      select case (plan%deriv_w_count(idx))
+      case (0_i32)
+        deriv_batch(:, idx) = acc
+      case (1_i32)
+        deriv_batch(:, idx) = acc + (plan%deriv_w_coeff(1, idx)*w)*deriv_batch(:, plan%deriv_w_idx(1, idx))
+      case (2_i32)
+        wacc = plan%deriv_w_coeff(1, idx)*deriv_batch(:, plan%deriv_w_idx(1, idx)) &
+               + plan%deriv_w_coeff(2, idx)*deriv_batch(:, plan%deriv_w_idx(2, idx))
+        deriv_batch(:, idx) = acc + w*wacc
+      case default
+        wacc = plan%deriv_w_coeff(1, idx)*deriv_batch(:, plan%deriv_w_idx(1, idx)) &
+               + plan%deriv_w_coeff(2, idx)*deriv_batch(:, plan%deriv_w_idx(2, idx)) &
+               + plan%deriv_w_coeff(3, idx)*deriv_batch(:, plan%deriv_w_idx(3, idx))
+        deriv_batch(:, idx) = acc + w*wacc
+      end select
+    end do
+  end subroutine compute_laplace_derivatives_batch
 
   !> 旧実装: (1+q)^{-1/2} の多項式展開を反復乗算で組み立てる。契約テストの参照用に残す。
   subroutine compute_laplace_derivatives_reference(plan, r, deriv)

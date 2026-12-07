@@ -37,6 +37,7 @@ contains
     end if
     mesh%nelem = n
     allocate (mesh%v0(3, n), mesh%v1(3, n), mesh%v2(3, n))
+    allocate (mesh%e1(3, n), mesh%e2(3, n), mesh%e1e2_sq(n))
     allocate (mesh%centers(3, n), mesh%normals(3, n))
     allocate (mesh%bb_min(3, n), mesh%bb_max(3, n))
     allocate (mesh%panel_area(n))
@@ -113,6 +114,7 @@ contains
     call resolve_periodic2_axes(sim, use_periodic2, periodic_axes, periodic_len)
     mesh%periodic2_collision_ready = .false.
     mesh%periodic2_axes = 0_i32
+    mesh%periodic2_free_axis = 0_i32
     mesh%periodic2_len = 0.0d0
     if (.not. use_periodic2) return
 
@@ -137,6 +139,7 @@ contains
 
     if (moved .or. rebuild_unmoved) call update_mesh_geometry(mesh)
     mesh%periodic2_axes = periodic_axes
+    mesh%periodic2_free_axis = 6_i32 - periodic_axes(1) - periodic_axes(2)
     mesh%periodic2_len = periodic_len
     mesh%periodic2_collision_ready = .true.
   end subroutine place_periodic2_collision_mesh
@@ -150,7 +153,13 @@ contains
     type(panel_geometry_type) :: panel
     integer(i32) :: panel_status
 
+    if (.not. allocated(mesh%e1)) allocate (mesh%e1(3, mesh%nelem), mesh%e2(3, mesh%nelem), mesh%e1e2_sq(mesh%nelem))
     do i = 1, mesh%nelem
+      e1 = mesh%v1(:, i) - mesh%v0(:, i)
+      e2 = mesh%v2(:, i) - mesh%v0(:, i)
+      mesh%e1(:, i) = e1
+      mesh%e2(:, i) = e2
+      mesh%e1e2_sq(i) = (e1(1)*e1(1) + e1(2)*e1(2) + e1(3)*e1(3))*(e2(1)*e2(1) + e2(2)*e2(2) + e2(3)*e2(3))
       call init_panel_geometry(mesh%v0(:, i), mesh%v1(:, i), mesh%v2(:, i), panel, panel_status)
       mesh%bb_min(:, i) = min(min(mesh%v0(:, i), mesh%v1(:, i)), mesh%v2(:, i))
       mesh%bb_max(:, i) = max(max(mesh%v0(:, i), mesh%v1(:, i)), mesh%v2(:, i))
@@ -202,6 +211,7 @@ contains
     mesh%grid_bb_max = maxval(mesh%bb_max, dim=2)
     mesh%grid_ncell = 1_i32
     mesh%grid_inv_cell = 1.0d0
+    mesh%grid_cell_size = 1.0d0
 
     if (allocated(mesh%grid_cell_start)) deallocate (mesh%grid_cell_start)
     if (allocated(mesh%grid_cell_elem)) deallocate (mesh%grid_cell_elem)
@@ -232,6 +242,7 @@ contains
       if (mesh%grid_ncell(iaxis) < 1_i32) mesh%grid_ncell(iaxis) = 1_i32
       if (mesh%grid_ncell(iaxis) > max_cells_axis) mesh%grid_ncell(iaxis) = max_cells_axis
       mesh%grid_inv_cell(iaxis) = real(mesh%grid_ncell(iaxis), dp)/span(iaxis)
+      mesh%grid_cell_size(iaxis) = span(iaxis)/real(mesh%grid_ncell(iaxis), dp)
     end do
 
     nx = mesh%grid_ncell(1)

@@ -34,6 +34,7 @@ module bem_periodic_zero_mode_plan
     !> 区間ごとの寄与の一覧。区間 k の寄与は `term_start(k)` から `term_start(k+1)-1` で、panel 番号の昇順、
     !! 同じ panel の中では refresh が足す順に並ぶ。`term_kind` は寄与の種類（zero_mode_term_*）。
     integer(i32), allocatable :: term_start(:), term_elem(:), term_kind(:)
+    real(dp), allocatable :: term_coeff(:, :)
   end type periodic_zero_mode_plan_type
 
   type, public :: periodic_zero_mode_state_type
@@ -155,13 +156,13 @@ contains
     status = periodic_zero_mode_ok
   end subroutine build_periodic_zero_mode_height_plan
 
-  !> panel の寄与を区間ごとの一覧に並べる。区間ごとに panel の昇順・panel の中では種類の順なので、
-  !! 一覧の順に足すと、panel を順に回って足した場合と同じ順になる。
+  !> panel の寄与を区間ごとの一覧に並べ、幾何係数 term_coeff(3, nterm) も前計算する。
   subroutine build_zero_mode_interval_terms(plan)
     type(periodic_zero_mode_plan_type), intent(inout) :: plan
-    integer(i32) :: elem, pass, k, nterm, interval, ninterval
+    integer(i32) :: elem, pass, k, nterm, interval, ninterval, pos, kind_k
     integer(i32) :: term_interval(5), term_kind(5)
     integer(i32), allocatable :: fill(:)
+    real(dp) :: z0, z1, z2, inv_den, offset
 
     ninterval = plan%nbreak + 1_i32
     allocate (plan%term_start(ninterval + 1_i32), fill(ninterval))
@@ -174,9 +175,34 @@ contains
           if (pass == 1) then
             plan%term_start(interval + 1_i32) = plan%term_start(interval + 1_i32) + 1_i32
           else
-            plan%term_elem(fill(interval)) = elem
-            plan%term_kind(fill(interval)) = term_kind(k)
-            fill(interval) = fill(interval) + 1_i32
+            pos = fill(interval)
+            kind_k = term_kind(k)
+            plan%term_elem(pos) = elem
+            plan%term_kind(pos) = kind_k
+            z0 = plan%panel(elem)%z(1)
+            z1 = plan%panel(elem)%z(2)
+            z2 = plan%panel(elem)%z(3)
+            select case (kind_k)
+            case (zero_mode_term_lower_enter)
+              inv_den = 1.0_dp/((z1 - z0)*(z2 - z0))
+              offset = plan%break_z(plan%panel(elem)%break_index(1)) - z0
+              plan%term_coeff(:, pos) = [offset*offset*inv_den, 2.0_dp*offset*inv_den, inv_den]
+            case (zero_mode_term_lower_leave)
+              inv_den = -1.0_dp/((z1 - z0)*(z2 - z0))
+              offset = plan%break_z(plan%panel(elem)%break_index(2)) - z0
+              plan%term_coeff(:, pos) = [offset*offset*inv_den, 2.0_dp*offset*inv_den, inv_den]
+            case (zero_mode_term_upper_enter)
+              inv_den = 1.0_dp/((z2 - z0)*(z2 - z1))
+              offset = z2 - plan%break_z(plan%panel(elem)%break_index(2))
+              plan%term_coeff(:, pos) = [1.0_dp - offset*offset*inv_den, 2.0_dp*offset*inv_den, -inv_den]
+            case (zero_mode_term_upper_leave)
+              inv_den = 1.0_dp/((z2 - z0)*(z2 - z1))
+              offset = z2 - plan%break_z(plan%panel(elem)%break_index(3))
+              plan%term_coeff(:, pos) = [-(1.0_dp - offset*offset*inv_den), -2.0_dp*offset*inv_den, inv_den]
+            case default
+              plan%term_coeff(:, pos) = [1.0_dp, 0.0_dp, 0.0_dp]
+            end select
+            fill(interval) = pos + 1_i32
           end if
         end do
       end do
@@ -186,7 +212,8 @@ contains
           plan%term_start(interval + 1_i32) = plan%term_start(interval) + plan%term_start(interval + 1_i32)
         end do
         allocate (plan%term_elem(plan%term_start(ninterval + 1_i32) - 1_i32), &
-                  plan%term_kind(plan%term_start(ninterval + 1_i32) - 1_i32))
+                  plan%term_kind(plan%term_start(ninterval + 1_i32) - 1_i32), &
+                  plan%term_coeff(3, plan%term_start(ninterval + 1_i32) - 1_i32))
         fill = plan%term_start(1:ninterval)
       end if
     end do
@@ -225,7 +252,7 @@ contains
     real(dp), intent(in) :: e_bottom, z_gauge, phi_gauge
     !> Arrays already sized for this plan are reused; every component is overwritten.
     type(periodic_zero_mode_state_type), intent(inout) :: state
-    real(dp) :: z0, z1, z2, denominator, offset, shift, interval_sum(3)
+    real(dp) :: q, shift, interval_sum(3)
     integer(i32) :: elem, interval, ninterval, i0, term, gauge_interval, gauge_breakpoint
 
     if (size(charge) /= plan%nelem) error stop 'periodic zero-mode charge size mismatch.'
@@ -256,38 +283,14 @@ contains
     ! 区間ごとに、その区間への寄与を panel の順に足す（plan の一覧の順）。区間どうしは独立なので並列に求められ、
     ! 足す順は panel を順に回る場合と同じなので、値は thread 数によらない。
     !$omp parallel do default(none) schedule(static) shared(plan, charge, state, ninterval) &
-    !$omp private(interval, term, elem, z0, z1, z2, denominator, offset, interval_sum)
+    !$omp private(interval, term, q, interval_sum)
     do interval = 1, ninterval
       interval_sum = 0.0_dp
       do term = plan%term_start(interval), plan%term_start(interval + 1_i32) - 1_i32
-        elem = plan%term_elem(term)
-        z0 = plan%panel(elem)%z(1)
-        z1 = plan%panel(elem)%z(2)
-        z2 = plan%panel(elem)%z(3)
-        select case (plan%term_kind(term))
-        case (zero_mode_term_lower_enter)
-          ! [z0, z1]: q*(z-z0)^2/denominator。原点 a では z-z0 = t+offset, offset=a-z0。
-          denominator = (z1 - z0)*(z2 - z0)
-          offset = plan%break_z(plan%panel(elem)%break_index(1)) - z0
-          interval_sum = interval_sum + charge(elem)*[offset*offset, 2.0_dp*offset, 1.0_dp]/denominator
-        case (zero_mode_term_lower_leave)
-          denominator = (z1 - z0)*(z2 - z0)
-          offset = plan%break_z(plan%panel(elem)%break_index(2)) - z0
-          interval_sum = interval_sum - charge(elem)*[offset*offset, 2.0_dp*offset, 1.0_dp]/denominator
-        case (zero_mode_term_upper_enter)
-          ! [z1, z2]: q*(1-(z2-z)^2/denominator)。原点 a では z2-z = offset-t, offset=z2-a。
-          denominator = (z2 - z0)*(z2 - z1)
-          offset = z2 - plan%break_z(plan%panel(elem)%break_index(2))
-          interval_sum = interval_sum + charge(elem)*[ &
-                         1.0_dp - offset*offset/denominator, 2.0_dp*offset/denominator, -1.0_dp/denominator]
-        case (zero_mode_term_upper_leave)
-          denominator = (z2 - z0)*(z2 - z1)
-          offset = z2 - plan%break_z(plan%panel(elem)%break_index(3))
-          interval_sum = interval_sum - charge(elem)*[ &
-                         1.0_dp - offset*offset/denominator, 2.0_dp*offset/denominator, -1.0_dp/denominator]
-        case (zero_mode_term_total)
-          interval_sum(1) = interval_sum(1) + charge(elem)
-        end select
+        q = charge(plan%term_elem(term))
+        interval_sum(1) = interval_sum(1) + q*plan%term_coeff(1, term)
+        interval_sum(2) = interval_sum(2) + q*plan%term_coeff(2, term)
+        interval_sum(3) = interval_sum(3) + q*plan%term_coeff(3, term)
       end do
       state%cumulative_charge_coeff(:, interval) = interval_sum
     end do

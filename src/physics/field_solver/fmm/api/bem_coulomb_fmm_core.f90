@@ -1,6 +1,6 @@
 !> `mesh_type` や `sim_config` に依存しない Coulomb FMM コア API。
 module bem_coulomb_fmm_core
-  use bem_kinds, only: dp
+  use bem_kinds, only: dp, i32
   use bem_coulomb_fmm_types, only: fmm_options_type, fmm_plan_type, fmm_state_type
   use bem_mpi, only: mpi_context
   implicit none
@@ -91,11 +91,13 @@ module bem_coulomb_fmm_core
     !! @param[inout] state 評価に使う FMM state。
     !! @param[in] r 評価点位置 `(x,y,z)` [m]。
     !! @param[out] e 電場ベクトル `(x,y,z)` [V/m]。
-    module subroutine eval_point(plan, state, r, e)
+    module subroutine eval_point(plan, state, r, e, skip_k0, leaf_hint)
       type(fmm_plan_type), intent(in) :: plan
       type(fmm_state_type), intent(inout) :: state
       real(dp), intent(in) :: r(3)
       real(dp), intent(out) :: e(3)
+      logical, intent(in), optional :: skip_k0
+      integer(i32), intent(inout), optional :: leaf_hint
     end subroutine eval_point
 
     !> 複数の評価点で電位を計算する。
@@ -124,11 +126,13 @@ module bem_coulomb_fmm_core
     !! @param[inout] state 評価に使う FMM state。
     !! @param[in] r 評価点位置 `(x,y,z)` [m]。
     !! @param[out] phi 電位 [V]（`k_coulomb` は含まない）。
-    module subroutine eval_potential_point(plan, state, r, phi)
+    module subroutine eval_potential_point(plan, state, r, phi, skip_k0, leaf_hint)
       type(fmm_plan_type), intent(in) :: plan
       type(fmm_state_type), intent(inout) :: state
       real(dp), intent(in) :: r(3)
       real(dp), intent(out) :: phi
+      logical, intent(in), optional :: skip_k0
+      integer(i32), intent(inout), optional :: leaf_hint
     end subroutine eval_potential_point
 
     !> FMM 計画を解放する。

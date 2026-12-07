@@ -113,6 +113,10 @@ contains
   pure real(dp) function wrap_periodic_coordinate(x, lo, length) result(wrapped)
     real(dp), intent(in) :: x, lo, length
 
+    if (x >= lo .and. x < lo + length) then
+      wrapped = x
+      return
+    end if
     wrapped = lo + modulo(x - lo, length)
     if (wrapped >= lo + length) wrapped = lo
   end function wrap_periodic_coordinate

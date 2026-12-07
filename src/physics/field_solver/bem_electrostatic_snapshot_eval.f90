@@ -13,22 +13,37 @@ contains
       position(3) >= self%diagnostics%upper_fourier_switch_height_m) then
     call self%upper_fourier_plan%eval(mesh%q_elem, position, zero_potential, electric_field, status, use_cache=.true.)
     if (status /= 0_i32) error stop 'upper Fourier switch evaluated a target below the source panels.'
+    if (self%use_zero_mode) then
+      call eval_periodic_zero_mode_field(self%zero_plan, self%zero_state, position(3), zero_mode_trace_plus, zero_field)
+      electric_field(3) = electric_field(3) + zero_field
+    end if
   else if (self%use_cached_kneq0) then
-    call self%nonzero_solver%eval_e(mesh, position, electric_field)
+    if (self%cached_k0_fast_ready) then
+      call self%nonzero_solver%eval_e(mesh, position, electric_field, skip_k0=.true., leaf_hint=leaf_hint)
+      electric_field(3) = electric_field(3) + self%cached_k0_ez_offset
+    else
+      call self%nonzero_solver%eval_e(mesh, position, electric_field, leaf_hint=leaf_hint)
+      if (self%use_zero_mode) then
+        call eval_periodic_zero_mode_field(self%zero_plan, self%zero_state, position(3), zero_mode_trace_plus, zero_field)
+        electric_field(3) = electric_field(3) + zero_field
+      end if
+    end if
   else if (self%use_panel_spectral_reference) then
     call eval_periodic_nonzero_panel_reference( &
       mesh, position, self%periodic_length(1), self%periodic_length(2), &
       self%periodic_options%reference_mode_layers, self%periodic_options%panel_quadrature_order, &
       zero_potential, electric_field &
       )
+    if (self%use_zero_mode) then
+      call eval_periodic_zero_mode_field(self%zero_plan, self%zero_state, position(3), zero_mode_trace_plus, zero_field)
+      electric_field(3) = electric_field(3) + zero_field
+    end if
   else
-    call self%nonzero_solver%eval_e(mesh, position, electric_field)
-  end if
-  if (self%use_zero_mode) then
-    call eval_periodic_zero_mode( &
-      self%zero_plan, self%zero_state, position(3), zero_mode_trace_plus, zero_potential, zero_field &
-      )
-    electric_field(3) = electric_field(3) + zero_field
+    call self%nonzero_solver%eval_e(mesh, position, electric_field, leaf_hint=leaf_hint)
+    if (self%use_zero_mode) then
+      call eval_periodic_zero_mode_field(self%zero_plan, self%zero_state, position(3), zero_mode_trace_plus, zero_field)
+      electric_field(3) = electric_field(3) + zero_field
+    end if
   end if
   electric_field = electric_field + self%prescribed_e
   end procedure eval_snapshot_local_e
@@ -83,29 +98,44 @@ contains
   end procedure eval_snapshot_upper_panel_fourier_phi
 
   module procedure eval_snapshot_local_phi
-  real(dp) :: zero_potential, zero_field, electric_field_dummy(3)
+  real(dp) :: zero_potential, electric_field_dummy(3)
   integer(i32) :: status
 
   if (self%diagnostics%upper_fourier_switch_active .and. &
       position(3) >= self%diagnostics%upper_fourier_switch_height_m) then
     call self%upper_fourier_plan%eval(mesh%q_elem, position, potential, electric_field_dummy, status, use_cache=.true.)
     if (status /= 0_i32) error stop 'upper Fourier switch evaluated a target below the source panels.'
+    if (self%use_zero_mode) then
+      call eval_periodic_zero_mode_potential(self%zero_plan, self%zero_state, position(3), zero_potential)
+      potential = potential + zero_potential
+    end if
   else if (self%use_cached_kneq0) then
-    call self%nonzero_solver%eval_potential(mesh, sim, position, potential)
+    if (self%cached_k0_fast_ready) then
+      call self%nonzero_solver%eval_potential(mesh, sim, position, potential, skip_k0=.true., leaf_hint=leaf_hint)
+      potential = potential + self%cached_k0_phi_z0 - self%cached_k0_ez_offset*(position(3) - self%cached_k0_z0)
+    else
+      call self%nonzero_solver%eval_potential(mesh, sim, position, potential, leaf_hint=leaf_hint)
+      if (self%use_zero_mode) then
+        call eval_periodic_zero_mode_potential(self%zero_plan, self%zero_state, position(3), zero_potential)
+        potential = potential + zero_potential
+      end if
+    end if
   else if (self%use_panel_spectral_reference) then
     call eval_periodic_nonzero_panel_reference( &
       mesh, position, self%periodic_length(1), self%periodic_length(2), &
       self%periodic_options%reference_mode_layers, self%periodic_options%panel_quadrature_order, &
       potential, electric_field_dummy &
       )
+    if (self%use_zero_mode) then
+      call eval_periodic_zero_mode_potential(self%zero_plan, self%zero_state, position(3), zero_potential)
+      potential = potential + zero_potential
+    end if
   else
-    call self%nonzero_solver%eval_potential(mesh, sim, position, potential)
-  end if
-  if (self%use_zero_mode) then
-    call eval_periodic_zero_mode( &
-      self%zero_plan, self%zero_state, position(3), zero_mode_trace_plus, zero_potential, zero_field &
-      )
-    potential = potential + zero_potential
+    call self%nonzero_solver%eval_potential(mesh, sim, position, potential, leaf_hint=leaf_hint)
+    if (self%use_zero_mode) then
+      call eval_periodic_zero_mode_potential(self%zero_plan, self%zero_state, position(3), zero_potential)
+      potential = potential + zero_potential
+    end if
   end if
   potential = potential - dot_product(self%prescribed_e, position)
   end procedure eval_snapshot_local_phi
@@ -134,16 +164,19 @@ contains
   end procedure eval_snapshot_local_phi_without_primary_self
 
   module procedure compute_snapshot_mesh_potential
-  integer(i32) :: element
+  integer(i32) :: element, leaf_hint
 
   if (size(potential) /= mesh%nelem) error stop 'snapshot mesh-potential size mismatch.'
   if (self%use_panel_spectral_reference .or. self%use_cached_kneq0) then
     ! 点ごとの評価は state を読むだけなので、粒子ループの電場評価と同じく thread で分けられる。
-    !$omp parallel do default(none) schedule(dynamic, 64) shared(self, mesh, sim, potential)
+    !$omp parallel default(none) shared(self, mesh, sim, potential) private(element, leaf_hint)
+    leaf_hint = 0_i32
+    !$omp do schedule(dynamic, 64)
     do element = 1, mesh%nelem
-      call self%eval_local_phi(mesh, sim, mesh%centers(:, element), potential(element))
+      call self%eval_local_phi(mesh, sim, mesh%centers(:, element), potential(element), leaf_hint=leaf_hint)
     end do
-    !$omp end parallel do
+    !$omp end do
+    !$omp end parallel
   else
     call self%nonzero_solver%compute_mesh_potential(mesh, sim, potential)
     do element = 1, mesh%nelem

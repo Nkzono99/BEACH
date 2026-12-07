@@ -15,8 +15,9 @@ module bem_coulomb_fmm_types
   real(dp), parameter, public :: periodic_operator_proxy_shell_scale = 1.5_dp
   real(dp), parameter, public :: periodic_operator_source_radius_ratio = 0.4_dp
   real(dp), parameter, public :: periodic_operator_target_radius_ratio = 0.5_dp
-  !> M2L で SIMD の lane に載せる target node の数（AVX2 の倍精度 4 要素）。
+  !> M2L で SIMD の lane に載せる target node の数（AVX2 の倍精度 4 要素 / 単精度 8 要素）。
   integer(i32), parameter, public :: m2l_lane_width = 4_i32
+  integer(i32), parameter, public :: m2l_lane_width_sp = 8_i32
 
   public :: periodic_source_proxy_half_size
   public :: periodic2_ewald_data_type
@@ -89,7 +90,8 @@ module bem_coulomb_fmm_types
     !> source 木だけ: 線源の並べ替え順と、各ノードの線源区間 elem_order(node_start:node_start + node_count - 1)。
     integer(i32), allocatable :: elem_order(:)
     integer(i32), allocatable :: node_start(:), node_count(:)
-    integer(i32), allocatable :: child_count(:), child_idx(:, :), child_octant(:, :)
+    integer(i32), allocatable :: child_count(:), child_idx(:, :), child_octant(:, :), child_by_octant(:, :)
+    logical :: complete_octants = .false.
     integer(i32), allocatable :: node_depth(:)
     integer(i32), allocatable :: level_start(:), level_nodes(:)
     !> 親ノード番号（根は 0）。
@@ -99,24 +101,30 @@ module bem_coulomb_fmm_types
     real(dp), allocatable :: node_radius(:)
   end type fmm_tree_type
 
-  !> Panel sources only: the near-field panels in `near_source_idx` order as translated component arrays
-  !! (vertex x/y/z per vertex, normal, edge lengths, outward edge normals per component, area), so a
-  !! point evaluation reads its leaf's panels without gathering them from `panel_geometry`.
+  !> Panel sources only: unit-stride SoA near-field panel tables in double precision.
   type :: fmm_near_panel_table_type
-    real(dp), allocatable :: vx(:, :), vy(:, :), vz(:, :)
-    real(dp), allocatable :: nx(:), ny(:), nz(:)
-    real(dp), allocatable :: edge(:, :), ox(:, :), oy(:, :), oz(:, :)
-    real(dp), allocatable :: area(:)
+    real(dp), allocatable :: vx1(:), vy1(:), vz1(:), vx2(:), vy2(:), vz2(:), vx3(:), vy3(:), vz3(:)
+    real(dp), allocatable :: nx(:), ny(:), nz(:), two_area(:), inv_area(:), plane_tol(:)
+    real(dp), allocatable :: edge1(:), edge2(:), edge3(:)
+    real(dp), allocatable :: ox1(:), oy1(:), oz1(:), ox2(:), oy2(:), oz2(:), ox3(:), oy3(:), oz3(:)
   end type fmm_near_panel_table_type
 
-  !> Single-precision counterpart used when options%near_field_single: vertices relative to the leaf center,
-  !! which is kept in double per target leaf slot.
+  !> Single-precision 3-tier near-field tables relative to each leaf center:
+  !! Tier 1 holds close panels (d_min < 3*r_p) in unit-stride SoA for exact analytic P0;
+  !! Tiers 2a/2b/3 hold 6-pt Dunavant, 3-pt interior, and 1-pt centroid weighted point charges in one flat SoA.
   type :: fmm_near_panel_table_sp_type
-    real(sp), allocatable :: vx(:, :), vy(:, :), vz(:, :)
-    real(sp), allocatable :: nx(:), ny(:), nz(:)
-    real(sp), allocatable :: edge(:, :), ox(:, :), oy(:, :), oz(:, :)
-    real(sp), allocatable :: area(:)
     real(dp), allocatable :: leaf_center(:, :)
+    real(dp) :: area_ref = 1.0_dp
+    integer(i32), allocatable :: p0_start(:)
+    integer(i32), allocatable :: p0_src_idx(:)
+    real(dp), allocatable :: p0_shift1(:), p0_shift2(:)
+    real(sp), allocatable :: vx1(:), vy1(:), vz1(:), vx2(:), vy2(:), vz2(:), vx3(:), vy3(:), vz3(:)
+    real(sp), allocatable :: nx(:), ny(:), nz(:), two_area(:), inv_area(:), plane_tol(:)
+    real(sp), allocatable :: edge1(:), edge2(:), edge3(:)
+    real(sp), allocatable :: ox1(:), oy1(:), oz1(:), ox2(:), oy2(:), oz2(:), ox3(:), oy3(:), oz3(:)
+    integer(i32), allocatable :: pt_start(:)
+    integer(i32), allocatable :: pt_src_idx(:)
+    real(sp), allocatable :: pt_x(:), pt_y(:), pt_z(:), pt_w(:)
   end type fmm_near_panel_table_sp_type
 
   !> cached_kneq0 の遠方補正（非零モード）の box 格子、operator、cache 識別子と作成の計数。
@@ -130,6 +138,7 @@ module bem_coulomb_fmm_types
     integer(i32) :: root_target_count = 0_i32
     integer(i32) :: anchor_count = 0_i32
     real(dp) :: anchor_half(3) = 0.0_dp
+    real(dp) :: anchor_inv_cell(3) = 0.0_dp
     real(dp) :: source_half(3) = 0.0_dp
     real(dp), allocatable :: anchor_center(:, :)
     integer(i32) :: built_count = 0_i32
@@ -168,6 +177,13 @@ module bem_coulomb_fmm_types
     integer(i32), allocatable :: deriv_alpha(:, :)
     real(dp), allocatable :: deriv_factorial(:)
     integer(i32), allocatable :: deriv_map(:, :, :)
+    !> Precomputed 1D Laplace-derivative recurrence stencils + harmonic identities (alpha1 >= 2 when softening == 0).
+    logical, allocatable :: deriv_is_harmonic(:)
+    integer(i32), allocatable :: deriv_harm_idx(:, :)
+    integer(i32), allocatable :: deriv_u_count(:), deriv_u_axis(:, :), deriv_u_idx(:, :)
+    real(dp), allocatable :: deriv_u_coeff(:, :)
+    integer(i32), allocatable :: deriv_w_count(:), deriv_w_idx(:, :)
+    real(dp), allocatable :: deriv_w_coeff(:, :)
     integer(i32), allocatable :: alpha_beta_deriv_idx(:, :)
     integer(i32) :: eval_term_count = 0_i32
     integer(i32), allocatable :: eval_exp(:, :)
@@ -187,6 +203,9 @@ module bem_coulomb_fmm_types
     integer(i32) :: nleaf = 0_i32
     integer(i32), allocatable :: leaf_nodes(:)
     integer(i32), allocatable :: leaf_slot_of_node(:)
+    !> For cached_kneq0: anchor cell index (>0) when the leaf lies completely inside one anchor cell (0 if straddling).
+    integer(i32), allocatable :: leaf_anchor(:)
+    real(dp), allocatable :: leaf_anchor_shift(:, :)
     integer(i32), allocatable :: near_start(:), near_nodes(:)
     integer(i32), allocatable :: near_source_start(:), near_source_idx(:)
     real(dp), allocatable :: near_source_shift1(:), near_source_shift2(:)
@@ -203,6 +222,10 @@ module bem_coulomb_fmm_types
     !! group `g` の lane `l` の node は `m2l_group_target(l, g)`（空の lane は 0）で、その k 番目の組は
     !! step `m2l_group_start(g) + k - 1` の lane `l` に置く。step `s` の lane `l` の source node が
     !! `m2l_step_source(l, s)`、M2L 微分が `m2l_deriv(l, :, s)`（組のない lane はどちらも 0）。
+    integer(i32) :: m2l_lanes = m2l_lane_width
+    logical :: m2l_single = .false.
+    real(dp) :: m2l_lref = 1.0_dp
+    real(dp), allocatable :: m2l_deriv_scale(:), m2l_mul_scale(:), m2l_loc_scale(:)
     integer(i32) :: m2l_group_count = 0_i32
     integer(i32), allocatable :: m2l_group_target(:, :), m2l_group_start(:), m2l_step_source(:, :)
     integer(i32), allocatable :: m2m_term_count(:)
@@ -220,6 +243,7 @@ module bem_coulomb_fmm_types
     !> 有限画像殻の面平均のうち、対称な平均場を除いた滑らかな残り（cached_kneq0 で実行時に引く）。
     type(periodic_shell_mean_plan_type) :: periodic_shell_mean
     real(dp), allocatable :: m2l_deriv(:, :, :)
+    real(sp), allocatable :: m2l_deriv_sp(:, :, :)
     real(dp), allocatable :: source_p2m_basis(:, :)
     real(dp), allocatable :: source_shift_monomial(:, :)
     real(dp), allocatable :: target_shift_monomial(:, :)
@@ -237,12 +261,26 @@ module bem_coulomb_fmm_types
     !> 遠方補正の anchor ごとの局所展開。点評価で、点を含む anchor の展開を葉の局所展開に加える。
     real(dp), allocatable :: anchor_local(:, :)
     integer(i32), allocatable :: anchor_local_active(:)
+    real(dp), allocatable :: anchor_e_coeff(:, :, :)
+    real(dp), allocatable :: anchor_phi_coeff(:, :)
+    real(dp), allocatable :: signed_multipole_dp(:, :)
+    real(sp), allocatable :: signed_multipole_sp(:, :)
     !> M2L の結果を group の lane 順（slot = (group-1)*m2l_lane_width + lane）に置く作業領域。rank はここで
     !! 連続した group の範囲を分担して allgather し、そのあと target node の `local` へ移す。
     real(dp), allocatable :: m2l_slot_local(:, :)
     integer(i32), allocatable :: m2l_slot_active(:)
     type(periodic_zero_mode_state_type) :: periodic_k0_state
     type(periodic_shell_mean_state_type) :: periodic_shell_mean_state
+    !> Per-batch pre-scaled near-field source strengths (refreshed in update_state) and pre-packed leaf local coeffs.
+    real(dp) :: near_q_scale = 0.0_dp
+    real(dp) :: near_p0_scale = 0.0_dp
+    real(sp), allocatable :: near_p0_sigma(:)
+    real(sp), allocatable :: near_pt_q(:)
+    real(dp), allocatable :: near_dp_sigma(:)
+    integer(i32), allocatable :: near_leaf_active(:)
+    real(dp), allocatable :: leaf_e_coeff(:, :, :)
+    real(dp), allocatable :: leaf_phi_coeff(:, :)
+    integer(i32), allocatable :: leaf_local_active(:)
   end type fmm_state_type
 
 contains
@@ -287,8 +325,21 @@ contains
     if (allocated(state%periodic_multipole)) deallocate (state%periodic_multipole)
     if (allocated(state%anchor_local)) deallocate (state%anchor_local)
     if (allocated(state%anchor_local_active)) deallocate (state%anchor_local_active)
+    if (allocated(state%anchor_e_coeff)) deallocate (state%anchor_e_coeff)
+    if (allocated(state%anchor_phi_coeff)) deallocate (state%anchor_phi_coeff)
+    if (allocated(state%signed_multipole_dp)) deallocate (state%signed_multipole_dp)
+    if (allocated(state%signed_multipole_sp)) deallocate (state%signed_multipole_sp)
     if (allocated(state%m2l_slot_local)) deallocate (state%m2l_slot_local)
     if (allocated(state%m2l_slot_active)) deallocate (state%m2l_slot_active)
+    if (allocated(state%near_p0_sigma)) deallocate (state%near_p0_sigma)
+    if (allocated(state%near_pt_q)) deallocate (state%near_pt_q)
+    if (allocated(state%near_dp_sigma)) deallocate (state%near_dp_sigma)
+    if (allocated(state%near_leaf_active)) deallocate (state%near_leaf_active)
+    if (allocated(state%leaf_e_coeff)) deallocate (state%leaf_e_coeff)
+    if (allocated(state%leaf_phi_coeff)) deallocate (state%leaf_phi_coeff)
+    if (allocated(state%leaf_local_active)) deallocate (state%leaf_local_active)
+    state%near_q_scale = 0.0_dp
+    state%near_p0_scale = 0.0_dp
     state%ready = .false.
     state%update_count = 0_i32
     state%periodic_k0_state = periodic_zero_mode_state_type()
@@ -307,6 +358,10 @@ contains
     if (associated(state%local_active)) deallocate (state%local_active)
     if (allocated(state%anchor_local)) deallocate (state%anchor_local)
     if (allocated(state%anchor_local_active)) deallocate (state%anchor_local_active)
+    if (allocated(state%anchor_e_coeff)) deallocate (state%anchor_e_coeff)
+    if (allocated(state%anchor_phi_coeff)) deallocate (state%anchor_phi_coeff)
+    if (allocated(state%signed_multipole_dp)) deallocate (state%signed_multipole_dp)
+    if (allocated(state%signed_multipole_sp)) deallocate (state%signed_multipole_sp)
     call initialize_fmm_state(state)
   end subroutine reset_fmm_state
 

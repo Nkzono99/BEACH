@@ -19,7 +19,7 @@ contains
       error stop 'FMM core is not ready. Call solver%init/refresh before eval_e.'
     end if
     r_scaled = (r - self%field_origin)*self%field_inv_length_scale
-    call eval_point(self%fmm_core_plan, self%fmm_core_state, r_scaled, e)
+    call eval_point(self%fmm_core_plan, self%fmm_core_state, r_scaled, e, skip_k0=skip_k0, leaf_hint=leaf_hint)
     e = self%field_output_scale*e
     return
   end if
@@ -55,7 +55,7 @@ contains
       error stop 'FMM core is not ready. Call solver%init/refresh before eval_potential.'
     end if
     r_scaled = (r - self%field_origin)*self%field_inv_length_scale
-    call eval_potential_point(self%fmm_core_plan, self%fmm_core_state, r_scaled, phi)
+    call eval_potential_point(self%fmm_core_plan, self%fmm_core_state, r_scaled, phi, skip_k0=skip_k0, leaf_hint=leaf_hint)
     phi = self%potential_output_scale*phi
     return
   end if

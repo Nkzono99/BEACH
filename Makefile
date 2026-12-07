@@ -37,6 +37,12 @@ SPHINX ?= $(PYTHON) -m sphinx
 PROFILE ?= release
 CONFIG ?= beach.toml
 OPENMP_FLAG ?= -fopenmp
+GFORTRAN_FAST_FLAGS = -march=native -funroll-loops -fno-math-errno -fno-signed-zeros -fno-trapping-math \
+	-fassociative-math -freciprocal-math -ffp-contract=fast -fno-finite-math-only
+GFORTRAN_AVX2_FLAGS := $(shell printf 'end\n' | $(or $(FPM_FC),gfortran) -mavx2 -mfma -mprefer-vector-width=256 \
+	-mno-avx256-split-unaligned-load -mno-avx256-split-unaligned-store -fsyntax-only -x f95 - >/dev/null 2>&1 \
+	&& echo "-mavx2 -mfma -mprefer-vector-width=256 -mno-avx256-split-unaligned-load -mno-avx256-split-unaligned-store")
+RELEASE_OPT_FLAGS ?= $(if $(filter ifort ifx mpiifort mpiifx,$(notdir $(FPM_FC))),,$(strip $(GFORTRAN_FAST_FLAGS) $(GFORTRAN_AVX2_FLAGS)))
 INTEL_TEST_QUIET_FLAG = $(if $(filter ifort ifx mpiifort mpiifx,$(notdir $(FPM_FC))),-check noarg_temp_created)
 FORTRAN_TEST_FLAGS ?= $(strip $(OPENMP_FLAG) $(INTEL_TEST_QUIET_FLAG))
 # Paths under `ruff format` and import sorting. The rollout is staged (see
@@ -123,7 +129,7 @@ KERNEL_LIB ?= build/libbeach_field_kernel.so
 # Internal procedures passed as arguments need trampolines. On the stack they mark the shared library as needing an
 # executable stack, which newer glibc refuses to dlopen; gfortran >= 14 can place them on the heap instead.
 KERNEL_TRAMPOLINE_FLAG := $(shell printf 'end\n' | $(KERNEL_FC) -ftrampoline-impl=heap -fsyntax-only -x f95 - >/dev/null 2>&1 && echo -ftrampoline-impl=heap)
-KERNEL_FPM_FLAG ?= $(OPENMP_FLAG) -fPIC $(KERNEL_TRAMPOLINE_FLAG)
+KERNEL_FPM_FLAG ?= $(strip $(OPENMP_FLAG) $(RELEASE_OPT_FLAGS) -fPIC $(KERNEL_TRAMPOLINE_FLAG))
 INSTALL_PROFILE ?= auto
 FPRETTIFY ?= fprettify
 PRE_COMMIT ?= pre-commit
@@ -187,7 +193,7 @@ install-intel-local:
 
 build:
 	BEACH_VERSION_MODE=$(BUILD_VERSION_MODE) FPM=$(FPM) FPM_ACTION=build \
-		FPM_PROFILE=$(PROFILE) FPM_FFLAGS="$(OPENMP_FLAG)" $(BUILD_SH)
+		FPM_PROFILE=$(PROFILE) FPM_FFLAGS="$(strip $(OPENMP_FLAG) $(if $(filter release,$(PROFILE)),$(RELEASE_OPT_FLAGS)))" $(BUILD_SH)
 
 check:
 	BEACH_VERSION_MODE=$(CHECK_VERSION_MODE) FPM=$(FPM) FPM_ACTION=build \
@@ -211,7 +217,7 @@ build-kernel:
 
 run:
 	BEACH_VERSION_MODE=$(RUN_VERSION_MODE) FPM=$(FPM) FPM_ACTION=run \
-		FPM_PROFILE=$(PROFILE) FPM_FFLAGS="$(OPENMP_FLAG)" $(BUILD_SH) --target beach -- $(CONFIG)
+		FPM_PROFILE=$(PROFILE) FPM_FFLAGS="$(strip $(OPENMP_FLAG) $(if $(filter release,$(PROFILE)),$(RELEASE_OPT_FLAGS)))" $(BUILD_SH) --target beach -- $(CONFIG)
 
 static-check: source-text-check
 	git diff --check

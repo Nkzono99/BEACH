@@ -98,20 +98,24 @@ module bem_field_solver
     end subroutine refresh_field_solver
 
     !> 観測点 `r` の電場を設定されたソルバで評価する。
-    module subroutine eval_e_field_solver(self, mesh, r, e)
+    module subroutine eval_e_field_solver(self, mesh, r, e, skip_k0, leaf_hint)
       class(field_solver_type), intent(inout) :: self
       type(mesh_type), intent(in) :: mesh
       real(dp), intent(in) :: r(3)
       real(dp), intent(out) :: e(3)
+      logical, intent(in), optional :: skip_k0
+      integer(i32), intent(inout), optional :: leaf_hint
     end subroutine eval_e_field_solver
 
     !> 観測点 `r` の電位を設定されたソルバで評価する。
-    module subroutine eval_potential_field_solver(self, mesh, sim, r, phi)
+    module subroutine eval_potential_field_solver(self, mesh, sim, r, phi, skip_k0, leaf_hint)
       class(field_solver_type), intent(inout) :: self
       type(mesh_type), intent(in) :: mesh
       class(particle_domain_config), intent(in) :: sim
       real(dp), intent(in) :: r(3)
       real(dp), intent(out) :: phi
+      logical, intent(in), optional :: skip_k0
+      integer(i32), intent(inout), optional :: leaf_hint
     end subroutine eval_potential_field_solver
 
     !> メッシュ重心を octree 分割して treecode トポロジを構築する。

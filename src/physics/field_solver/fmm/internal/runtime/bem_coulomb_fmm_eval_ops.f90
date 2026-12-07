@@ -2,15 +2,15 @@
 module bem_coulomb_fmm_eval_ops
   use bem_kinds, only: dp, i32
   use bem_constants, only: k_coulomb
-  use bem_panel_kernel, only: panel_potential_field_translated, panel_field_sum_translated, &
-                              panel_potential_sum_translated, panel_field_sum_translated_sp, &
-                              panel_potential_sum_translated_sp
+  use bem_panel_kernel, only: panel_potential_field_translated, panel_field_sum_soa_dp, &
+                              panel_potential_sum_soa_dp, panel_field_sum_soa_sp, &
+                              panel_potential_sum_soa_sp, point_field_sum_soa_sp, point_potential_sum_soa_sp
   use bem_coulomb_fmm_types, only: fmm_plan_type, fmm_state_type, fmm_tree_type
   use bem_coulomb_fmm_basis, only: build_axis_powers
   use bem_coulomb_fmm_periodic, only: wrap_periodic2_point, use_periodic2_cached_kneq0
   use bem_coulomb_fmm_tree_utils, only: octant_index
-  use bem_periodic_zero_mode_eval, only: eval_periodic_zero_mode, zero_mode_trace_plus
-  use bem_periodic_shell_mean, only: eval_periodic_shell_mean
+  use bem_periodic_zero_mode_eval, only: eval_periodic_zero_mode_field, eval_periodic_zero_mode_potential, zero_mode_trace_plus
+  use bem_periodic_shell_mean, only: eval_periodic_shell_mean_slope, eval_periodic_shell_mean_value
   implicit none
   private
 
@@ -89,13 +89,15 @@ contains
   !! @param[inout] state 評価に使う FMM state。
   !! @param[in] r 評価点位置 `(x,y,z)` [m]。
   !! @param[out] e 電場ベクトル `(x,y,z)` [V/m]。
-  subroutine core_eval_point_impl(plan, state, r, e)
+  subroutine core_eval_point_impl(plan, state, r, e, skip_k0, leaf_hint)
     type(fmm_plan_type), intent(in) :: plan
     type(fmm_state_type), intent(inout) :: state
     real(dp), intent(in) :: r(3)
     real(dp), intent(out) :: e(3)
+    logical, intent(in), optional :: skip_k0
+    integer(i32), intent(inout), optional :: leaf_hint
 
-    call core_eval_point_xyz_impl(plan, state, r(1), r(2), r(3), e(1), e(2), e(3))
+    call core_eval_point_xyz_impl(plan, state, r(1), r(2), r(3), e(1), e(2), e(3), skip_k0=skip_k0, leaf_hint=leaf_hint)
   end subroutine core_eval_point_impl
 
   !> 複数の評価点で電位を計算する。
@@ -164,32 +166,29 @@ contains
   !! @param[inout] state 評価に使う FMM state。
   !! @param[in] r 評価点位置 `(x,y,z)` [m]。
   !! @param[out] phi 電位 [V]（`k_coulomb` は含まない）。
-  subroutine core_eval_potential_point_impl(plan, state, r, phi)
+  subroutine core_eval_potential_point_impl(plan, state, r, phi, skip_k0, leaf_hint)
     type(fmm_plan_type), intent(in) :: plan
     type(fmm_state_type), intent(inout) :: state
     real(dp), intent(in) :: r(3)
     real(dp), intent(out) :: phi
+    logical, intent(in), optional :: skip_k0
+    integer(i32), intent(inout), optional :: leaf_hint
 
-    call core_eval_potential_point_xyz_impl(plan, state, r(1), r(2), r(3), phi)
+    call core_eval_potential_point_xyz_impl(plan, state, r(1), r(2), r(3), phi, skip_k0=skip_k0, leaf_hint=leaf_hint)
   end subroutine core_eval_potential_point_impl
 
   !> 1 点評価の本体処理を行う。
-  !! @param[in] plan 構築済みの FMM 計画。
-  !! @param[inout] state 評価に使う FMM state。
-  !! @param[in] rx 評価点 x 座標 [m]。
-  !! @param[in] ry 評価点 y 座標 [m]。
-  !! @param[in] rz 評価点 z 座標 [m]。
-  !! @param[out] ex 電場 x 成分 [V/m]。
-  !! @param[out] ey 電場 y 成分 [V/m]。
-  !! @param[out] ez 電場 z 成分 [V/m]。
-  subroutine core_eval_point_xyz_impl(plan, state, rx, ry, rz, ex, ey, ez)
+  subroutine core_eval_point_xyz_impl(plan, state, rx, ry, rz, ex, ey, ez, skip_k0, leaf_hint)
     type(fmm_plan_type), intent(in) :: plan
     type(fmm_state_type), intent(inout) :: state
     real(dp), intent(in) :: rx, ry, rz
     real(dp), intent(out) :: ex, ey, ez
+    logical, intent(in), optional :: skip_k0
+    integer(i32), intent(inout), optional :: leaf_hint
     integer(i32) :: leaf_node, leaf_slot
     integer(i32) :: axes(2)
     real(dp) :: rt(3), soft2, leaf_center(3)
+    logical :: skip_k0_val, hint_hit
 
     ex = 0.0d0
     ey = 0.0d0
@@ -199,7 +198,24 @@ contains
     rt = [rx, ry, rz]
     if (plan%options%use_periodic2) call wrap_periodic2_point(plan, rt)
     soft2 = plan%options%softening*plan%options%softening
-    call locate_target_leaf(plan, rt, leaf_node, leaf_center)
+    hint_hit = .false.
+    if (present(leaf_hint) .and. plan%target_tree_ready) then
+      if (leaf_hint > 0_i32 .and. leaf_hint <= plan%target_tree%nnode) then
+        if (plan%target_tree%child_count(leaf_hint) <= 0_i32) then
+          leaf_center = plan%target_tree%node_center(:, leaf_hint)
+          if (abs(rt(1) - leaf_center(1)) <= plan%target_tree%node_half_size(1, leaf_hint) .and. &
+              abs(rt(2) - leaf_center(2)) <= plan%target_tree%node_half_size(2, leaf_hint) .and. &
+              abs(rt(3) - leaf_center(3)) <= plan%target_tree%node_half_size(3, leaf_hint)) then
+            leaf_node = leaf_hint
+            hint_hit = .true.
+          end if
+        end if
+      end if
+    end if
+    if (.not. hint_hit) then
+      call locate_target_leaf(plan, rt, leaf_node, leaf_center)
+      if (present(leaf_hint)) leaf_hint = leaf_node
+    end if
     leaf_slot = 0_i32
     if (leaf_node > 0_i32) leaf_slot = plan%leaf_slot_of_node(leaf_node)
     if (leaf_slot <= 0_i32) then
@@ -207,22 +223,31 @@ contains
       return
     end if
 
-    call accumulate_leaf_local_expansion(plan, state, leaf_node, leaf_center, rt, ex, ey, ez)
-    call accumulate_anchor_local_expansion(plan, state, rt, ex, ey, ez)
+    call accumulate_leaf_local_expansion(plan, state, leaf_node, leaf_slot, leaf_center, rt, ex, ey, ez)
+    if (plan%periodic_operator%ready) then
+      if (plan%leaf_anchor(leaf_slot) == 0_i32) then
+        call accumulate_anchor_local_expansion(plan, state, rt, ex, ey, ez)
+      end if
+    end if
     axes = active_periodic_axes(plan)
     call accumulate_near_direct_field(plan, state, leaf_slot, rt, soft2, axes, ex, ey, ez)
-    call subtract_cached_periodic_k0_field(plan, state, rt, ex, ey, ez)
+    skip_k0_val = .false.
+    if (present(skip_k0)) skip_k0_val = skip_k0
+    call subtract_cached_periodic_k0_field(plan, state, rt, skip_k0_val, ex, ey, ez)
   end subroutine core_eval_point_xyz_impl
 
   !> 1 点評価の電位本体処理を行う。
-  subroutine core_eval_potential_point_xyz_impl(plan, state, rx, ry, rz, phi)
+  subroutine core_eval_potential_point_xyz_impl(plan, state, rx, ry, rz, phi, skip_k0, leaf_hint)
     type(fmm_plan_type), intent(in) :: plan
     type(fmm_state_type), intent(inout) :: state
     real(dp), intent(in) :: rx, ry, rz
     real(dp), intent(out) :: phi
+    logical, intent(in), optional :: skip_k0
+    integer(i32), intent(inout), optional :: leaf_hint
     integer(i32) :: leaf_node, leaf_slot
     integer(i32) :: axes(2)
     real(dp) :: rt(3), soft2, leaf_center(3)
+    logical :: skip_k0_val, hint_hit
 
     phi = 0.0d0
     if (.not. plan%built .or. .not. state%ready) return
@@ -230,7 +255,24 @@ contains
     rt = [rx, ry, rz]
     if (plan%options%use_periodic2) call wrap_periodic2_point(plan, rt)
     soft2 = plan%options%softening*plan%options%softening
-    call locate_target_leaf(plan, rt, leaf_node, leaf_center)
+    hint_hit = .false.
+    if (present(leaf_hint) .and. plan%target_tree_ready) then
+      if (leaf_hint > 0_i32 .and. leaf_hint <= plan%target_tree%nnode) then
+        if (plan%target_tree%child_count(leaf_hint) <= 0_i32) then
+          leaf_center = plan%target_tree%node_center(:, leaf_hint)
+          if (abs(rt(1) - leaf_center(1)) <= plan%target_tree%node_half_size(1, leaf_hint) .and. &
+              abs(rt(2) - leaf_center(2)) <= plan%target_tree%node_half_size(2, leaf_hint) .and. &
+              abs(rt(3) - leaf_center(3)) <= plan%target_tree%node_half_size(3, leaf_hint)) then
+            leaf_node = leaf_hint
+            hint_hit = .true.
+          end if
+        end if
+      end if
+    end if
+    if (.not. hint_hit) then
+      call locate_target_leaf(plan, rt, leaf_node, leaf_center)
+      if (present(leaf_hint)) leaf_hint = leaf_node
+    end if
     leaf_slot = 0_i32
     if (leaf_node > 0_i32) leaf_slot = plan%leaf_slot_of_node(leaf_node)
     if (leaf_slot <= 0_i32) then
@@ -238,54 +280,64 @@ contains
       return
     end if
 
-    call accumulate_leaf_local_potential_expansion(plan, state, leaf_node, leaf_center, rt, phi)
-    call accumulate_anchor_local_potential_expansion(plan, state, rt, phi)
+    call accumulate_leaf_local_potential_expansion(plan, state, leaf_node, leaf_slot, leaf_center, rt, phi)
+    if (plan%periodic_operator%ready) then
+      if (plan%leaf_anchor(leaf_slot) == 0_i32) then
+        call accumulate_anchor_local_potential_expansion(plan, state, rt, phi)
+      end if
+    end if
     axes = active_periodic_axes(plan)
     call accumulate_near_direct_potential(plan, state, leaf_slot, rt, soft2, axes, phi)
-    call subtract_cached_periodic_k0_potential(plan, state, rt, phi)
+    skip_k0_val = .false.
+    if (present(skip_k0)) skip_k0_val = skip_k0
+    call subtract_cached_periodic_k0_potential(plan, state, rt, skip_k0_val, phi)
   end subroutine core_eval_potential_point_xyz_impl
 
-  subroutine subtract_cached_periodic_k0_field(plan, state, rt, ex, ey, ez)
+  subroutine subtract_cached_periodic_k0_field(plan, state, rt, skip_k0, ex, ey, ez)
     type(fmm_plan_type), intent(in) :: plan
     type(fmm_state_type), intent(in) :: state
     real(dp), intent(in) :: rt(3)
+    logical, intent(in) :: skip_k0
     real(dp), intent(inout) :: ex, ey, ez
-    real(dp) :: potential_dummy, field_si, field_raw(3), shell_value, shell_slope
+    real(dp) :: field_si, shell_slope, delta
+    integer(i32) :: fa
 
     if (.not. plan%periodic_k0_ready) return
-    call eval_periodic_zero_mode( &
-      plan%periodic_k0_plan, state%periodic_k0_state, rt(plan%periodic_k0_free_axis), &
-      zero_mode_trace_plus, potential_dummy, field_si &
-      )
-    ! 有限画像殻の面平均は、対称な平均場と滑らかな残り S の和。S の電場 -dS/dz も引く。
-    call eval_periodic_shell_mean( &
-      plan%periodic_shell_mean, state%periodic_shell_mean_state, rt(plan%periodic_k0_free_axis), &
-      shell_value, shell_slope &
-      )
-    field_raw = [ex, ey, ez]
-    field_raw(plan%periodic_k0_free_axis) = field_raw(plan%periodic_k0_free_axis) - field_si/k_coulomb + shell_slope
-    ex = field_raw(1)
-    ey = field_raw(2)
-    ez = field_raw(3)
+    fa = plan%periodic_k0_free_axis
+    call eval_periodic_shell_mean_slope(plan%periodic_shell_mean, state%periodic_shell_mean_state, rt(fa), shell_slope)
+    delta = shell_slope
+    if (.not. skip_k0) then
+      call eval_periodic_zero_mode_field( &
+        plan%periodic_k0_plan, state%periodic_k0_state, rt(fa), zero_mode_trace_plus, field_si &
+        )
+      delta = delta - field_si/k_coulomb
+    end if
+    if (fa == 3_i32) then
+      ez = ez + delta
+    else if (fa == 2_i32) then
+      ey = ey + delta
+    else
+      ex = ex + delta
+    end if
   end subroutine subtract_cached_periodic_k0_field
 
-  subroutine subtract_cached_periodic_k0_potential(plan, state, rt, phi)
+  subroutine subtract_cached_periodic_k0_potential(plan, state, rt, skip_k0, phi)
     type(fmm_plan_type), intent(in) :: plan
     type(fmm_state_type), intent(in) :: state
     real(dp), intent(in) :: rt(3)
+    logical, intent(in) :: skip_k0
     real(dp), intent(inout) :: phi
-    real(dp) :: potential_si, field_dummy, shell_value, shell_slope
+    real(dp) :: potential_si, shell_value
+    integer(i32) :: fa
 
     if (.not. plan%periodic_k0_ready) return
-    call eval_periodic_zero_mode( &
-      plan%periodic_k0_plan, state%periodic_k0_state, rt(plan%periodic_k0_free_axis), &
-      zero_mode_trace_plus, potential_si, field_dummy &
-      )
-    call eval_periodic_shell_mean( &
-      plan%periodic_shell_mean, state%periodic_shell_mean_state, rt(plan%periodic_k0_free_axis), &
-      shell_value, shell_slope &
-      )
-    phi = phi - potential_si/k_coulomb - shell_value
+    fa = plan%periodic_k0_free_axis
+    call eval_periodic_shell_mean_value(plan%periodic_shell_mean, state%periodic_shell_mean_state, rt(fa), shell_value)
+    phi = phi - shell_value
+    if (.not. skip_k0) then
+      call eval_periodic_zero_mode_potential(plan%periodic_k0_plan, state%periodic_k0_state, rt(fa), potential_si)
+      phi = phi - potential_si/k_coulomb
+    end if
   end subroutine subtract_cached_periodic_k0_potential
 
   subroutine apply_direct_fallback_field(plan, state, rt, soft2, ex, ey, ez)
@@ -314,11 +366,64 @@ contains
     call eval_direct_all_sources_potential_scalar(plan, state%src_q, rt(1), rt(2), rt(3), soft2, phi)
   end subroutine apply_direct_fallback_potential
 
-  subroutine accumulate_leaf_local_expansion(plan, state, leaf_node, leaf_center, rt, ex, ey, ez)
+  subroutine accumulate_leaf_local_expansion(plan, state, leaf_node, leaf_slot, leaf_center, rt, ex, ey, ez)
     type(fmm_plan_type), intent(in) :: plan
     type(fmm_state_type), intent(in) :: state
-    integer(i32), intent(in) :: leaf_node
+    integer(i32), intent(in) :: leaf_node, leaf_slot
     real(dp), intent(in) :: leaf_center(3), rt(3)
+    real(dp), intent(inout) :: ex, ey, ez
+    real(dp) :: x, y, z, x2, y2, z2, m(20)
+
+    if (state%leaf_local_active(leaf_slot) == 0_i32) return
+    if (plan%options%order == 4_i32 .and. allocated(state%leaf_e_coeff)) then
+      x = rt(1) - leaf_center(1); y = rt(2) - leaf_center(2); z = rt(3) - leaf_center(3)
+      x2 = x*x; y2 = y*y; z2 = z*z
+      m(1) = 1.0_dp
+      m(2) = z; m(3) = y; m(4) = x
+      m(5) = z2; m(6) = y*z; m(7) = y2; m(8) = x*z; m(9) = x*y; m(10) = x2
+      m(11) = z2*z; m(12) = y*z2; m(13) = y2*z; m(14) = y2*y
+      m(15) = x*z2; m(16) = x*m(6); m(17) = x*y2
+      m(18) = x2*z; m(19) = x2*y; m(20) = x2*x
+      ex = ex + dot_product(m, state%leaf_e_coeff(:, 1, leaf_slot))
+      ey = ey + dot_product(m, state%leaf_e_coeff(:, 2, leaf_slot))
+      ez = ez + dot_product(m, state%leaf_e_coeff(:, 3, leaf_slot))
+      return
+    end if
+    call accumulate_local_expansion_general(plan, state%local(:, leaf_node), leaf_center, rt, ex, ey, ez)
+  end subroutine accumulate_leaf_local_expansion
+
+  subroutine accumulate_leaf_local_potential_expansion(plan, state, leaf_node, leaf_slot, leaf_center, rt, phi)
+    type(fmm_plan_type), intent(in) :: plan
+    type(fmm_state_type), intent(in) :: state
+    integer(i32), intent(in) :: leaf_node, leaf_slot
+    real(dp), intent(in) :: leaf_center(3), rt(3)
+    real(dp), intent(inout) :: phi
+    real(dp) :: x, y, z, x2, y2, z2, m(35)
+
+    if (state%leaf_local_active(leaf_slot) == 0_i32) return
+    if (plan%options%order == 4_i32 .and. allocated(state%leaf_phi_coeff)) then
+      x = rt(1) - leaf_center(1); y = rt(2) - leaf_center(2); z = rt(3) - leaf_center(3)
+      x2 = x*x; y2 = y*y; z2 = z*z
+      m(1) = 1.0_dp
+      m(2) = z; m(3) = y; m(4) = x
+      m(5) = z2; m(6) = y*z; m(7) = y2; m(8) = x*z; m(9) = x*y; m(10) = x2
+      m(11) = z2*z; m(12) = y*z2; m(13) = y2*z; m(14) = y2*y
+      m(15) = x*z2; m(16) = x*m(6); m(17) = x*y2
+      m(18) = x2*z; m(19) = x2*y; m(20) = x2*x
+      m(21) = z2*z2; m(22) = y*m(11); m(23) = y2*z2; m(24) = m(14)*z; m(25) = y2*y2
+      m(26) = x*m(11); m(27) = x*m(12); m(28) = x*m(13); m(29) = x*m(14)
+      m(30) = x2*z2; m(31) = x2*m(6); m(32) = x2*y2
+      m(33) = m(20)*z; m(34) = m(20)*y; m(35) = x2*x2
+      phi = phi + dot_product(m, state%leaf_phi_coeff(:, leaf_slot))
+      return
+    end if
+    call accumulate_local_potential_general(plan, state%local(:, leaf_node), leaf_center, rt, phi)
+  end subroutine accumulate_leaf_local_potential_expansion
+
+  !> General-order fallback kept out of the hot order-4 routines so GCC does not heap-allocate xpow/ypow/zpow.
+  subroutine accumulate_local_expansion_general(plan, local_vec, center, rt, ex, ey, ez)
+    type(fmm_plan_type), intent(in) :: plan
+    real(dp), intent(in) :: local_vec(:), center(3), rt(3)
     real(dp), intent(inout) :: ex, ey, ez
     integer(i32) :: order, term_idx
     real(dp) :: dr(3), monomial
@@ -326,26 +431,21 @@ contains
     real(dp) :: zpow(0:max(0_i32, plan%options%order))
 
     order = active_local_expansion_order(plan)
-    if (order <= 0_i32) return
-    if (state%local_active(leaf_node) == 0_i32) return
-    if (plan%eval_term_count <= 0_i32) return
-
-    dr = rt - leaf_center
+    if (order <= 0_i32 .or. plan%eval_term_count <= 0_i32) return
+    dr = rt - center
     call build_axis_powers(dr, order, xpow, ypow, zpow)
     do term_idx = 1_i32, plan%eval_term_count
       monomial = xpow(plan%eval_exp(1, term_idx))*ypow(plan%eval_exp(2, term_idx)) &
                  *zpow(plan%eval_exp(3, term_idx))*plan%eval_inv_factorial(term_idx)
-      ex = ex - state%local(plan%eval_deriv_idx(1, term_idx), leaf_node)*monomial
-      ey = ey - state%local(plan%eval_deriv_idx(2, term_idx), leaf_node)*monomial
-      ez = ez - state%local(plan%eval_deriv_idx(3, term_idx), leaf_node)*monomial
+      ex = ex - local_vec(plan%eval_deriv_idx(1, term_idx))*monomial
+      ey = ey - local_vec(plan%eval_deriv_idx(2, term_idx))*monomial
+      ez = ez - local_vec(plan%eval_deriv_idx(3, term_idx))*monomial
     end do
-  end subroutine accumulate_leaf_local_expansion
+  end subroutine accumulate_local_expansion_general
 
-  subroutine accumulate_leaf_local_potential_expansion(plan, state, leaf_node, leaf_center, rt, phi)
+  subroutine accumulate_local_potential_general(plan, local_vec, center, rt, phi)
     type(fmm_plan_type), intent(in) :: plan
-    type(fmm_state_type), intent(in) :: state
-    integer(i32), intent(in) :: leaf_node
-    real(dp), intent(in) :: leaf_center(3), rt(3)
+    real(dp), intent(in) :: local_vec(:), center(3), rt(3)
     real(dp), intent(inout) :: phi
     integer(i32) :: order, alpha_idx
     real(dp) :: dr(3), monomial
@@ -353,16 +453,14 @@ contains
     real(dp) :: zpow(0:max(0_i32, plan%options%order))
 
     order = active_local_expansion_order(plan)
-    if (state%local_active(leaf_node) == 0_i32) return
-
-    dr = rt - leaf_center
+    dr = rt - center
     call build_axis_powers(dr, order, xpow, ypow, zpow)
     do alpha_idx = 1_i32, plan%ncoef
       monomial = xpow(plan%alpha(1, alpha_idx))*ypow(plan%alpha(2, alpha_idx)) &
                  *zpow(plan%alpha(3, alpha_idx))/plan%alpha_factorial(alpha_idx)
-      phi = phi + state%local(alpha_idx, leaf_node)*monomial
+      phi = phi + local_vec(alpha_idx)*monomial
     end do
-  end subroutine accumulate_leaf_local_potential_expansion
+  end subroutine accumulate_local_potential_general
 
   !> cached_kneq0 の遠方補正: 点を含む anchor 格子セルの番号と中心。box の外の点は端の anchor に寄せる。
   pure subroutine locate_periodic_anchor(plan, rt, anchor, center)
@@ -371,13 +469,12 @@ contains
     integer(i32), intent(out) :: anchor
     real(dp), intent(out) :: center(3)
     integer(i32) :: cells(3), index3(3)
-    real(dp) :: span(3)
 
     cells = plan%options%periodic_operator_anchor_cells
-    span = plan%options%target_box_max - plan%options%target_box_min
-    index3 = min(cells - 1_i32, max(0_i32, floor((rt - plan%options%target_box_min)/span*real(cells, dp), kind=i32)))
+    index3 = min(cells - 1_i32, max(0_i32, floor((rt - plan%options%target_box_min) &
+                                                 *plan%periodic_operator%anchor_inv_cell, kind=i32)))
     anchor = 1_i32 + index3(1) + cells(1)*(index3(2) + cells(2)*index3(3))
-    center = plan%options%target_box_min + (real(index3, dp) + 0.5_dp)*2.0_dp*plan%periodic_operator%anchor_half
+    center = plan%periodic_operator%anchor_center(:, anchor)
   end subroutine locate_periodic_anchor
 
   !> 遠方補正の anchor 局所展開の電場を加える。
@@ -386,27 +483,28 @@ contains
     type(fmm_state_type), intent(in) :: state
     real(dp), intent(in) :: rt(3)
     real(dp), intent(inout) :: ex, ey, ez
-    integer(i32) :: order, term_idx, anchor
-    real(dp) :: dr(3), monomial, center(3)
-    real(dp) :: xpow(0:max(0_i32, plan%options%order)), ypow(0:max(0_i32, plan%options%order))
-    real(dp) :: zpow(0:max(0_i32, plan%options%order))
+    integer(i32) :: anchor
+    real(dp) :: center(3), x, y, z, x2, y2, z2, m(20)
 
     if (.not. plan%periodic_operator%ready) return
     if (.not. allocated(state%anchor_local)) return
-    order = active_local_expansion_order(plan)
-    if (order <= 0_i32 .or. plan%eval_term_count <= 0_i32) return
     call locate_periodic_anchor(plan, rt, anchor, center)
     if (state%anchor_local_active(anchor) == 0_i32) return
-
-    dr = rt - center
-    call build_axis_powers(dr, order, xpow, ypow, zpow)
-    do term_idx = 1_i32, plan%eval_term_count
-      monomial = xpow(plan%eval_exp(1, term_idx))*ypow(plan%eval_exp(2, term_idx)) &
-                 *zpow(plan%eval_exp(3, term_idx))*plan%eval_inv_factorial(term_idx)
-      ex = ex - state%anchor_local(plan%eval_deriv_idx(1, term_idx), anchor)*monomial
-      ey = ey - state%anchor_local(plan%eval_deriv_idx(2, term_idx), anchor)*monomial
-      ez = ez - state%anchor_local(plan%eval_deriv_idx(3, term_idx), anchor)*monomial
-    end do
+    if (plan%options%order == 4_i32 .and. allocated(state%anchor_e_coeff)) then
+      x = rt(1) - center(1); y = rt(2) - center(2); z = rt(3) - center(3)
+      x2 = x*x; y2 = y*y; z2 = z*z
+      m(1) = 1.0_dp
+      m(2) = z; m(3) = y; m(4) = x
+      m(5) = z2; m(6) = y*z; m(7) = y2; m(8) = x*z; m(9) = x*y; m(10) = x2
+      m(11) = z2*z; m(12) = y*z2; m(13) = y2*z; m(14) = y2*y
+      m(15) = x*z2; m(16) = x*m(6); m(17) = x*y2
+      m(18) = x2*z; m(19) = x2*y; m(20) = x2*x
+      ex = ex + dot_product(m, state%anchor_e_coeff(:, 1, anchor))
+      ey = ey + dot_product(m, state%anchor_e_coeff(:, 2, anchor))
+      ez = ez + dot_product(m, state%anchor_e_coeff(:, 3, anchor))
+      return
+    end if
+    call accumulate_local_expansion_general(plan, state%anchor_local(:, anchor), center, rt, ex, ey, ez)
   end subroutine accumulate_anchor_local_expansion
 
   !> 遠方補正の anchor 局所展開の電位を加える。
@@ -415,24 +513,30 @@ contains
     type(fmm_state_type), intent(in) :: state
     real(dp), intent(in) :: rt(3)
     real(dp), intent(inout) :: phi
-    integer(i32) :: order, alpha_idx, anchor
-    real(dp) :: dr(3), monomial, center(3)
-    real(dp) :: xpow(0:max(0_i32, plan%options%order)), ypow(0:max(0_i32, plan%options%order))
-    real(dp) :: zpow(0:max(0_i32, plan%options%order))
+    integer(i32) :: anchor
+    real(dp) :: center(3), x, y, z, x2, y2, z2, m(35)
 
     if (.not. plan%periodic_operator%ready) return
     if (.not. allocated(state%anchor_local)) return
-    order = active_local_expansion_order(plan)
     call locate_periodic_anchor(plan, rt, anchor, center)
     if (state%anchor_local_active(anchor) == 0_i32) return
-
-    dr = rt - center
-    call build_axis_powers(dr, order, xpow, ypow, zpow)
-    do alpha_idx = 1_i32, plan%ncoef
-      monomial = xpow(plan%alpha(1, alpha_idx))*ypow(plan%alpha(2, alpha_idx)) &
-                 *zpow(plan%alpha(3, alpha_idx))/plan%alpha_factorial(alpha_idx)
-      phi = phi + state%anchor_local(alpha_idx, anchor)*monomial
-    end do
+    if (plan%options%order == 4_i32 .and. allocated(state%anchor_phi_coeff)) then
+      x = rt(1) - center(1); y = rt(2) - center(2); z = rt(3) - center(3)
+      x2 = x*x; y2 = y*y; z2 = z*z
+      m(1) = 1.0_dp
+      m(2) = z; m(3) = y; m(4) = x
+      m(5) = z2; m(6) = y*z; m(7) = y2; m(8) = x*z; m(9) = x*y; m(10) = x2
+      m(11) = z2*z; m(12) = y*z2; m(13) = y2*z; m(14) = y2*y
+      m(15) = x*z2; m(16) = x*m(6); m(17) = x*y2
+      m(18) = x2*z; m(19) = x2*y; m(20) = x2*x
+      m(21) = z2*z2; m(22) = y*m(11); m(23) = y2*z2; m(24) = m(14)*z; m(25) = y2*y2
+      m(26) = x*m(11); m(27) = x*m(12); m(28) = x*m(13); m(29) = x*m(14)
+      m(30) = x2*z2; m(31) = x2*m(6); m(32) = x2*y2
+      m(33) = m(20)*z; m(34) = m(20)*y; m(35) = x2*x2
+      phi = phi + dot_product(m, state%anchor_phi_coeff(:, anchor))
+      return
+    end if
+    call accumulate_local_potential_general(plan, state%anchor_local(:, anchor), center, rt, phi)
   end subroutine accumulate_anchor_local_potential_expansion
 
   pure function active_local_expansion_order(plan) result(order)
@@ -459,39 +563,61 @@ contains
     integer(i32), intent(in) :: axes(2)
     real(dp), intent(inout) :: ex, ey, ez
     integer(i32) :: near_pos, idx, axis1, axis2
-    integer(i32) :: near_source_begin, near_source_end
-    real(dp) :: shift1, shift2
+    integer(i32) :: near_source_begin, near_source_end, p0_begin, p0_end, pt_begin, pt_end
+    real(dp) :: shift1, shift2, target_local(3)
 
     if (leaf_slot <= 0_i32) return
+    if (state%near_leaf_active(leaf_slot) == 0_i32) return
+
+    if (plan%panel_source .and. plan%options%near_field_single) then
+      p0_begin = plan%near_panels_sp%p0_start(leaf_slot)
+      p0_end = plan%near_panels_sp%p0_start(leaf_slot + 1_i32) - 1_i32
+      pt_begin = plan%near_panels_sp%pt_start(leaf_slot)
+      pt_end = plan%near_panels_sp%pt_start(leaf_slot + 1_i32) - 1_i32
+      target_local = rt - plan%near_panels_sp%leaf_center(:, leaf_slot)
+      if (p0_end >= p0_begin) then
+        call panel_field_sum_soa_sp( &
+          p0_end - p0_begin + 1_i32, &
+          plan%near_panels_sp%vx1(p0_begin), plan%near_panels_sp%vy1(p0_begin), plan%near_panels_sp%vz1(p0_begin), &
+          plan%near_panels_sp%vx2(p0_begin), plan%near_panels_sp%vy2(p0_begin), plan%near_panels_sp%vz2(p0_begin), &
+          plan%near_panels_sp%vx3(p0_begin), plan%near_panels_sp%vy3(p0_begin), plan%near_panels_sp%vz3(p0_begin), &
+          plan%near_panels_sp%nx(p0_begin), plan%near_panels_sp%ny(p0_begin), plan%near_panels_sp%nz(p0_begin), &
+          plan%near_panels_sp%two_area(p0_begin), plan%near_panels_sp%plane_tol(p0_begin), &
+          plan%near_panels_sp%edge1(p0_begin), plan%near_panels_sp%edge2(p0_begin), plan%near_panels_sp%edge3(p0_begin), &
+          plan%near_panels_sp%ox1(p0_begin), plan%near_panels_sp%oy1(p0_begin), plan%near_panels_sp%oz1(p0_begin), &
+          plan%near_panels_sp%ox2(p0_begin), plan%near_panels_sp%oy2(p0_begin), plan%near_panels_sp%oz2(p0_begin), &
+          plan%near_panels_sp%ox3(p0_begin), plan%near_panels_sp%oy3(p0_begin), plan%near_panels_sp%oz3(p0_begin), &
+          state%near_p0_sigma(p0_begin), state%near_p0_scale, plan%near_panels_sp%p0_src_idx(p0_begin), &
+          state%src_q, plan%panel_geometry, axes, plan%near_panels_sp%p0_shift1(p0_begin), &
+          plan%near_panels_sp%p0_shift2(p0_begin), target_local, rt, ex, ey, ez &
+          )
+      end if
+      if (pt_end >= pt_begin) then
+        call point_field_sum_soa_sp( &
+          pt_end - pt_begin + 1_i32, plan%near_panels_sp%pt_x(pt_begin), plan%near_panels_sp%pt_y(pt_begin), &
+          plan%near_panels_sp%pt_z(pt_begin), state%near_pt_q(pt_begin), state%near_q_scale, target_local, ex, ey, ez &
+          )
+      end if
+      return
+    end if
     near_source_begin = plan%near_source_start(leaf_slot)
     near_source_end = plan%near_source_start(leaf_slot + 1_i32) - 1_i32
     if (near_source_end < near_source_begin) return
-
-    if (plan%panel_source .and. plan%options%near_field_single) then
-      call panel_field_sum_translated_sp( &
-        near_source_end - near_source_begin + 1_i32, &
-        plan%near_panels_sp%vx(1, near_source_begin), plan%near_panels_sp%vy(1, near_source_begin), &
-        plan%near_panels_sp%vz(1, near_source_begin), plan%near_panels_sp%nx(near_source_begin), &
-        plan%near_panels_sp%ny(near_source_begin), plan%near_panels_sp%nz(near_source_begin), &
-        plan%near_panels_sp%edge(1, near_source_begin), plan%near_panels_sp%ox(1, near_source_begin), &
-        plan%near_panels_sp%oy(1, near_source_begin), plan%near_panels_sp%oz(1, near_source_begin), &
-        plan%near_panels_sp%area(near_source_begin), &
-        plan%near_source_idx(near_source_begin), state%src_q, plan%panel_geometry, axes, &
-        plan%near_source_shift1(near_source_begin), plan%near_source_shift2(near_source_begin), &
-        rt - plan%near_panels_sp%leaf_center(:, leaf_slot), rt, ex, ey, ez &
-        )
-      return
-    end if
     if (plan%panel_source) then
-      call panel_field_sum_translated( &
+      call panel_field_sum_soa_dp( &
         near_source_end - near_source_begin + 1_i32, &
-        plan%near_panels%vx(1, near_source_begin), plan%near_panels%vy(1, near_source_begin), &
-        plan%near_panels%vz(1, near_source_begin), plan%near_panels%nx(near_source_begin), &
-        plan%near_panels%ny(near_source_begin), plan%near_panels%nz(near_source_begin), &
-        plan%near_panels%edge(1, near_source_begin), plan%near_panels%ox(1, near_source_begin), &
-        plan%near_panels%oy(1, near_source_begin), plan%near_panels%oz(1, near_source_begin), &
-        plan%near_panels%area(near_source_begin), &
-        plan%near_source_idx(near_source_begin), state%src_q, plan%panel_geometry, rt, ex, ey, ez &
+        plan%near_panels%vx1(near_source_begin), plan%near_panels%vy1(near_source_begin), plan%near_panels%vz1(near_source_begin), &
+        plan%near_panels%vx2(near_source_begin), plan%near_panels%vy2(near_source_begin), plan%near_panels%vz2(near_source_begin), &
+        plan%near_panels%vx3(near_source_begin), plan%near_panels%vy3(near_source_begin), plan%near_panels%vz3(near_source_begin), &
+        plan%near_panels%nx(near_source_begin), plan%near_panels%ny(near_source_begin), plan%near_panels%nz(near_source_begin), &
+        plan%near_panels%two_area(near_source_begin), plan%near_panels%plane_tol(near_source_begin), &
+        plan%near_panels%edge1(near_source_begin), plan%near_panels%edge2(near_source_begin), &
+        plan%near_panels%edge3(near_source_begin), &
+        plan%near_panels%ox1(near_source_begin), plan%near_panels%oy1(near_source_begin), plan%near_panels%oz1(near_source_begin), &
+        plan%near_panels%ox2(near_source_begin), plan%near_panels%oy2(near_source_begin), plan%near_panels%oz2(near_source_begin), &
+        plan%near_panels%ox3(near_source_begin), plan%near_panels%oy3(near_source_begin), plan%near_panels%oz3(near_source_begin), &
+        state%near_dp_sigma(near_source_begin), plan%near_source_idx(near_source_begin), state%src_q, plan%panel_geometry, &
+        rt, ex, ey, ez &
         )
       return
     end if
@@ -528,39 +654,61 @@ contains
     integer(i32), intent(in) :: axes(2)
     real(dp), intent(inout) :: phi
     integer(i32) :: near_pos, idx, axis1, axis2
-    integer(i32) :: near_source_begin, near_source_end
-    real(dp) :: shift1, shift2
+    integer(i32) :: near_source_begin, near_source_end, p0_begin, p0_end, pt_begin, pt_end
+    real(dp) :: shift1, shift2, target_local(3)
 
     if (leaf_slot <= 0_i32) return
+    if (state%near_leaf_active(leaf_slot) == 0_i32) return
+
+    if (plan%panel_source .and. plan%options%near_field_single) then
+      p0_begin = plan%near_panels_sp%p0_start(leaf_slot)
+      p0_end = plan%near_panels_sp%p0_start(leaf_slot + 1_i32) - 1_i32
+      pt_begin = plan%near_panels_sp%pt_start(leaf_slot)
+      pt_end = plan%near_panels_sp%pt_start(leaf_slot + 1_i32) - 1_i32
+      target_local = rt - plan%near_panels_sp%leaf_center(:, leaf_slot)
+      if (p0_end >= p0_begin) then
+        call panel_potential_sum_soa_sp( &
+          p0_end - p0_begin + 1_i32, &
+          plan%near_panels_sp%vx1(p0_begin), plan%near_panels_sp%vy1(p0_begin), plan%near_panels_sp%vz1(p0_begin), &
+          plan%near_panels_sp%vx2(p0_begin), plan%near_panels_sp%vy2(p0_begin), plan%near_panels_sp%vz2(p0_begin), &
+          plan%near_panels_sp%vx3(p0_begin), plan%near_panels_sp%vy3(p0_begin), plan%near_panels_sp%vz3(p0_begin), &
+          plan%near_panels_sp%nx(p0_begin), plan%near_panels_sp%ny(p0_begin), plan%near_panels_sp%nz(p0_begin), &
+          plan%near_panels_sp%two_area(p0_begin), plan%near_panels_sp%plane_tol(p0_begin), &
+          plan%near_panels_sp%edge1(p0_begin), plan%near_panels_sp%edge2(p0_begin), plan%near_panels_sp%edge3(p0_begin), &
+          plan%near_panels_sp%ox1(p0_begin), plan%near_panels_sp%oy1(p0_begin), plan%near_panels_sp%oz1(p0_begin), &
+          plan%near_panels_sp%ox2(p0_begin), plan%near_panels_sp%oy2(p0_begin), plan%near_panels_sp%oz2(p0_begin), &
+          plan%near_panels_sp%ox3(p0_begin), plan%near_panels_sp%oy3(p0_begin), plan%near_panels_sp%oz3(p0_begin), &
+          state%near_p0_sigma(p0_begin), state%near_p0_scale, plan%near_panels_sp%p0_src_idx(p0_begin), &
+          state%src_q, plan%panel_geometry, axes, plan%near_panels_sp%p0_shift1(p0_begin), &
+          plan%near_panels_sp%p0_shift2(p0_begin), target_local, rt, phi &
+          )
+      end if
+      if (pt_end >= pt_begin) then
+        call point_potential_sum_soa_sp( &
+          pt_end - pt_begin + 1_i32, plan%near_panels_sp%pt_x(pt_begin), plan%near_panels_sp%pt_y(pt_begin), &
+          plan%near_panels_sp%pt_z(pt_begin), state%near_pt_q(pt_begin), state%near_q_scale, target_local, phi &
+          )
+      end if
+      return
+    end if
     near_source_begin = plan%near_source_start(leaf_slot)
     near_source_end = plan%near_source_start(leaf_slot + 1_i32) - 1_i32
     if (near_source_end < near_source_begin) return
-
-    if (plan%panel_source .and. plan%options%near_field_single) then
-      call panel_potential_sum_translated_sp( &
-        near_source_end - near_source_begin + 1_i32, &
-        plan%near_panels_sp%vx(1, near_source_begin), plan%near_panels_sp%vy(1, near_source_begin), &
-        plan%near_panels_sp%vz(1, near_source_begin), plan%near_panels_sp%nx(near_source_begin), &
-        plan%near_panels_sp%ny(near_source_begin), plan%near_panels_sp%nz(near_source_begin), &
-        plan%near_panels_sp%edge(1, near_source_begin), plan%near_panels_sp%ox(1, near_source_begin), &
-        plan%near_panels_sp%oy(1, near_source_begin), plan%near_panels_sp%oz(1, near_source_begin), &
-        plan%near_panels_sp%area(near_source_begin), &
-        plan%near_source_idx(near_source_begin), state%src_q, plan%panel_geometry, axes, &
-        plan%near_source_shift1(near_source_begin), plan%near_source_shift2(near_source_begin), &
-        rt - plan%near_panels_sp%leaf_center(:, leaf_slot), rt, phi &
-        )
-      return
-    end if
     if (plan%panel_source) then
-      call panel_potential_sum_translated( &
+      call panel_potential_sum_soa_dp( &
         near_source_end - near_source_begin + 1_i32, &
-        plan%near_panels%vx(1, near_source_begin), plan%near_panels%vy(1, near_source_begin), &
-        plan%near_panels%vz(1, near_source_begin), plan%near_panels%nx(near_source_begin), &
-        plan%near_panels%ny(near_source_begin), plan%near_panels%nz(near_source_begin), &
-        plan%near_panels%edge(1, near_source_begin), plan%near_panels%ox(1, near_source_begin), &
-        plan%near_panels%oy(1, near_source_begin), plan%near_panels%oz(1, near_source_begin), &
-        plan%near_panels%area(near_source_begin), &
-        plan%near_source_idx(near_source_begin), state%src_q, plan%panel_geometry, rt, phi &
+        plan%near_panels%vx1(near_source_begin), plan%near_panels%vy1(near_source_begin), plan%near_panels%vz1(near_source_begin), &
+        plan%near_panels%vx2(near_source_begin), plan%near_panels%vy2(near_source_begin), plan%near_panels%vz2(near_source_begin), &
+        plan%near_panels%vx3(near_source_begin), plan%near_panels%vy3(near_source_begin), plan%near_panels%vz3(near_source_begin), &
+        plan%near_panels%nx(near_source_begin), plan%near_panels%ny(near_source_begin), plan%near_panels%nz(near_source_begin), &
+        plan%near_panels%two_area(near_source_begin), plan%near_panels%plane_tol(near_source_begin), &
+        plan%near_panels%edge1(near_source_begin), plan%near_panels%edge2(near_source_begin), &
+        plan%near_panels%edge3(near_source_begin), &
+        plan%near_panels%ox1(near_source_begin), plan%near_panels%oy1(near_source_begin), plan%near_panels%oz1(near_source_begin), &
+        plan%near_panels%ox2(near_source_begin), plan%near_panels%oy2(near_source_begin), plan%near_panels%oz2(near_source_begin), &
+        plan%near_panels%ox3(near_source_begin), plan%near_panels%oy3(near_source_begin), plan%near_panels%oz3(near_source_begin), &
+        state%near_dp_sigma(near_source_begin), plan%near_source_idx(near_source_begin), state%src_q, plan%panel_geometry, &
+        rt, phi &
         )
       return
     end if
@@ -931,15 +1079,18 @@ contains
     end if
 
     leaf_node = 1_i32
+    if (tree%complete_octants) then
+      do while (tree%child_count(leaf_node) > 0_i32)
+        oct = octant_index(r_eval(1), r_eval(2), r_eval(3), tree%node_center(:, leaf_node))
+        leaf_node = tree%child_by_octant(oct, leaf_node)
+      end do
+      leaf_center = tree%node_center(:, leaf_node)
+      return
+    end if
+
     do while (tree%child_count(leaf_node) > 0_i32)
       oct = octant_index(r_eval(1), r_eval(2), r_eval(3), tree%node_center(:, leaf_node))
-      child = 0_i32
-      do child_k = 1_i32, tree%child_count(leaf_node)
-        if (tree%child_octant(child_k, leaf_node) == oct) then
-          child = tree%child_idx(child_k, leaf_node)
-          exit
-        end if
-      end do
+      child = tree%child_by_octant(oct, leaf_node)
       if (child <= 0_i32) then
         child = tree%child_idx(1_i32, leaf_node)
         best_dist2 = huge(1.0d0)

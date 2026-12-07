@@ -52,7 +52,13 @@ load_modules_if_requested() {
 setup_generic_defaults() {
   : "${USE_MODULES:=0}"
   : "${FC:=gfortran}"
-  : "${FFLAGS:=-O3 -fopenmp}"
+  if [[ -z "${FFLAGS:-}" ]]; then
+    local fast_flags="-O3 -fopenmp -march=native -funroll-loops -fno-math-errno -fno-signed-zeros -fno-trapping-math -fassociative-math -freciprocal-math -ffp-contract=fast -fno-finite-math-only"
+    if printf 'end\n' | "${FC}" -mavx2 -mfma -mprefer-vector-width=256 -mno-avx256-split-unaligned-load -mno-avx256-split-unaligned-store -fsyntax-only -x f95 - >/dev/null 2>&1; then
+      fast_flags+=" -mavx2 -mfma -mprefer-vector-width=256 -mno-avx256-split-unaligned-load -mno-avx256-split-unaligned-store"
+    fi
+    FFLAGS="${fast_flags}"
+  fi
   : "${LDFLAGS:=}"
 }
 

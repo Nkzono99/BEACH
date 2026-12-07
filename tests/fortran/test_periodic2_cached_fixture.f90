@@ -42,6 +42,7 @@ contains
     sim_out%periodic%generation_tolerance = 1.0e-8_dp
     sim_out%box_events%retry_backend = 'upper_panel_fourier'
     sim_out%solver%normalization = 'si'
+    sim_out%solver%near_field_precision = 'double'
     sim_out%solver%tree_theta = 0.5_dp
     sim_out%solver%has_tree_theta = .true.
     sim_out%solver%tree_leaf_max = 8_i32

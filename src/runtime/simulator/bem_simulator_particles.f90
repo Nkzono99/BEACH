@@ -47,7 +47,8 @@ contains
   end procedure prepare_batch_state
 
   module procedure process_particle_batch
-  integer(i32) :: i, tid, nth, species_idx, slot, local_index, claimed_count, rank_next_slot, rank_end_slot
+  integer(i32) :: i, tid, nth, species_idx, slot, slot_end, local_index, claimed_count, rank_next_slot, rank_end_slot
+  integer(i32), parameter :: shared_thread_batch = 8_i32
   integer(i64) :: thread_step_counts(6, size(workspace%dq_thread, 2))
   integer(i64) :: pool_first, pool_chunk, rank_claimed_slots
   real(dp) :: h_min, claim_t0, claim_t1
@@ -134,7 +135,7 @@ contains
         !$omp shared(app,mesh,injection_layout,pcls_batch,workspace,pool_counter,pool_chunk,claimed_count) &
         !$omp shared(nth,actual_team_size,pool_claims,pool_claim_seconds,rank_next_slot,rank_end_slot,pool_exhausted) &
         !$omp shared(pool_full,pool_capacity,rank_claimed_slots) &
-        !$omp private(tid,slot,local_index,pool_first,claim_t0,claim_t1) &
+        !$omp private(tid,slot,slot_end,local_index,pool_first,claim_t0,claim_t1) &
         !$omp private(slot_x,slot_v,slot_w,slot_q,slot_m,slot_species,slot_element,slot_status,slot_bounce,slot_emitted)
         tid = 1_i32
 !$      tid = omp_get_thread_num() + 1
@@ -165,44 +166,53 @@ contains
           end if
           if (rank_next_slot > rank_end_slot) then
             slot = injection_layout%total_slots + 1_i32
+            slot_end = slot - 1_i32
           else
             slot = rank_next_slot
-            rank_next_slot = rank_next_slot + 1_i32
+            slot_end = min(rank_end_slot, rank_next_slot + shared_thread_batch - 1_i32)
+            rank_next_slot = slot_end + 1_i32
             ! The window owner serves the other ranks' claims whenever one of its threads passes here.
             call pool_counter%progress()
           end if
           !$omp end critical (beach_particle_pool_claim)
           if (slot > injection_layout%total_slots) exit claim_loop
-          call generate_batch_slot( &
-            app, injection_layout, slot, mesh, slot_x, slot_v, slot_w, slot_q, slot_m, slot_species, slot_element, &
-            slot_emitted, slot_status, slot_bounce &
-            )
-          if (slot_status /= collision_query_ok) then
-            call record_collision_failure(slot_status, slot, 0_i32, slot_x, slot_v)
-            cycle
-          end if
-          if (.not. slot_emitted) cycle
-          !$omp atomic capture
-          claimed_count = claimed_count + 1_i32
-          local_index = claimed_count
-          !$omp end atomic
-          pcls_batch%x(:, local_index) = slot_x
-          pcls_batch%v(:, local_index) = slot_v
-          pcls_batch%q(local_index) = slot_q
-          pcls_batch%m(local_index) = slot_m
-          pcls_batch%w(local_index) = slot_w
-          pcls_batch%species_id(local_index) = slot_species
-          pcls_batch%source_element(local_index) = slot_element
-          pcls_batch%alive(local_index) = .true.
-          workspace%rng_id(local_index) = int(slot, i64)
-          if (slot_element > 0_i32) then
-            if (app%particle_species(slot_species)%deposit_opposite_charge_on_emit) then
-              !$omp atomic update
-              workspace%photo_emission_dq(slot_element, slot_species) = &
-                workspace%photo_emission_dq(slot_element, slot_species) - slot_q*slot_w
+          do while (slot <= slot_end)
+            call generate_batch_slot( &
+              app, injection_layout, slot, mesh, slot_x, slot_v, slot_w, slot_q, slot_m, slot_species, slot_element, &
+              slot_emitted, slot_status, slot_bounce &
+              )
+            if (slot_status /= collision_query_ok) then
+              call record_collision_failure(slot_status, slot, 0_i32, slot_x, slot_v)
+              slot = slot + 1_i32
+              cycle
             end if
-          end if
-          call track_particle(local_index, tid)
+            if (.not. slot_emitted) then
+              slot = slot + 1_i32
+              cycle
+            end if
+            !$omp atomic capture
+            claimed_count = claimed_count + 1_i32
+            local_index = claimed_count
+            !$omp end atomic
+            pcls_batch%x(:, local_index) = slot_x
+            pcls_batch%v(:, local_index) = slot_v
+            pcls_batch%q(local_index) = slot_q
+            pcls_batch%m(local_index) = slot_m
+            pcls_batch%w(local_index) = slot_w
+            pcls_batch%species_id(local_index) = slot_species
+            pcls_batch%source_element(local_index) = slot_element
+            pcls_batch%alive(local_index) = .true.
+            workspace%rng_id(local_index) = int(slot, i64)
+            if (slot_element > 0_i32) then
+              if (app%particle_species(slot_species)%deposit_opposite_charge_on_emit) then
+                !$omp atomic update
+                workspace%photo_emission_dq(slot_element, slot_species) = &
+                  workspace%photo_emission_dq(slot_element, slot_species) - slot_q*slot_w
+              end if
+            end if
+            call track_particle(local_index, tid)
+            slot = slot + 1_i32
+          end do
         end do claim_loop
         !$omp end parallel
         if (.not. pool_full) exit
@@ -218,19 +228,28 @@ contains
       last_particle = claimed_count
     else
       !$omp parallel default(none) num_threads(nth) &
-      !$omp shared(pcls_batch,nth,actual_team_size,first_particle,last_particle) &
+      !$omp shared(pcls_batch,nth,actual_team_size,first_particle,last_particle,adaptive_nonzero_mode) &
       !$omp private(i,tid)
       tid = 1_i32
 !$    tid = omp_get_thread_num() + 1
       !$omp single
 !$    actual_team_size = int(omp_get_num_threads(), i32)
       !$omp end single
-      !$omp do schedule(runtime)
-      do i = first_particle, last_particle
-        if (.not. pcls_batch%alive(i)) cycle
-        call track_particle(i, tid)
-      end do
-      !$omp end do
+      if (adaptive_nonzero_mode) then
+        !$omp do schedule(static)
+        do i = first_particle, last_particle
+          if (.not. pcls_batch%alive(i)) cycle
+          call track_particle(i, tid)
+        end do
+        !$omp end do
+      else
+        !$omp do schedule(dynamic, 16)
+        do i = first_particle, last_particle
+          if (.not. pcls_batch%alive(i)) cycle
+          call track_particle(i, tid)
+        end do
+        !$omp end do
+      end if
       !$omp end parallel
     end if
     if (track_failure%status /= collision_query_ok) exit
@@ -246,30 +265,40 @@ contains
   !> 粒子 `i` を吸収・脱出・最大 step まで追跡する。OpenMP 並列領域から呼ぶので、状態は引数と局所変数だけに持つ。
   subroutine track_particle(i, tid)
     integer(i32), intent(in) :: i, tid
-    integer(i32) :: step, collision_status, species_idx, spectrum_row, sub_index, chunk_steps, growth_hold
-    integer(i64) :: rng_step, boundary_rng_counter(4)
+    integer(i32) :: step, collision_status, species_idx, spectrum_row, sub_index, chunk_steps, growth_hold, leaf_hint
+    integer(i64) :: rng_step, rng_id_p, boundary_rng_counter(4)
     real(dp) :: h, h_prev, remaining, field_ref(3), energy_floor
+    real(dp) :: q_p, m_p, w_p, qdep
     logical :: have_field_ref, particle_done, halved, depth_limited, grow_ok
-    real(dp) :: x0(3), v0(3), x1(3), v1(3), sampled_electric_field(3), qdep
+    real(dp) :: x0(3), v0(3), x1(3), v1(3), sampled_electric_field(3)
     type(hit_info) :: hit
     type(particle_step_result) :: step_result, retry_result
     type(particle_domain_config), pointer :: particle_sim
     type(external_boundary_contract_type), pointer :: particle_boundary_contract
     logical :: candidate_inside, used_event_resolver, retry_field_available
 
+    ! Keep particle state in thread-private registers across step_loop to eliminate inter-core false sharing on pcls_batch.
     species_idx = pcls_batch%species_id(i)
+    x0 = pcls_batch%x(:, i)
+    v0 = pcls_batch%v(:, i)
+    q_p = pcls_batch%q(i)
+    m_p = pcls_batch%m(i)
+    w_p = pcls_batch%w(i)
+    rng_id_p = workspace%rng_id(i)
+    qdep = q_p*w_p
     particle_sim => species_sim(species_idx)
     particle_boundary_contract => species_boundary_contract(species_idx)
     have_field_ref = .false.
     h_prev = app%sim%dt
     grow_ok = .false.
     growth_hold = 0_i32
+    leaf_hint = 0_i32
     energy_floor = 0.0_dp
     step = 1_i32
     step_loop: do while (step <= app%sim%max_step)
       if (adaptive_substeps .and. .not. have_field_ref) then
         ! The first reference field is the field where the particle starts its track.
-        call snapshot%eval_local_e(mesh, pcls_batch%x(:, i), field_ref)
+        call snapshot%eval_local_e(mesh, x0, field_ref, leaf_hint=leaf_hint)
         have_field_ref = .true.
       end if
       chunk_steps = 1_i32
@@ -286,23 +315,21 @@ contains
       particle_done = .false.
       ! Without adaptive sub-steps this loop runs once with h = dt.
       sub_loop: do while (remaining > 0.0_dp)
-        x0 = pcls_batch%x(:, i)
-        v0 = pcls_batch%v(:, i)
         h = remaining
         if (adaptive_substeps) h = min(remaining, 2.0_dp*h_prev)
-        if (step_growth) energy_floor = growth_energy_fraction*0.5_dp*pcls_batch%m(i)*sum(v0*v0)
+        if (step_growth) energy_floor = growth_energy_fraction*0.5_dp*m_p*sum(v0*v0)
         halve_loop: do
           call build_particle_step_candidate( &
             mesh, particle_sim, snapshot, bfield, x0, v0, &
-            pcls_batch%q(i), pcls_batch%m(i), h, x1, v1, sampled_electric_field &
+            q_p, m_p, h, x1, v1, sampled_electric_field, leaf_hint=leaf_hint &
             )
           if (.not. adaptive_substeps) exit halve_loop
           if (.not. all(ieee_is_finite(x1)) .or. .not. all(ieee_is_finite(v1))) exit halve_loop
           if (step_growth) then
-            if (.not. particle_substep_needs_halving(sampled_electric_field, field_ref, pcls_batch%q(i), x0, x1, &
+            if (.not. particle_substep_needs_halving(sampled_electric_field, field_ref, q_p, x0, x1, &
                                                      app%sim%substep%field_change_max, energy_floor)) exit halve_loop
           else
-            if (.not. particle_substep_needs_halving(sampled_electric_field, field_ref, pcls_batch%q(i), x0, x1, &
+            if (.not. particle_substep_needs_halving(sampled_electric_field, field_ref, q_p, x0, x1, &
                                                      app%sim%substep%field_change_max)) exit halve_loop
           end if
           if (0.5_dp*h < h_min) then
@@ -314,7 +341,7 @@ contains
         end do halve_loop
         rng_step = int(step, i64)
         if (adaptive_substeps) rng_step = int(step, i64)*65536_i64 + int(sub_index, i64)
-        boundary_rng_counter = [int(batch_idx, i64), int(rng_tag, i64), workspace%rng_id(i), rng_step]
+        boundary_rng_counter = [int(batch_idx, i64), int(rng_tag, i64), rng_id_p, rng_step]
         if (.not. all(ieee_is_finite(x1)) .or. .not. all(ieee_is_finite(v1))) then
           call record_collision_failure(particle_step_invalid_boundary, i, step, x0, v0)
           particle_done = .true.
@@ -327,7 +354,7 @@ contains
         if (collision_status /= collision_query_ok) then
           if (.not. candidate_inside) then
             call resolve_particle_boundary_candidate( &
-              mesh, particle_sim, snapshot, bfield, x0, v0, pcls_batch%q(i), pcls_batch%m(i), h, x1, v1, &
+              mesh, particle_sim, snapshot, bfield, x0, v0, q_p, m_p, h, x1, v1, &
               result=step_result, boundary_contract=particle_boundary_contract, &
               boundary_rng_counter=boundary_rng_counter, &
               sampled_electric_field=sampled_electric_field, &
@@ -341,7 +368,6 @@ contains
           end if
         else if (candidate_inside) then
           if (hit%has_hit) then
-            qdep = pcls_batch%q(i)*pcls_batch%w(i)
             workspace%dq_thread(hit%elem_idx, tid) = workspace%dq_thread(hit%elem_idx, tid) + qdep
             pcls_batch%alive(i) = .false.
             workspace%absorbed_flag(i) = .true.
@@ -350,11 +376,11 @@ contains
             particle_done = .true.
             exit sub_loop
           end if
-          pcls_batch%x(:, i) = x1
-          pcls_batch%v(:, i) = v1
+          x0 = x1
+          v0 = v1
         else
           call resolve_particle_boundary_candidate( &
-            mesh, particle_sim, snapshot, bfield, x0, v0, pcls_batch%q(i), pcls_batch%m(i), h, x1, v1, &
+            mesh, particle_sim, snapshot, bfield, x0, v0, q_p, m_p, h, x1, v1, &
             hit=hit, result=step_result, boundary_contract=particle_boundary_contract, &
             boundary_rng_counter=boundary_rng_counter, &
             sampled_electric_field=sampled_electric_field, &
@@ -366,7 +392,7 @@ contains
           if (step_result%status == particle_step_multiple_box_events .and. retry_upper_panel_fourier) then
             thread_step_counts(1, tid) = thread_step_counts(1, tid) + 1_i64
             call advance_particle_step_upper_panel_fourier( &
-              mesh, particle_sim, snapshot, bfield, x0, v0, pcls_batch%q(i), pcls_batch%m(i), h, &
+              mesh, particle_sim, snapshot, bfield, x0, v0, q_p, m_p, h, &
               retry_result, retry_field_available, boundary_contract=particle_boundary_contract, &
               boundary_rng_counter=boundary_rng_counter, &
               cell=cell &
@@ -389,16 +415,16 @@ contains
           end if
           workspace%matching_plane_moments_thread(1, species_idx, tid) = &
             workspace%matching_plane_moments_thread(1, species_idx, tid) + &
-            pcls_batch%w(i)*real(step_result%wall_outward_event_count, dp)
+            w_p*real(step_result%wall_outward_event_count, dp)
           workspace%matching_plane_moments_thread(2, species_idx, tid) = &
             workspace%matching_plane_moments_thread(2, species_idx, tid) + &
-            pcls_batch%w(i)*step_result%wall_outward_normal_kinetic_energy_j_sum
+            w_p*step_result%wall_outward_normal_kinetic_energy_j_sum
           workspace%matching_plane_moments_thread(3, species_idx, tid) = &
             workspace%matching_plane_moments_thread(3, species_idx, tid) + &
-            pcls_batch%w(i)*real(step_result%outer_barrier_return_count, dp)
+            w_p*real(step_result%outer_barrier_return_count, dp)
           workspace%matching_plane_moments_thread(4, species_idx, tid) = &
             workspace%matching_plane_moments_thread(4, species_idx, tid) + &
-            pcls_batch%w(i)*real(step_result%outer_barrier_escape_count, dp)
+            w_p*real(step_result%outer_barrier_escape_count, dp)
           if (step_result%wall_outward_event_count > 0) then
             ! A step rarely crosses outward twice; its crossings share the mean normal energy bin.
             spectrum_row = 4_i32 + outflow_spectrum_bin( &
@@ -406,10 +432,9 @@ contains
                            (real(step_result%wall_outward_event_count, dp)*qe))
             workspace%matching_plane_moments_thread(spectrum_row, species_idx, tid) = &
               workspace%matching_plane_moments_thread(spectrum_row, species_idx, tid) + &
-              pcls_batch%w(i)*real(step_result%wall_outward_event_count, dp)
+              w_p*real(step_result%wall_outward_event_count, dp)
           end if
           if (step_result%absorbed) then
-            qdep = pcls_batch%q(i)*pcls_batch%w(i)
             workspace%dq_thread(step_result%elem_idx, tid) = workspace%dq_thread(step_result%elem_idx, tid) + qdep
             pcls_batch%alive(i) = .false.
             workspace%absorbed_flag(i) = .true.
@@ -424,13 +449,13 @@ contains
             particle_done = .true.
             exit sub_loop
           end if
-          pcls_batch%x(:, i) = step_result%x
-          pcls_batch%v(:, i) = step_result%v
+          x0 = step_result%x
+          v0 = step_result%v
         end if
         if (step_growth) then
           if (halved) growth_hold = growth_hold_chunks
           grow_ok = .not. halved .and. .not. depth_limited .and. growth_hold == 0_i32 .and. &
-                    .not. particle_substep_needs_halving(sampled_electric_field, field_ref, pcls_batch%q(i), x0, x1, &
+                    .not. particle_substep_needs_halving(sampled_electric_field, field_ref, q_p, x0, x1, &
                                                          growth_change_max, energy_floor)
           if (h > app%sim%dt) thread_step_counts(6, tid) = thread_step_counts(6, tid) + 1_i64
         end if
@@ -449,6 +474,8 @@ contains
       if (.not. halved .and. growth_hold > 0_i32) growth_hold = growth_hold - 1_i32
       step = step + chunk_steps
     end do step_loop
+    pcls_batch%x(:, i) = x0
+    pcls_batch%v(:, i) = v0
   end subroutine track_particle
 
   subroutine emit_secondaries(parent, particle_step, thread, element, position, velocity)
