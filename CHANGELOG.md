@@ -5,12 +5,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [4.5.0] - 2026-12-07
+
 ### Added
+
+- `output.history.format = "binary"` で要素別の電荷と電位を固定長バイナリ履歴に保存できる。既定値は `"csv"`。
+  Python はバイナリと CSV を同じ `BatchHistory` API で読み込む。チェックポイントから再開するときは、後続の
+  レコードと書きかけの末尾を取り除く。別の形式に変更して再開する場合は別の `output.dir` を指定する。
 
 - `[output.checkpoint]` に `resume`（`"off"` / `"auto"`、既定 `"off"`）を追加した。`"auto"` では、起動時に `output.dir` の
   最終出力と定期 checkpoint の slot に完全な checkpoint があれば、`[run.restart]` より優先してそこから再開する。無ければ
   設定どおり `[run.restart]` の読み込み元から、または新規に始める。Slurm の requeue や再投入で同じ入力・同じ出力先の
   job が実行し直されたとき、新規実行が前の checkpoint を無効化して最初からやり直すのを防ぐ。
+
+### Changed
+
+- 周期 FMM の M2L、近接場、周期殻の面平均、上部真空の評価を高速化した。履歴用の場が最新なら、次のバッチで
+  再計算を省く。粒子追跡では衝突候補の絞り込みと、磁場がゼロのときの Boris 更新を高速化した。
+- `fields.solver.near_field_precision` の既定値を `"single"` に変更した。倍精度を使うには `"double"` を明示する。
+- カウンタ乱数生成器を PCG64 から Fortran 実装の SplitMix64 に変更した。同じ seed を指定しても、4.4 系とは乱数列が異なる。
 
 ## [4.4.0] - 2026-11-29
 
