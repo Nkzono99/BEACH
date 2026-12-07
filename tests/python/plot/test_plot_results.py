@@ -576,7 +576,7 @@ def test_animate_history_mesh_requires_charge_history(tmp_path: Path) -> None:
         history=RunHistory(charge=None),
     )
 
-    with pytest.raises(ValueError, match="charge_history.csv"):
+    with pytest.raises(ValueError, match="Charge history is not found or empty"):
         animate_history_mesh(result, tmp_path / "history.gif")
 
 
