@@ -5,6 +5,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [4.6.0] - 2026-12-08
+
 ### Added
 
 - `[particles.sun]`（`model = "diurnal"`）で、月の日周に沿って太陽方向を simulated time とともに動かせるようにした。
@@ -12,6 +14,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
   `sheath.photoelectrons.solar_elevation_deg` を置き換える。`zero_current` と `fixed_reservoir` の外部根は更新ごとに
   その時点の太陽（固定入射モデルでは遠方の電子とイオンの法線速度も）で解き直し、再開時は再開時刻の太陽で再構成する。実行区間で太陽高度が `min_elevation_deg` を下回るとき、または光線が x/y 周期面を
   越える回数が `particles.raycast.max_bounces` を超えるときは開始時に停止する。例は `examples/zero_current_diurnal.toml`。
+
+### Changed
+
+- sheath-model を v0.3.3 から v0.3.5 に上げた。外部根の結果が変わる修正を含む。
+  - `zero_current`：`C` の上流側の E² が負の帯が境界まで届く浅い根（φ0 ≈ 0）を受理しなくなった。B/C の接続点の近くで
+    この根が先に見つかると接合面の電場が非有限になって `C` が棄却され、反復が `B` に移っていた。日変化の朝の経路は
+    `C` → `A` になる。
+  - `fixed_reservoir`：面が谷のすぐ上にあるときの `C`、低い太陽高度・無ドリフトの `A` が求まるようになり、負の面では
+    現在の枝に続けて連続につながる枝（`A` と `C`）を試す（v0.3.4）。`finite_column` の谷を持つ解が、準中性の高さの
+    無い条件で実在しない高さまで伸びていたのを直した（v0.3.5）。
 
 ## [4.5.0] - 2026-12-07
 
