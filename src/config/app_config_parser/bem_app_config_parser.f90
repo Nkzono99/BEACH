@@ -17,7 +17,7 @@ module bem_app_config_parser
   use bem_string_utils, only: lower_ascii
   use bem_config_layout, only: normalize_config_layout
   use bem_config_toml, only: require_toml_success, get_toml_real, get_toml_int, get_toml_logical, &
-                             get_toml_string, get_toml_real_array, &
+                             get_toml_string, get_toml_string_array, get_toml_real_array, &
                              get_toml_real_scalar_or_array3, get_toml_particle_boundary_mode, &
                              get_toml_boundary_inflow_mode, stop_config_error
   use bem_injection_flux, only: compute_inflow_flux_from_drifting_maxwellian
@@ -33,6 +33,7 @@ module bem_app_config_parser
   private :: validate_field_config
   private :: validate_particle_species_config
   private :: validate_surface_current_model_config
+  private :: validate_sun_schedule_config
   private :: resolve_boundary_inflow_weight
   private :: resolve_photo_raycast_direction
   private :: stop_config_error
@@ -182,6 +183,16 @@ module bem_app_config_parser
       type(config_toml_table), intent(inout) :: table
     end subroutine apply_surface_current_model_toml_table
 
+    module subroutine apply_sun_toml_table(cfg, table)
+      type(app_config), intent(inout) :: cfg
+      type(config_toml_table), intent(inout) :: table
+    end subroutine apply_sun_toml_table
+
+    !> 太陽方向の時間変化の値域・種の役割・領域を検査し、種 index を解決する。
+    module subroutine validate_sun_schedule_config(cfg)
+      type(app_config), intent(inout) :: cfg
+    end subroutine validate_sun_schedule_config
+
     module subroutine validate_simulation_config(cfg)
       type(app_config), intent(inout) :: cfg
     end subroutine validate_simulation_config
@@ -311,6 +322,9 @@ contains
       case ('surface_current_model')
         if (.not. associated(section)) error stop 'TOML section [sheath] must be a table.'
         call apply_surface_current_model_toml_table(cfg, section)
+      case ('sun')
+        if (.not. associated(section)) error stop 'TOML section [particles.sun] must be a table.'
+        call apply_sun_toml_table(cfg, section)
       case ('particles')
         if (.not. associated(section)) error stop 'TOML section [particles] must be a table.'
         call apply_particles_toml_table(cfg, section, authoring)

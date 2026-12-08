@@ -2105,6 +2105,92 @@
                 }
               }
             },
+            "sun": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "model": {
+                  "type": "string",
+                  "enum": [
+                    "fixed",
+                    "diurnal"
+                  ],
+                  "default": "fixed"
+                },
+                "period_s": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "default": 2551442.9,
+                  "description": "Synodic period [s]."
+                },
+                "hour_angle_at_start_deg": {
+                  "type": "number",
+                  "default": 0.0,
+                  "description": "Hour angle at simulated time 0; negative is morning, 0 is noon."
+                },
+                "latitude_deg": {
+                  "type": "number",
+                  "minimum": -90,
+                  "maximum": 90,
+                  "default": 0.0
+                },
+                "declination_deg": {
+                  "type": "number",
+                  "minimum": -90,
+                  "maximum": 90,
+                  "default": 0.0
+                },
+                "min_elevation_deg": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "exclusiveMaximum": 90,
+                  "default": 1.0,
+                  "description": "Run start stops if the batches it will run reach a lower elevation."
+                },
+                "photo_species": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "description": "photo_raycast species (inject_face z_high) whose ray follows the sun."
+                },
+                "wind_species": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "description": "Species whose drift direction follows the sun at the configured speed."
+                },
+                "couple_sheath": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Also set sheath.photoelectrons.solar_elevation_deg each batch."
+                }
+              },
+              "allOf": [
+                {
+                  "if": {
+                    "required": [
+                      "model"
+                    ],
+                    "properties": {
+                      "model": {
+                        "const": "diurnal"
+                      }
+                    }
+                  },
+                  "else": {
+                    "propertyNames": {
+                      "const": "model"
+                    }
+                  }
+                }
+              ]
+            },
             "boundary": {
               "type": "object",
               "additionalProperties": false,
@@ -2160,7 +2246,7 @@
               "description": "List of particle species (at least one required)."
             }
           },
-          "description": "Boundary actions, reservoir, tracking, species and sampling."
+          "description": "Boundary actions, reservoir, tracking, species, sampling and the diurnal sun."
         },
         "run": {
           "type": "object",
@@ -4915,6 +5001,93 @@
       },
       "required": [
         "kind"
+      ]
+    },
+    "sun": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Lunar diurnal sun. Local frame x=east, y=north, z=up (outward normal of the z-high cell plane). With model=\"diurnal\" the hour angle advances with simulated time; photo_species rays become -s, wind_species drifts become -|v| s with the configured speed, and couple_sheath sets the outer sheath solar elevation, all at each batch midpoint. Configured rays, drifts and elevation remain references.",
+      "properties": {
+        "model": {
+          "type": "string",
+          "enum": [
+            "fixed",
+            "diurnal"
+          ],
+          "default": "fixed"
+        },
+        "period_s": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "default": 2551442.9,
+          "description": "Synodic period [s]."
+        },
+        "hour_angle_at_start_deg": {
+          "type": "number",
+          "default": 0.0,
+          "description": "Hour angle at simulated time 0; negative is morning, 0 is noon."
+        },
+        "latitude_deg": {
+          "type": "number",
+          "minimum": -90,
+          "maximum": 90,
+          "default": 0.0
+        },
+        "declination_deg": {
+          "type": "number",
+          "minimum": -90,
+          "maximum": 90,
+          "default": 0.0
+        },
+        "min_elevation_deg": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "exclusiveMaximum": 90,
+          "default": 1.0,
+          "description": "Run start stops if the batches it will run reach a lower elevation."
+        },
+        "photo_species": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "description": "photo_raycast species (inject_face z_high) whose ray follows the sun."
+        },
+        "wind_species": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "description": "Species whose drift direction follows the sun at the configured speed."
+        },
+        "couple_sheath": {
+          "type": "boolean",
+          "default": true,
+          "description": "Also set sheath.photoelectrons.solar_elevation_deg each batch."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "model"
+            ],
+            "properties": {
+              "model": {
+                "const": "diurnal"
+              }
+            }
+          },
+          "else": {
+            "propertyNames": {
+              "const": "model"
+            }
+          }
+        }
       ]
     }
   }

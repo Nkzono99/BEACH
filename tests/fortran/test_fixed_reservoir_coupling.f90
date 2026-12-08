@@ -9,7 +9,7 @@ program test_fixed_reservoir_coupling
   use bem_app_config, only: app_config, default_app_config, species_from_defaults, particle_inflow_reservoir
   use bem_irradiation_cell_contract, only: irradiation_cell_contract_type, resolve_irradiation_cell_contract
   use bem_surface_current_model, only: surface_current_model_result_type, evaluate_surface_current_model, &
-                                       fixed_reservoir_closure
+                                       fixed_reservoir_closure, solve_fixed_outflow_closure
   use bem_surface_closure_contract, only: surface_closure_contract_type
   use bem_zhao_outflow_refresh, only: zhao_outflow_refresh_type
   use bem_matching_plane_summary, only: write_matching_plane_summary, read_matching_plane_summary_key, &
@@ -30,7 +30,7 @@ program test_fixed_reservoir_coupling
   real(dp), parameter :: pe_temperature_ev = 2.2_dp
   character(len=*), parameter :: summary_path = 'test_fixed_reservoir_coupling_summary_tmp.txt'
 
-  call test_init(5)
+  call test_init(6)
 
   call test_begin('finite_column_monotone_root_closes_the_surface_budget')
   call check_finite_column_root(0.0_dp, 'B')
@@ -50,6 +50,10 @@ program test_fixed_reservoir_coupling
 
   call test_begin('outflow_refresh_survives_the_summary_checkpoint')
   call check_refresh_checkpoint_round_trip()
+  call test_end()
+
+  call test_begin('outflow_refresh_follows_the_diurnal_upstream')
+  call check_refresh_follows_the_sun()
   call test_end()
 
   call test_summary()
@@ -321,6 +325,77 @@ contains
     call assert_close_dp(restored_closure%top_field_v_m, closure%top_field_v_m, 1.0e-6_dp*abs(closure%top_field_v_m), &
                          'restart reproduces the top field')
   end subroutine check_refresh_checkpoint_round_trip
+
+  !> 日周の太陽では、太陽風の法線成分（遠方リザーバーの電子 drift とイオンの入口速度）が更新のたびに変わる。
+  !! 太陽を有効にした更新は今の設定のリザーバーで根を解き直し、同じ流出で直接解いた根と一致する。太陽のない
+  !! 更新は開始時のリザーバーのまま放出源だけを替えるので、別の根になる。
+  subroutine check_refresh_follows_the_sun()
+    type(app_config) :: app, noon
+    type(mesh_type) :: plate
+    type(sim_stats) :: fixed_receipts, sun_receipts
+    type(surface_closure_contract_type) :: fixed_closure, sun_closure
+    type(zhao_outflow_refresh_type) :: fixed_upstream, following
+    type(surface_current_model_result_type) :: direct
+    type(fixed_reservoir_matching_iteration) :: direct_outer
+    type(irradiation_cell_contract_type) :: cell
+    type(mpi_context) :: mpi
+    real(dp) :: moments(4 + outflow_spectrum_bins, 3, 1), emission_charge(3), closed(3), unclosed(3)
+    real(dp) :: edges(outflow_spectrum_bins + 1), spectrum(outflow_spectrum_bins), raw_out
+    integer(i32) :: status
+    character(len=512) :: message
+    integer :: k
+    logical :: refreshed, success
+
+    call configure_fixture(plate, app, 'finite_column', 1_i32)
+    fixed_receipts = sim_stats()
+    call fixed_upstream%initialize(app, plate, fixed_receipts%matching_plane, fixed_closure)
+    app%sun%model = 'diurnal'
+    sun_receipts = sim_stats()
+    call following%initialize(app, plate, sun_receipts%matching_plane, sun_closure)
+    call assert_close_dp(sun_receipts%matching_plane%phi_v, fixed_receipts%matching_plane%phi_v, 0.0_dp, &
+                         'the sun does not change the initial root at the same upstream')
+    call assert_true(trim(sun_receipts%matching_plane%outer_branch) == 'B', 'the initial root is B')
+    ! 太陽が高くなり、太陽風の法線成分（電子 drift とイオンの入口速度）が増えた設定。
+    noon = app
+    noon%particle_species(1)%drift_velocity(3) = -0.5_dp*inward_speed
+    noon%particle_species(2)%drift_velocity(3) = -1.5_dp*inward_speed
+    edges = outflow_spectrum_edges_ev()
+    do k = 1, outflow_spectrum_bins
+      spectrum(k) = exp(-edges(k)/2.0_dp) - exp(-edges(k + 1)/2.0_dp)
+    end do
+    moments = 0.0_dp
+    raw_out = 100.0_dp
+    moments(1, 3, 1) = raw_out
+    moments(2, 3, 1) = raw_out*2.0_dp*qe
+    moments(5:, 3, 1) = raw_out*spectrum
+    emission_charge = 0.0_dp
+    emission_charge(3) = 1.25_dp*raw_out*qe
+    closed = 0.0_dp
+    unclosed = 0.0_dp
+    call following%commit_batch(noon, plate, mpi, moments, emission_charge, closed, unclosed, 1_i32, &
+                                sun_receipts%matching_plane, sun_closure, refreshed)
+    call assert_true(refreshed, 'the refresh under the sun must find a root')
+    noon%sun%model = 'fixed'
+    call fixed_upstream%commit_batch(noon, plate, mpi, moments, emission_charge, closed, unclosed, 1_i32, &
+                                     fixed_receipts%matching_plane, fixed_closure, refreshed)
+    call assert_true(refreshed, 'the refresh without the sun must find a root')
+    call assert_close_dp(sun_receipts%matching_plane%photoelectron_outward_flux_m2_s, &
+                         fixed_receipts%matching_plane%photoelectron_outward_flux_m2_s, 0.0_dp, &
+                         'both refreshes see the same outflow')
+    ! 同じ流出を今のリザーバーで、前回の枝 B から直接解いた根。
+    call resolve_irradiation_cell_contract(noon, cell, status, message)
+    call solve_fixed_outflow_closure(noon, sun_receipts%matching_plane%photoelectron_outward_flux_m2_s, &
+                                     sun_receipts%matching_plane%photoelectron_mean_normal_energy_ev, 'B', direct, &
+                                     success, message, sun_receipts%matching_plane%photoelectron_spectrum_m2_s, cell, &
+                                     direct_outer)
+    call assert_true(success, 'direct solve with the current upstream')
+    call assert_true(trim(sun_receipts%matching_plane%outer_branch) == trim(direct%outer_branch), &
+                     'the refresh under the sun takes the branch of the current upstream')
+    call assert_close_dp(sun_receipts%matching_plane%phi_v, direct%phi0_v, 1.0e-12_dp*abs(direct%phi0_v), &
+                         'the refresh under the sun solves with the current upstream')
+    call assert_true(abs(fixed_receipts%matching_plane%phi_v - direct%phi0_v) > 1.0e-2_dp, &
+                     'without the sun the refresh keeps the initial upstream')
+  end subroutine check_refresh_follows_the_sun
 
   !> receipt を summary.txt の書式で書き、読み戻す。
   subroutine summary_round_trip(receipt, restored)

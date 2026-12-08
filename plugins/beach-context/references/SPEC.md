@@ -319,6 +319,8 @@ PE の emission と return は別 channel のまま扱い、net current を倍�
 未指定または`sheath.closure="none"`はtargetを生成せず、speciesに記述した手動targetを使います。初期実装の
 `sheath.closure="zero_current"`は、Zhao A/B/Cの平面・無衝突・非磁化シースについて零電流定常根をrun開始時に解きます。
 `outflow_refresh_batches=N>0`では、z-highで観測したPE流出を外部シースの放出源として、accepted batch $N$個ごとに根を解き直します。
+`particles.sun.model="diurnal"`では、各batch中点の時角から求めた太陽方向で光電子の光線、太陽風のdrift方向、外部シースの太陽高度を
+置き換えます。開始時の根（再開時の再構成を含む）は開始時刻の太陽で、更新ごとの根はその時点の太陽で、前回のbranchを先に試して解きます。
 根は外部ライブラリsheath-model（`fpm.toml`でcommit固定）で解き、プロファイル全域の$E^2\ge0$、中性で電場0の上流への接続、
 イオン流の通過を満たす根だけを採用します。成立する根がなければ起動時に停止し、外部根の更新では前回の根を保ちます。
 電子が内向きにdriftし反射電子を持つA/Cの根は、上流のごく近くで$E^2<0$になるため既定では採用しません。

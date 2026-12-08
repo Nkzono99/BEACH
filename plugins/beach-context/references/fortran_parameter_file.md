@@ -108,6 +108,7 @@ beach.toml
 │   ├── [particles.boundary]
 │   ├── [particles.reservoir]
 │   ├── [particles.secondary_emission]
+│   ├── [particles.sun]
 │   └── [[particles.species]]
 │       ├── [particles.species.distribution]
 │       ├── [particles.species.source]
@@ -154,6 +155,7 @@ beach.toml
 | `[particles.boundary]` | `[particles]` | 任意 | 非周期面の global 粒子作用 |
 | `[particles.reservoir]` | `[particles]` | 任意 | 外部 reservoir の流入障壁と基準電位 |
 | `[particles.secondary_emission]` | `[particles]` | 任意 | 二次電子放出の世代上限 |
+| `[particles.sun]` | `[particles]` | 任意 | 月の日周に沿った太陽方向（光線・太陽風 drift・外部シースの太陽高度） |
 | `[[particles.species]]` | `[particles]` | 1 件以上 | 粒子種の識別子・電荷・質量 |
 | `[particles.species.distribution]` | `[[particles.species]]` | 粒子分布の指定時 | 密度・温度・ドリフト |
 | `[particles.species.source]` | `[[particles.species]]` | 独立した粒子源の使用時 | 生成・表面放出方式と位置 |
@@ -555,6 +557,37 @@ z 軸方向の円柱です。
 | キー | 型 | 既定値 | 説明・条件 |
 |---|---|---:|---|
 | `max_generations` | int | `3` | `>=0`、一次粒子は世代 0。上限でさらに放出せず、放出するはずだった個数を記録 |
+
+#### `[particles.sun]`
+
+| キー | 型 | 既定値 | 説明・条件 |
+|---|---|---:|---|
+| `model` | string | `"fixed"` | `fixed`（設定の光線・drift・太陽高度をそのまま使う）/ `diurnal`。他のキーは `diurnal` でだけ指定できる |
+| `period_s` | float | `2551442.9` | 朔望周期 [s]。`>0` |
+| `hour_angle_at_start_deg` | float | `0.0` | simulated time 0 の時角 $h_0$ [deg]。負が午前、0 が南中 |
+| `latitude_deg` | float | `0.0` | 緯度 $\phi$ [deg]。$[-90, 90]$ |
+| `declination_deg` | float | `0.0` | 太陽の赤緯 $\delta$ [deg]。$[-90, 90]$ |
+| `min_elevation_deg` | float | `1.0` | この実行で進める batch の間に太陽高度がこれを下回るなら、開始時に停止する。$0<$ 値 $<90$ |
+| `photo_species` | array of string | `[]` | 光線を $-\hat s$ にする `photo_raycast` 種（`inject_face = "z_high"`） |
+| `wind_species` | array of string | `[]` | drift を $-|v|\,\hat s$ にする種。速さ $|v|$ は `drift_velocity_m_s` の大きさ（`>0`） |
+| `couple_sheath` | bool | `true` | `sheath.photoelectrons.solar_elevation_deg` も太陽高度に合わせる |
+
+局所系は x=東、y=北、z=上（照射セル上端面の外向き法線）で、`diurnal` は x/y 周期の有限 `[domain]` を要します。
+時角は $h(t)=h_0+360^\circ\,t/P$、太陽方向は
+$\hat s=(-\cos\delta\sin h,\ \cos\phi\sin\delta-\sin\phi\cos\delta\cos h,\ \sin\phi\sin\delta+\cos\phi\cos\delta\cos h)$、
+太陽高度は $\arcsin\hat s_z$ です。各 batch の中点時刻（`simulated_time + duration/2`）の太陽を使うので、checkpoint からの
+再開は同じ予定を続けます。`photo_species` と `wind_species` の少なくとも一方が必要です。例は `examples/zero_current_diurnal.toml` です。太陽風は太陽から来るとし、光行差は入れません。
+x/y 周期面の越境は光線の bounce に数えるので、低い太陽では box 高さ $H$ を下りるまでに約 $H/(L\tan\alpha)$ 回越えます。
+開始時に、この実行の区間で必要な越境回数が `particles.raycast.max_bounces` を超えるなら停止します。
+
+設定ファイルの光線・drift・太陽高度は参照値として通常どおり検査します。`emit_current_density_a_m2` は法線入射の値で、
+放出量は光線の向きから $\sin$(高度) に比例して変わります。reservoir の `target_macro_particles_per_batch` は設定の drift で
+重みを決めるので、法線束の変化はマクロ粒子数に出ます。`sheath.closure = "zero_current"`・`"fixed_reservoir"` との
+併用には `sheath.coupling.outflow_refresh_batches > 0` が必要で、外部根は更新のたびにその時点の太陽（太陽風の法線入口速度、
+固定入射モデルでは遠方の電子の法線 drift も、`couple_sheath` なら太陽高度）で前回の枝から解き直し、更新の間は前回の
+目標電流を使います。太陽風イオンを `wind_species` に入れると、
+外部根の超音速条件を `min_elevation_deg` での入口速度で確かめます。太陽の状態は外部根の更新ごと（更新しない run では
+`output.history.stride_batches` ごと）に標準出力へ `sun: batch=… t_s=… hour_angle_deg=… elevation_deg=…` の 1 行で出ます。
 
 ### `[[particles.species]]`
 

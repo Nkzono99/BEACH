@@ -89,6 +89,24 @@ contains
       reader_path = 'sim.raycast_max_bounce'
     case ('particles.secondary_emission.max_generations')
       reader_path = 'particles.secondary_emission_max_generations'
+    case ('particles.sun.model')
+      reader_path = 'sun.model'
+    case ('particles.sun.period_s')
+      reader_path = 'sun.period_s'
+    case ('particles.sun.hour_angle_at_start_deg')
+      reader_path = 'sun.hour_angle_at_start_deg'
+    case ('particles.sun.latitude_deg')
+      reader_path = 'sun.latitude_deg'
+    case ('particles.sun.declination_deg')
+      reader_path = 'sun.declination_deg'
+    case ('particles.sun.min_elevation_deg')
+      reader_path = 'sun.min_elevation_deg'
+    case ('particles.sun.photo_species')
+      reader_path = 'sun.photo_species'
+    case ('particles.sun.wind_species')
+      reader_path = 'sun.wind_species'
+    case ('particles.sun.couple_sheath')
+      reader_path = 'sun.couple_sheath'
     case ('fields.periodic.upper_fourier.switch_height')
       reader_path = 'periodic2.upper_fourier_switch_height'
     case ('fields.periodic.upper_fourier.mode_layers')
@@ -311,6 +329,8 @@ contains
     case ('particles.species.surface_interaction')
       known = .true.
     case ('particles.species.surface_interaction.secondary_emission')
+      known = .true.
+    case ('particles.sun')
       known = .true.
     case ('particles.tracking')
       known = .true.

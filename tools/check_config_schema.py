@@ -25,6 +25,7 @@ TABLES = (
     ("reservoir", "apply_reservoir_toml_table"),
     ("surfaceCurrentModel", "apply_surface_current_model_toml_table"),
     ("periodic2", "apply_periodic2_toml_table"),
+    ("sun", "apply_sun_toml_table"),
     ("particles", "apply_particles_toml_table"),
     ("species", "apply_particles_species_toml_table"),
     ("speciesParticleBoundary", "apply_species_boundary_toml_table"),
