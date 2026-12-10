@@ -40,7 +40,7 @@ def test_build_command() -> None:
     )
 
 
-def test_detect_status_and_summary(tmp_path: Path) -> None:
+def test_detect_status(tmp_path: Path) -> None:
     adapter = Adapter()
     run = _run_dir(tmp_path)
     assert adapter.detect_status(run) == "failed"  # work/ has content but no summary
@@ -52,9 +52,6 @@ def test_detect_status_and_summary(tmp_path: Path) -> None:
         "batches = 10\nmean = 1.5\n", encoding="utf-8"
     )
     assert adapter.detect_status(run) == "completed"
-    summary = adapter.summarize(run)
-    assert summary["batches"] == 10 and summary["mean"] == 1.5
-    assert (summary["batch"], summary["batch_count"]) == (10, 10)
     (run / "work" / "stderr.42.log").write_text(
         "forrtl: severe error\n", encoding="utf-8"
     )
@@ -344,3 +341,13 @@ def test_progress_counts_batches_from_the_resume_point(tmp_path: Path) -> None:
     assert (
         adapter.progress(run)["done"] == 104002
     )  # the manifest's job, not the newest file
+
+
+def test_a_continuation_changes_only_the_batch_count() -> None:
+    import fnmatch
+
+    keys = Adapter().continuation_keys()
+    assert keys == ["run.batch_count"]
+    assert not any(
+        fnmatch.fnmatchcase("sheath.photoelectrons.temperature_ev", k) for k in keys
+    )

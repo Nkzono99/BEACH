@@ -5,6 +5,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [4.6.1] - 2026-12-10
+
+### Added
+
+- runops の adapter に `continuation_keys()` を足した（runops 2.13 以降が使う）。`runo new --from RUN --continue` で
+  変えてよい param は `run.batch_count` だけで、他の key を変えた継続は runops が `origin.continue_extra` に記録する。
+  hubops の auto はこれで「同じ計算の続き」を見分ける。
+
+### Removed
+
+- runops の adapter から `summarize()` を外した。runops 2.9 で `runo summarize` と共に呼ばれなくなっていた。
+
 ## [4.6.0] - 2026-12-08
 
 ### Added

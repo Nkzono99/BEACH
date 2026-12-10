@@ -19,7 +19,8 @@ Run directory conventions (the job's working directory is the run directory):
   ``output.diagnostics.charge_rel_change_threshold`` ended it earlier
 * ``runo new --from RUN --continue``: ``work/restart`` links to the source run's
   output directory and ``[run.restart].from`` points at it; ``input/restart_source.txt``
-  records where the checkpoint came from
+  records where the checkpoint came from. A continuation changes only ``run.batch_count``
+  (``continuation_keys``, runops >= 2.13); runops records any other change
 
 Agent skills and references come from ``plugins/beach-context``; wheels ship
 them as the data package ``beach.agent_context``.
@@ -34,8 +35,6 @@ import shutil
 import sys
 from pathlib import Path
 from typing import Any
-
-from beach.io.summary import parse_summary_text
 
 INPUT = "input/beach.toml"
 OUTPUT = "work/latest"
@@ -238,18 +237,12 @@ class Adapter:
         )
         return [INPUT, RESTART_NOTE, RESTART_LINK]
 
-    def summarize(self, run_dir: Path) -> dict[str, Any]:
-        summary: dict[str, Any] = {"status": self.detect_status(run_dir)}
-        path = _summary_file(run_dir)
-        if path is not None:
-            values = parse_summary_text(
-                path.read_text(encoding="utf-8", errors="replace"), source=str(path)
-            )
-            summary.update({key: _number(value) for key, value in values.items()})
-        progress = _progress(run_dir)
-        if progress is not None:
-            summary["batch"], summary["batch_count"] = progress
-        return summary
+    def continuation_keys(self) -> list[str]:
+        """Params a continuation may change (runops >= 2.13): the cumulative batch count.
+
+        ``extend_inputs`` writes ``run.restart.from`` and ``output.enabled`` itself.
+        """
+        return ["run.batch_count"]
 
     def agent_context_dir(self) -> Path | None:
         return agent_context_path()
@@ -406,15 +399,6 @@ def _expand(schema: dict[str, Any], rules: list[Any]) -> list[dict[str, Any]]:
     return out
 
 
-def _number(value: str) -> Any:
-    for cast in (int, float):
-        try:
-            return cast(value)
-        except ValueError:
-            pass
-    return value
-
-
 def _job_id(run_dir: Path) -> str:
     if sys.version_info >= (3, 11):
         import tomllib
@@ -454,14 +438,6 @@ def _latest_stdout(run_dir: Path) -> Path | None:
         key=lambda p: p.stat().st_mtime,
     )
     return logs[-1] if logs else None
-
-
-def _progress(run_dir: Path) -> tuple[int, int] | None:
-    log = _latest_stdout(run_dir)
-    if log is None:
-        return None
-    matches = BATCH_RE.findall(_tail(log))
-    return (int(matches[-1][0]), int(matches[-1][1])) if matches else None
 
 
 def _head(path: Path, size: int = 16 * 1024) -> str:
