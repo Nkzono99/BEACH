@@ -348,4 +348,6 @@ def test_a_continuation_changes_only_the_batch_count() -> None:
 
     keys = Adapter().continuation_keys()
     assert keys == ["run.batch_count"]
-    assert not any(fnmatch.fnmatchcase("sheath.photoelectrons.temperature_ev", k) for k in keys)
+    assert not any(
+        fnmatch.fnmatchcase("sheath.photoelectrons.temperature_ev", k) for k in keys
+    )

@@ -36,7 +36,6 @@ import sys
 from pathlib import Path
 from typing import Any
 
-
 INPUT = "input/beach.toml"
 OUTPUT = "work/latest"
 RESTART_LINK = "work/restart"
