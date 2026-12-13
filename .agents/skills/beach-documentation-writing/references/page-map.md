@@ -21,10 +21,10 @@
 | ファイル | slug | 型 | 答える問い | 正本として持つもの |
 |---|---|---|---|---|
 | `guide/ConfigurationRecipes.md` | `configuration-recipes` | 手順 | 研究ケースを何の順で決めるか | 判断の順序、組み込み形状の選び方 |
-| `guide/Configuration.md` | `configuration` | 手順 | 設定ファイルを作り、検査するには | 7 グループの構成、`beachx config init/lint/validate/diff`、`beach --check-config` |
-| `guide/ParticleSourcesBoundaries.md` | `particle-sources-boundaries` | 手順 | 粒子をどこから入れるか | 粒子源の選び方（`volume_seed`、`plane_source`、境界流入、`photo_raycast`） |
-| `guide/ReservoirInjection.md` | `reservoir-injection` | 手順 | 外部プラズマの分布を境界から入れるには | 流入分布（Maxwell、速度 grid）、流入の写像（`source_vdf`、`infinity_barrier`） |
-| `guide/PeriodicPlasmaSurface.md` | `periodic-plasma-surface` | 手順 | 太陽風と光電子の中の周期表面で、上端をどう閉じるか | 4 方式（開放、閉じた光電子、スカラー障壁、外部シース）の選び方と設定の差分 |
+| `guide/Configuration.md` | `configuration` | 手順 | 設定ファイルを作り、検査するには | 7 グループの構成、`beachx config init/diff`、`beachx lint`、`beach --check-config` |
+| `guide/ParticleSourcesBoundaries.md` | `particle-sources-boundaries` | 手順 | 粒子をどこから入れるか | 粒子源の選び方（`volume_seed`、境界流入 `inflow`、`photo_raycast`） |
+| `guide/ReservoirInjection.md` | `reservoir-injection` | 手順 | 外部プラズマの分布を境界から入れるには | 流入分布（drift Maxwell）、流入の写像（`source_vdf`、`infinity_barrier`） |
+| `guide/PeriodicPlasmaSurface.md` | `periodic-plasma-surface` | 手順 | 太陽風と光電子の中の周期表面で、上端をどう閉じるか | 4 方式（開放、閉じた光電子、流入のスカラー補正、外部シース）の選び方と設定の差分 |
 | `guide/FieldSolvers.md` | `field-solvers` | 手順 | 場ソルバと場境界をどう選ぶか | ソルバと場境界の対応表 |
 | `guide/BatchDurationStability.md` | `batch-duration-stability` | 手順 | バッチ幅をどう決めるか | 固定幅の比較手順、適応進行の使い方 |
 | `guide/Execution.md` | `execution` | 手順 | 実行・並列化・再開するには | 実行コマンド、checkpoint からの再開手順 |
@@ -47,7 +47,7 @@
 | `models/SurfaceModels.md` | `surface-models` | モデル | 吸収した電荷を表面でどう保持するか | 絶縁体、浮遊導体 |
 | `models/PhotoelectronEmission.md` | `photoelectron-emission` | モデル | 光電子をどう放出し、その電荷をどう閉じるか | 光線追跡による放出、反作用電荷、`neutral_return`、`fixed_current` |
 | `models/SecondaryElectronEmission.md` | `secondary-electron-emission` | モデル | 吸収時に二次電子をどう放出・追跡するか | 収率、同一バッチの追跡、外部シースの暫定配分 |
-| `models/ParticleEscapeReturn.md` | `particle-escape-return` | モデル | box の面に達した粒子をどう扱うか | `open`（脱出）、`reflect`、`redistributed_reflect`、`potential_barrier` |
+| `models/ParticleEscapeReturn.md` | `particle-escape-return` | モデル | box の面に達した粒子をどう扱うか | `open`（脱出）、`reflect`、`redistributed_reflect`、外部シースの障壁 |
 | `models/ZhaoStationaryClosure.md` | `zhao-stationary-closure` | モデル | 外部シースの定常解を上端へどう接続するか | 零電流根、上端への写像、固定電流、外部根の更新、既知の制約 |
 | `models/ZhaoUpstreamBand.md` | `zhao-upstream-band` | モデル | 電子に drift を与えると A/C 根が棄却される理由と、場の下限を何にするか | 上流の帯の由来、電位分布の打ち切り、場の下限と幅の許容、現実の機構 |
 | `models/FixedReservoirClosure.md` | `fixed-reservoir-closure` | モデル | 遠方の電子分布を固定した外部シースを上端へどう接続するか | 固定入射モデルの閉じ方と枝、外向き電子の 3 区分と置き換えて戻す電子、計算時間、再開の枝 |
@@ -80,7 +80,7 @@
 | `developer/Workflow.md` | `workflow` | 開発 | 開発環境、変更ごとのテスト |
 | `developer/PhysicsReleaseVerification.md` | `physics-release-verification` | 開発 | 物理リリースの判定 |
 | `developer/FMMCore.md` | `fmm-core` | 内部実装 | FMM core の数式と内部 API |
-| `developer/FortranDependencyMap.md` | `fortran-dependency-map` | 開発 | 生成物（`make` で再生成。手で編集しない） |
+| `developer/FortranDependencyMap.md` | `fortran-dependency-map` | 開発 | 生成物（`make docs-fortran` で再生成。手で編集しない） |
 | `agent-user-guide.md` | `agent-user-guide` | 入口 | AI エージェント向けの入口（サイドバー非表示） |
 
 ## 変更から直すページを引く
@@ -105,5 +105,8 @@
 - plugin のコピー（バイト一致をテストで検査）:
   `plugins/beach-context/references/fortran_parameter_file.md` ← `docs/reference/Parameters.md`、
   `fortran_fmm_core.md` ← `docs/developer/FMMCore.md`、`agent-user-guide.md` ← `docs/agent-user-guide.md`、
-  `python_postprocess_api.md` ← `docs/reference/PythonPostprocessAPI.md`、`SPEC.md` ← `SPEC.md`。
+  `python_postprocess_api.md` ← `docs/reference/PythonPostprocessAPI.md`、`SPEC.md` ← `SPEC.md`、
+  `examples/*.toml` ← `examples/*.toml`（全ファイル）。
+- schema のコピー: `schemas/beach.schema.json` を直したら `make schema-sync` で `beach/config/schemas/` と
+  `plugins/beach-context/references/schemas/` へ写し、`make schema-check` で一致を確かめる。
 - `README.md`: 入口から外れたページへのリンク。

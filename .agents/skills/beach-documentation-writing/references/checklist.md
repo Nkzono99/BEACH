@@ -6,7 +6,7 @@
       `schemas/beach.output-manifest.json` と書き出し処理で確かめた。
 - [ ] 同じ説明が正本以外のページに残っていない（`grep` で主要な用語・キーを検索する）。
 - [ ] 設定例が grouped 7 グループ (`run/domain/mesh/particles/fields/sheath/output`) のキーだけで書かれている。
-- [ ] 削除済み・非推奨の入力への言及が、移行ページ以外にない。
+- [ ] 削除済み・非推奨の入力への言及が、CHANGELOG 以外にない。
 - [ ] 実行の完了、数値的な収束、物理的な妥当性を区別して書いた。
 
 ## 構成

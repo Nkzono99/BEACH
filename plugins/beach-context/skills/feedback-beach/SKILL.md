@@ -1,15 +1,7 @@
 ---
 name: feedback-beach
-description: Collect BEACH feedback and prepare GitHub issues for bugs, improvement requests, feature requests, documentation gaps, reproducible simulation problems, and confusing analysis workflows.
+description: Collect BEACH feedback and prepare GitHub issues for bugs, improvement requests, feature requests, documentation gaps, reproducible simulation problems, and confusing analysis workflows. Use when the user wants to give BEACH feedback, report a bug, request an improvement or feature, turn a failed run into an issue, or prepare a GitHub issue for BEACH (「BEACH のバグを報告したい」「issue にして」「改善要望を出したい」).
 ---
-
-Use this skill when a user wants to give BEACH feedback, report a bug, request an improvement or feature, turn a failed run into an issue, or prepare a GitHub issue for BEACH.
-
-## Response Language
-
-- Respond in the user's language. If the request mixes languages and includes Japanese, use Japanese.
-- Keep code identifiers, TOML keys, file paths, commands, labels, and GitHub fields unchanged.
-- If language is unclear, default to Japanese.
 
 ## Sources
 
@@ -17,7 +9,7 @@ Assume ordinary users may only have the pip-installed simulator and this plugin,
 
 - User-provided command, version, config snippet, log, output listing, expected behavior, and actual behavior.
 - Bundled references: `../../references/SPEC.md`, `../../references/README.md`, `../../references/fortran_parameter_file.md`, `../../references/config_workflow.md`, `../../references/python_postprocess_api.md`.
-- Bundled docs: `../../docs/known-failure-modes.md`, `../../docs/usage-workflows.md`, `../../docs/skills-guide.md`.
+- Bundled docs: `../../docs/known-failure-modes.md`, `../../docs/usage-workflows.md`.
 
 Use repo root docs only when the full checkout is available and you need to confirm current behavior.
 
@@ -34,7 +26,7 @@ Classify the issue before writing:
 
 Collect or ask for missing critical fields when possible:
 
-- BEACH version: `beachx --version` if available, package version, or git commit/tag.
+- BEACH version: `beach --version` if available, the package version (`python -m pip show beach-bem`), or git commit/tag.
 - Install method: `pip install beach-bem`, Git URL, editable source build, local binary.
 - Execution command: `beach ...`, `fpm run ...`, MPI/Slurm command if used.
 - Config type: direct `beach.toml` or generated snippet.

@@ -219,9 +219,10 @@ make test-config-contract
 KUDPC では test payload を実行する前に `hostname`、`module list`、利用可能なら `spartition` と `qgroup` を確認し、
 host role、active `Sys*` module、割当を確定します。
 
-login node（`camphor*`、`laurel*`、`cinnamon*`、`gardenia*`）では、編集、差分確認、短い log 読み取り、
-`make check`、job 投入・監視までに留めます。`make test*`、`pytest`、`fpm test`、MPI / OpenMP test、
-benchmark は直接実行しません。
+login node（`camphor*`、`laurel*`、`cinnamon*`、`gardenia*`）で直接実行するのは、編集、差分確認、短い log 読み取り、
+`make check`、job 投入・監視と、login node の軽量実行枠（camphor では 10 分・2 コア・4 GiB）に収まる処理です。
+Python の `pytest`（`tests/python/repo` は 20 秒ほど）はこの枠で実行できます。Fortran の build、`make test*`、`fpm test`、
+MPI / OpenMP test、benchmark は計算 node で実行します。
 
 - 短い開発 test は `tssrun` で計算 node の割当を取得して実行する。
 - tier test、MPI test、heavy / release gate は `sbatch` job 内の `srun` で実行する。

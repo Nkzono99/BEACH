@@ -1,15 +1,7 @@
 ---
 name: beach-output-analysis
-description: Guide BEACH output inspection using summary.txt, charges.csv, mesh files, history CSVs, performance profiles, beachx commands, and the Python Beach API.
+description: Guide BEACH output inspection using summary.txt, charges.csv, mesh files, history CSVs, performance profiles, beachx commands, and the Python Beach API. Use when the user asks how to read BEACH outputs, diagnose physical results, compare runs, or build analysis or visualization scripts (「BEACH の出力を見て」「結果を解析して」「可視化したい」「run を比べて」).
 ---
-
-Use this skill when a user asks how to read BEACH outputs, diagnose physical results, compare runs, or build analysis/visualization scripts.
-
-## Response Language
-
-- Respond in the user's language. If the request mixes languages and includes Japanese, use Japanese.
-- Keep code identifiers, CSV column names, file paths, commands, and Python symbols unchanged.
-- If language is unclear, default to Japanese.
 
 ## Context Sources
 
@@ -53,5 +45,3 @@ Use the response language and translate headings when appropriate:
 ### 例コマンド / Python 例
 ...
 ```
-
-Keep examples short and adapt them to the user's actual paths.

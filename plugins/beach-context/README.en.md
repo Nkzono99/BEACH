@@ -46,21 +46,18 @@ In this case too, install `BEACH Context` from `/plugins` after registering the 
 - `beach-run-diagnose`: Diagnose install, build, run, abnormal-exit, missing-output, and restart problems.
 - `beach-case-design`: Design BEACH configs and sweeps from a physical objective.
 - `beach-output-analysis`: Guide analysis of `outputs/latest`, CSV files, histories, Python APIs, and `beachx`.
-- `beach-simulator-guide`: Provide learning and usage guides for BEACH users.
-- `beach-method-summary`: Draft method descriptions for papers, presentations, and README-style docs.
+- `beach-simulator-guide`: Provide learning and usage guides for BEACH users, and draft method descriptions for papers, presentations, and README-style docs.
 - `feedback-beach`: Organize bug reports, improvement requests, feature requests, and documentation feedback into GitHub Issue drafts.
-
-See [docs/skills-guide.en.md](docs/skills-guide.en.md) for detailed skill selection guidance.
 
 ## Bundled References
 
 `references/` includes the following files so the plugin can support users without reading the full repository:
 
 - `README.md`, `SPEC.md`
-- `agent-user-guide.md`, `fortran_workflow.md`
+- `agent-user-guide.md`
 - `config_workflow.md`, `fortran_parameter_file.md`
 - `python_postprocess_api.md`
-- `fortran_fmm_core.md`, `batch_duration_stability.md`
+- `fortran_fmm_core.md`
 - `schemas/beach.schema.json`
 - `examples/beach.toml`, `examples/periodic2_basic.toml`
 
