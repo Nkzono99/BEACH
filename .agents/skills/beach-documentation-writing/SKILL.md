@@ -1,6 +1,6 @@
 ---
 name: beach-documentation-writing
-description: Write, restructure, or review BEACH documentation (docs/**/*.md, the LaTeX manuscript in docs/manuscript, README, docs-site/navigation.json, plugin reference copies). Use whenever a code change alters user-visible behavior, configuration keys, outputs, or physics models, or when a page has become long, duplicated, or hard to read.
+description: Write, restructure, or review BEACH documentation (docs/**/*.md, the LaTeX manuscript in docs/manuscript, README, docs-site/navigation.json, plugin reference copies). Use whenever a code change alters user-visible behavior, configuration keys, outputs, or physics models, or when a page has become long, duplicated, or hard to read (「ドキュメントを更新して」「docs を直して」「ページを整理して」「ドキュメントをレビューして」).
 ---
 
 # BEACH ドキュメントの書き方
@@ -17,7 +17,7 @@ BEACH のドキュメントは、機能を足すたびに段落を継ぎ足す�
    どのページにも収まらない内容なら、新しいページを作る前に page-map.md の構成を見直す。
 2. **正本の該当節を書き換える。** 末尾への追記ではなく、該当節を現在の挙動の説明に置き換える。
    - 経緯（以前はこうだった、何を削除した）は書かない。CHANGELOG へ。
-   - 設定例は新形式（7 グループ）のキーだけを使う。旧形式のキーは移行ページの対応表にだけ置く。
+   - 設定例は新形式（7 グループ）のキーだけを使う。旧形式のキーは CHANGELOG にだけ残す。
    - 他のページの内容を説明し直さない。必要なら 2 文以内で要約してリンクする。
 3. **ページの型に合わせる。** [references/page-types.md](references/page-types.md) の骨組みに沿う。
    手順のページに内部実装を、モデルのページに全キーの一覧を入れない。
