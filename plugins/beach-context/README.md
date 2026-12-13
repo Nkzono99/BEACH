@@ -46,21 +46,18 @@ codex plugin marketplace add /path/to/BEACH
 - `beach-run-diagnose`: install/build/実行失敗、異常終了、出力欠損、restart 問題の診断
 - `beach-case-design`: 物理意図から BEACH 設定、parameter sweep を設計
 - `beach-output-analysis`: `outputs/latest`、CSV、履歴、Python API、`beachx` による解析導線
-- `beach-simulator-guide`: 利用者向けの学習・運用ガイド
-- `beach-method-summary`: 論文・発表・README 用の手法説明
+- `beach-simulator-guide`: 利用者向けの学習・運用ガイドと、論文・発表・README 用の手法説明
 - `feedback-beach`: バグ報告、改善要望、追加機能要望、ドキュメント要望の整理と GitHub Issue 化
-
-各 skill の詳しい使い分けは [docs/skills-guide.md](docs/skills-guide.md) を参照してください。
 
 ## 同梱 reference
 
 `references/` には、plugin 単体でも利用者支援ができるように以下を同梱しています。
 
 - `README.md`, `SPEC.md`
-- `agent-user-guide.md`, `fortran_workflow.md`
+- `agent-user-guide.md`
 - `config_workflow.md`, `fortran_parameter_file.md`
 - `python_postprocess_api.md`
-- `fortran_fmm_core.md`, `batch_duration_stability.md`
+- `fortran_fmm_core.md`
 - `schemas/beach.schema.json`
 - `examples/beach.toml`, `examples/periodic2_basic.toml`
 

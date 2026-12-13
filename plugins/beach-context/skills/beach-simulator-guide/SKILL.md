@@ -1,13 +1,7 @@
 ---
 name: beach-simulator-guide
-description: Guide users through learning BEACH concepts, workflows, algorithms, configuration, outputs, and Python analysis using bundled SPEC, user guide, config docs, and API references. Use when the user asks to learn BEACH or wants a tutorial, study plan, conceptual explanation, or guided path through the simulator documentation (「BEACH の使い方を教えて」「何から読めばよいか」「仕組みを説明して」).
+description: Explain BEACH concepts, workflows, algorithms, configuration, outputs, and Python analysis from the bundled SPEC, user guide, config docs, and API references, and draft method descriptions for papers, reports, README, or presentations. Use when the user asks to learn BEACH, wants a tutorial, conceptual explanation, or path through the simulator documentation, or needs a summary of BEACH's numerical methods, assumptions, and model limitations (「BEACH の使い方を教えて」「何から読めばよいか」「仕組みを説明して」「BEACH の手法を説明して」「論文の手法の節を書いて」).
 ---
-
-## Response Language
-
-- Respond in the user's language. If the request mixes languages and includes Japanese, use Japanese.
-- Keep code identifiers, TOML keys, commands, file paths, and module names unchanged.
-- If language is unclear, default to Japanese.
 
 ## Source Map
 
@@ -20,29 +14,16 @@ Prefer bundled references because ordinary users may only have a pip install plu
 - `../../references/fortran_parameter_file.md`: final `beach.toml` keys, including periodic2, local reservoir,
   scalar barrier, closed-photoelectron, and Zhao outer-sheath closure settings.
 - `../../references/python_postprocess_api.md`: `Beach` facade and analysis functions.
-- `../../references/fortran_workflow.md`: developer/build workflow.
 - `../../references/fortran_fmm_core.md`: FMM core details.
 
-Use `../../docs/simulator-context.md`, `../../docs/usage-workflows.md`, and `../../docs/skills-guide.md` as compact guides. Use repo root docs only when the full checkout is available and may be newer.
+Use `../../docs/simulator-context.md` and `../../docs/usage-workflows.md` as compact guides. Use repo root docs only when the full checkout is available and may be newer.
 
-## Guide Modes
+## Model Scope
 
-Choose the mode that matches the user's goal:
-
-- New user: install, generate config, run example, inspect output.
-- Config user: direct `beach.toml`, schema, validation, high-level notation.
-- Physics learner: BEM charges, E-field, Boris pusher, collision, absorption, insulator accumulation.
-- Algorithm learner: direct/treecode/FMM field solvers, periodic2, collision acceleration, batch loop.
-- Analysis learner: CSV outputs, history, `beachx`, Python `Beach` facade.
-- Developer learner: Fortran source layout, fpm tests, Python package, docs/schema sync.
-
-## Teaching Workflow
-
-1. Identify the learner's level and immediate goal. If missing, assume a new user who wants to run and understand one example.
-2. Give a short map before details: what to read first, what each document answers, and what to skip for now.
-3. Explain one layer at a time: usage, config, algorithms, outputs, analysis.
-4. Tie concepts back to concrete files, commands, or TOML keys.
-5. Offer a small next exercise, such as running a case, running one batch, or plotting charge history.
+Take the model scope from `../../references/SPEC.md` §2: insulator accumulation is the default surface model, and
+floating conductors, secondary electron emission on absorption, photoemission, and the outer-sheath closures are
+implemented. Do not describe a model that section lists as not implemented (surface conduction or diffusion,
+dielectric polarization, reflection or general collision models) as available.
 
 Explain `zhao_stationary` and `fixed_reservoir` (`sheath.closure="zero_current"` /
 `"fixed_reservoir"`), optionally with `outflow_refresh_batches`, as the implemented
@@ -52,27 +33,5 @@ transport, which remain outside the BEACH runtime scope. Discuss removed models
 only as historical context when the user explicitly asks about an old configuration
 or output.
 
-## Output
-
-Use the response language. Prefer this structure for guided learning:
-
-```text
-## 学習ガイド
-
-### まず読むもの
-- ...
-
-### 全体像
-- ...
-
-### 次に見る仕組み
-- ...
-
-### 小さな演習
-1. ...
-
-### 参照
-- ...
-```
-
-For short conceptual questions, answer directly and include only the most relevant references.
+In text for a paper or report, distinguish documented behavior from inference, and do not claim validation beyond
+the documented examples or the evidence the user provides.

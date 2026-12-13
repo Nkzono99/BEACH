@@ -3,19 +3,13 @@ name: feedback-beach
 description: Collect BEACH feedback and prepare GitHub issues for bugs, improvement requests, feature requests, documentation gaps, reproducible simulation problems, and confusing analysis workflows. Use when the user wants to give BEACH feedback, report a bug, request an improvement or feature, turn a failed run into an issue, or prepare a GitHub issue for BEACH (「BEACH のバグを報告したい」「issue にして」「改善要望を出したい」).
 ---
 
-## Response Language
-
-- Respond in the user's language. If the request mixes languages and includes Japanese, use Japanese.
-- Keep code identifiers, TOML keys, file paths, commands, labels, and GitHub fields unchanged.
-- If language is unclear, default to Japanese.
-
 ## Sources
 
 Assume ordinary users may only have the pip-installed simulator and this plugin, not the full repo. Prefer:
 
 - User-provided command, version, config snippet, log, output listing, expected behavior, and actual behavior.
 - Bundled references: `../../references/SPEC.md`, `../../references/README.md`, `../../references/fortran_parameter_file.md`, `../../references/config_workflow.md`, `../../references/python_postprocess_api.md`.
-- Bundled docs: `../../docs/known-failure-modes.md`, `../../docs/usage-workflows.md`, `../../docs/skills-guide.md`.
+- Bundled docs: `../../docs/known-failure-modes.md`, `../../docs/usage-workflows.md`.
 
 Use repo root docs only when the full checkout is available and you need to confirm current behavior.
 

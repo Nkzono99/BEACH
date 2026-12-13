@@ -3,18 +3,12 @@ name: beach-run-diagnose
 description: Diagnose failed BEACH installs, builds, runs, abnormal termination, missing outputs, restart failures, config parser errors, and suspicious simulation statistics. Use when the user provides a failed command, build log, runtime log, output directory listing, Slurm result, stack trace, or abnormal BEACH result (「BEACH の実行が落ちた」「出力が無い」「再開できない」「結果がおかしい」).
 ---
 
-## Response Language
-
-- Respond in the user's language. If the request mixes languages and includes Japanese, use Japanese.
-- Keep code identifiers, TOML keys, file paths, commands, log excerpts, and module names unchanged.
-- If language is unclear, default to Japanese.
-
 ## Context Sources
 
 Prefer:
 
 - User command, log, config file, output listing, recent parameter changes, and installed version.
-- Bundled references: `../../references/SPEC.md`, `../../references/README.md`, `../../references/fortran_parameter_file.md`, `../../references/config_workflow.md`, `../../references/fortran_workflow.md`, `../../references/python_postprocess_api.md`.
+- Bundled references: `../../references/SPEC.md`, `../../references/README.md`, `../../references/fortran_parameter_file.md`, `../../references/config_workflow.md`, `../../references/python_postprocess_api.md`.
 - Bundled docs: `../../docs/known-failure-modes.md`, `../../docs/usage-workflows.md`, `../../docs/simulator-context.md`.
 - Repo root docs/source only when the full checkout is available and may be newer.
 
@@ -40,7 +34,6 @@ Prefer:
    - `output.final.mesh_potential = false` means no `mesh_potential.csv`.
    - Resume needs `summary.txt`, `charges.csv`, `checkpoint_complete.txt`, and the `macro_residuals.csv` / `charge_ledger.csv` that the checkpoint declares, read from `run.restart.from` or else `output.dir`. The mesh must match the checkpoint; the MPI rank count may differ. RNG state files (`rng_state*.txt`) are checked only for checkpoints written before schema v11.
 4. Propose the smallest confirmation command.
-5. If code changes are needed, scope them to the failing phase and avoid unrelated interfaces.
 
 ## Common Symptom Map
 
@@ -76,5 +69,3 @@ Use the response language and translate headings when appropriate:
 ### 追加で必要な情報
 - ...
 ```
-
-When a command was requested, include the important output lines in the answer because the user may not see tool output directly.

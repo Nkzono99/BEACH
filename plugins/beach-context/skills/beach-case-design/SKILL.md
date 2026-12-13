@@ -3,12 +3,6 @@ name: beach-case-design
 description: Design BEACH simulation configs, parameter edits, and sweeps from physical intent while mapping choices to beach.toml, mesh, species, solver, output, and workload controls. Use when the user asks which parameter controls a phenomenon, how to build a new BEACH setup, or how to plan a parameter sweep (「BEACH のどのパラメータを変えればよいか」「新しいケースを作りたい」「パラメータスイープを組みたい」).
 ---
 
-## Response Language
-
-- Respond in the user's language. If the request mixes languages and includes Japanese, use Japanese.
-- Keep code identifiers, TOML keys, commands, and file paths unchanged.
-- If language is unclear, default to Japanese.
-
 ## Source Order
 
 1. User's scientific objective, existing config, constraints, and target output.

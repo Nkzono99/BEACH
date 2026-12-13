@@ -3,19 +3,13 @@ name: beach-config-review
 description: Review BEACH beach.toml files for schema, parameter, physics, injection, boundary, mesh, output, and resume consistency. Use when the user asks to review, validate, sanity-check, or explain a BEACH config file (「beach.toml を確認して」「BEACH の設定をレビューして」「この設定で合っているか」).
 ---
 
-## Response Language
-
-- Respond in the user's language. If the request mixes languages and includes Japanese, use Japanese.
-- Keep code identifiers, TOML keys, file paths, commands, and schema names unchanged.
-- If language is unclear, default to Japanese.
-
 ## Context Sources
 
 Prefer sources in this order:
 
 1. User-provided `beach.toml` or generated snippet.
 2. Bundled references: `../../references/fortran_parameter_file.md`, `../../references/config_workflow.md`, `../../references/SPEC.md`, `../../references/schemas/beach.schema.json`, `../../references/examples/beach.toml`, `../../references/examples/periodic2_basic.toml`.
-3. Bundled docs: `../../docs/simulator-context.md`, `../../docs/known-failure-modes.md`, `../../docs/usage-workflows.md`, `../../docs/skills-guide.md`.
+3. Bundled docs: `../../docs/simulator-context.md`, `../../docs/known-failure-modes.md`, `../../docs/usage-workflows.md`.
 4. Repo primary docs/source only when the full checkout is available and may be newer.
 
 Do not invent defaults. If a value is not present and not documented in accessible sources, mark it unknown.
