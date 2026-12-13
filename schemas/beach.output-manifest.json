@@ -98,8 +98,8 @@
       "name": "rng_state.txt",
       "mpi_name": "rng_state_rankNNNNN.txt",
       "producer": "src/runtime/bem_restart_injection.f90",
-      "condition": "output.write_files=true; serial name or one file per MPI rank",
-      "restart_role": "required",
+      "condition": "output.write_files=true and checkpoint schema v10 or earlier (schema v11 does not write it); serial name or one file per MPI rank",
+      "restart_role": "schema v10 and earlier: presence is checked, content is not read; schema v11+: none",
       "consumer": "src/runtime/bem_restart_injection.f90"
     },
     {
