@@ -8,20 +8,10 @@ This repository provides **BEACH (BEM + Accumulated CHarge)**.
 - Main simulation engine: **Fortran** (`src/`, `app/`, managed by fpm)
 - Python layer: post-processing / visualization / workload utilities (`beach/`, `examples/`)
 
-Core batch loop (current Fortran implementation):
-1) compute E (and optional uniform B) from boundary-element charges
-2) advance particles with Boris pusher
-3) detect first collision against triangle elements
-4) deposit charge to hit element (insulator accumulation)
-5) commit charge deltas per batch and update stats/history
-
-v1.0 focuses on insulator accumulation. Do not add abstractions for conductor/resistive
-models until a current change actually implements them; preserve only minimal existing seams.
-
-`SPEC.md` §2 is the current list of what is supported, implemented, and not implemented. The one
-product configuration is the x/y-periodic irradiation cell; free-space direct/FMM with `volume_seed`
-is a reference configuration that stays built and tested but gets no new features
-(`docs/adr/0002-irradiation-cell-scope.md`).
+`SPEC.md` §4 is the batch procedure and §2 the list of what is supported, implemented, and not
+implemented. The one product configuration is the x/y-periodic irradiation cell; free-space
+direct/FMM with `volume_seed` is a reference configuration that stays built and tested but gets no
+new features (`docs/adr/0002-irradiation-cell-scope.md`).
 
 ## Repo layout
 - `src/`, `app/`: Fortran runtime and physics core
@@ -40,11 +30,6 @@ is a reference configuration that stays built and tested but gets no new feature
 ## How to run
 - Installed binary: `beach examples/beach.toml`
 - From the checkout: `make run CONFIG=examples/beach.toml` (release build through `build.sh`). Bare `make` is `make install`, which installs `beach` into `$PREFIX` (default `~/.local`).
-
-Python CLI examples:
-- `beachx inspect outputs/latest`
-- `beachx animate outputs/latest --quantity charge --save outputs/latest/charge_history.gif`
-- `beachx workload examples/beach.toml --threads 8`
 
 ## Tests / quality
 `docs/developer/Workflow.md` has the table from changed area to tests and the gates outside the tiers; `Makefile` decides tier membership and `fpm.toml` names the Fortran test targets.
@@ -73,23 +58,18 @@ Python CLI examples:
 - When bumping versions or preparing a release, update both `pyproject.toml` and `fpm.toml` together to keep Python and Fortran package versions in sync.
 - For core simulation behavior, treat Fortran implementation and docs (`SPEC.md`) as source of truth.
 - Keep algorithms correctness-first; gate performance features behind flags.
-- Add or update the smallest contract-level test needed when modifying field, collision,
-  boundary, injection, or resume logic. Do not mirror implementation details in tests.
 - Keep Python side lightweight; avoid heavy dependencies unless justified.
 
 ## Simplicity and compatibility
-- Solve the present requirement with the smallest coherent change. Inspect existing code and
-  dependencies before adding a helper, abstraction, configuration key, mode, fallback, or guard.
-- Do not implement hypothetical future requirements. A new extension point must have a current
-  caller or use case in the same change.
+- A new helper, abstraction, configuration key, mode, fallback, guard, or extension point must have
+  a current caller or use case in the same change. Do not build for hypothetical future requirements.
 - Preserve backward compatibility for released public APIs and documented persistent formats.
   Do not add compatibility paths for unreleased features or internal implementation details;
   update all callers and tests instead.
 - A compatibility alias, reader, or migration must name the public contract it protects and have
   a documented removal condition or support window. Do not silently keep two implementations.
-- Before finishing, review the diff line by line and remove unused branches, duplicate checks,
-  stale tests, and incidental refactors. Report every new user-facing parameter, hard runtime
-  stop, compatibility path, and dependency with its present justification.
+- Report every new user-facing parameter, hard runtime stop, compatibility path, and dependency
+  with its present justification.
 
 ## Runtime validation
 - Reserve hard runtime stops for invalid input detected at preflight, corrupt or unmappable
@@ -106,14 +86,15 @@ Python CLI examples:
 ## Test design
 - Test public contracts, physical invariants, conservation laws, and reproduced bugs using an
   oracle independent of the implementation under test.
-- Prefer real in-process collaborators over mocks when they are cheap. Do not assert private call
-  sequences or preserve obsolete behavior only because an old test encodes it.
-- Add one focused regression test at the lowest meaningful layer. Add an integration test only
-  when the failure crosses component boundaries, and remove tests together with removed behavior.
+- When modifying field, collision, boundary, injection, or resume logic, add or update the smallest
+  contract-level test: one focused regression test at the lowest meaningful layer, and an
+  integration test only when the failure crosses component boundaries.
+- Do not mirror implementation details or assert private call sequences. Remove tests together with
+  removed behavior; do not preserve obsolete behavior only because an old test encodes it.
 
 ## Simulator invariants (v1.0)
 - Interaction: absorption only (default).
-- Surface model: insulator accumulation only.
+- Surface model: insulator accumulation by default; `surface_model="conductor"` makes each `mesh_id` a floating conductor.
 - Batch execution: run for configured `sim.batch_count` batches, or stop earlier at the first accepted batch whose
   `rel_change` falls below a positive `output.diagnostics.charge_rel_change_threshold` (`sim.tol_rel`; 0 disables).
 - Per-particle advance limit: `sim.max_step`.

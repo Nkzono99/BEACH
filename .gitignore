@@ -245,9 +245,8 @@ test_*_tmp/
 .lint/
 
 ref/
-# Claude Code の agent 定義は共有し、agent memory と設定は各開発者の手元で管理する
-.claude/*
-!.claude/agents/
+# Claude Code の設定と agent memory は各開発者の手元で管理する
+.claude/
 
 _handoff/
 
