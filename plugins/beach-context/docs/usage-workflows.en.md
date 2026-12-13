@@ -52,7 +52,7 @@ For `inflow` and `photo_raycast`, `run.batch.duration_s` / `run.batch.duration_s
 ## Build the periodic2 far-correction cache in a separate job
 
 With `fields.periodic.backend="cached_kneq0"`, the first run for a new box, expansion order, or Ewald setting builds the far-correction operator during initialization.
-Depending on size this takes minutes to tens of minutes and consumes the time limit and the rank count of the production job (fixed on restart). Build the cache in a separate parallel job.
+Depending on size this takes minutes to tens of minutes and consumes the time limit of the production job. Build the cache in a separate parallel job.
 
 ```bash
 export BEACH_CACHE_DIR=/path/to/shared/beach-cache   # shared FS visible from compute nodes; same for all jobs

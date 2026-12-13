@@ -10,7 +10,7 @@ Core v1 behavior:
 - Treat the first segment-triangle intersection as the collision.
 - Absorb collided particles and deposit `charge_c * sampling.weight` onto the hit element.
 - Commit charge deltas, statistics, and histories once per batch.
-- The standard surface model is insulator accumulation. Conductor and resistive models are reserved extension points.
+- The default surface model is insulator accumulation. Floating conductors per `mesh_id` (`surface_model="conductor"`), secondary electron emission on absorption, and photoemission are also implemented. Surface conduction or diffusion, dielectric polarization, and reflection or general collision models are not implemented (`references/SPEC.md`, section 2).
 
 Configuration entry points:
 
@@ -28,7 +28,7 @@ Primary outputs:
 - `charge_history.csv`
 - `potential_history.csv`
 - `mesh_potential.csv`
-- `rng_state.txt`
+- `checkpoint_complete.txt`
 - `macro_residuals.csv`
 - `performance_profile.csv` when `BEACH_PROFILE=1`
 
@@ -40,8 +40,8 @@ Analysis entry points:
 
 Operational notes:
 
-- `run.batch_count` is the number of batches to run now.
+- `run.batch_count` is the number of batches of a fresh run; on resume it is the cumulative target.
 - `particles.tracking.max_steps_per_particle` is the per-particle step limit.
 - `output.diagnostics.charge_rel_change_threshold` is off by default (0); a positive value is an early-stop condition on `rel_change`.
-- `[run.restart]` reads `summary.txt`, `charges.csv`, and `rng_state.txt` from the same `output.dir`. MPI resume requires the same world size.
+- `[run.restart]` reads `summary.txt`, `charges.csv`, `checkpoint_complete.txt`, and the `macro_residuals.csv` / `charge_ledger.csv` it declares from `run.restart.from` (default: `output.dir`). The mesh must match the checkpoint. The MPI rank count may differ from the saved run.
 - `fields.boundary = "periodic2"` handles two periodic axes and requires care with FMM and box boundary settings.

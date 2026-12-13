@@ -1,9 +1,7 @@
 ---
 name: beach-simulator-guide
-description: Guide users through learning BEACH concepts, workflows, algorithms, configuration, outputs, and Python analysis using bundled SPEC, user guide, config docs, and API references.
+description: Guide users through learning BEACH concepts, workflows, algorithms, configuration, outputs, and Python analysis using bundled SPEC, user guide, config docs, and API references. Use when the user asks to learn BEACH or wants a tutorial, study plan, conceptual explanation, or guided path through the simulator documentation (「BEACH の使い方を教えて」「何から読めばよいか」「仕組みを説明して」).
 ---
-
-Use this skill when a user asks to learn BEACH, wants a tutorial, study plan, conceptual explanation, or guided path through the simulator documentation.
 
 ## Response Language
 
@@ -16,16 +14,14 @@ Use this skill when a user asks to learn BEACH, wants a tutorial, study plan, co
 Prefer bundled references because ordinary users may only have a pip install plus this plugin:
 
 - `../../references/README.md`: quick start, commands, Python examples.
-- `../../references/SPEC.md`: source-of-truth behavior, batch loop, physical models, outputs, resume.
+- `../../references/SPEC.md`: source-of-truth behavior, current simulator scope and runtime contracts, batch loop, physical models, outputs, resume.
 - `../../references/agent-user-guide.md`: user-oriented workflow.
-- `../../references/config_workflow.md`: `beachx config`, high-level notation, validate.
-- `../../references/fortran_parameter_file.md`: final `beach.toml` keys.
+- `../../references/config_workflow.md`: `beachx config init` / `diff`, `beachx lint`, schema directive.
+- `../../references/fortran_parameter_file.md`: final `beach.toml` keys, including periodic2, local reservoir,
+  scalar barrier, closed-photoelectron, and Zhao outer-sheath closure settings.
 - `../../references/python_postprocess_api.md`: `Beach` facade and analysis functions.
 - `../../references/fortran_workflow.md`: developer/build workflow.
 - `../../references/fortran_fmm_core.md`: FMM core details.
-- `../../references/SPEC.md`: current simulator scope and runtime contracts.
-- `../../references/fortran_parameter_file.md`: periodic2, local reservoir,
-  scalar barrier, closed-photoelectron, and Zhao outer-sheath closure settings.
 
 Use `../../docs/simulator-context.md`, `../../docs/usage-workflows.md`, and `../../docs/skills-guide.md` as compact guides. Use repo root docs only when the full checkout is available and may be newer.
 
@@ -50,7 +46,7 @@ Choose the mode that matches the user's goal:
 
 Explain `zhao_stationary` and `fixed_reservoir` (`sheath.closure="zero_current"` /
 `"fixed_reservoir"`), optionally with `outflow_refresh_batches`, as the implemented
-reduced outer-sheath closures. Distinguish it from
+reduced outer-sheath closures. Distinguish them from
 full-VDF, 1D PIC, time-dependent outer-sheath solvers, and external particle
 transport, which remain outside the BEACH runtime scope. Discuss removed models
 only as historical context when the user explicitly asks about an old configuration

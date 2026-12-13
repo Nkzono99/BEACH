@@ -52,7 +52,7 @@ beachx workload beach.toml --threads 8
 ## periodic2 の遠方演算子 cache を別 job で作る
 
 `fields.periodic.backend="cached_kneq0"` は、初めての box・展開次数・Ewald 設定の実行で、初期化中に遠方演算子を作ります。
-規模によっては数分〜数十分かかり、本番 job の時間枠と rank 数（再開時に固定）を消費します。cache は別 job で並列に作ります。
+規模によっては数分〜数十分かかり、本番 job の時間枠を消費します。cache は別 job で並列に作ります。
 
 ```bash
 export BEACH_CACHE_DIR=/path/to/shared/beach-cache   # 計算ノードから見える共有 FS。全 job で同じ場所

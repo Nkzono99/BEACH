@@ -1,9 +1,7 @@
 ---
 name: beach-config-review
-description: Review BEACH beach.toml files for schema, parameter, physics, injection, boundary, mesh, output, and resume consistency.
+description: Review BEACH beach.toml files for schema, parameter, physics, injection, boundary, mesh, output, and resume consistency. Use when the user asks to review, validate, sanity-check, or explain a BEACH config file (「beach.toml を確認して」「BEACH の設定をレビューして」「この設定で合っているか」).
 ---
-
-Use this skill when a user asks to review, validate, sanity-check, or explain a BEACH config file.
 
 ## Response Language
 
@@ -30,10 +28,10 @@ For workload questions, use schema/TOML inspection and `beachx workload <config>
 - Check schema directive style. Use `#:schema ...`, not `"$schema"` before the first section.
 - Reject legacy composition keys such as `schema_version`, `use_presets`, `override`, and `base_case`.
 - Check the seven public groups and required `[[particles.species]]` entries; apply each table’s feature conditions.
-- Check batch controls: `particles.tracking.dt_s`, `batch_count`, `run.batch.duration_s` vs `run.batch.duration_steps`, `particles.tracking.max_steps_per_particle`, and `output.diagnostics.charge_rel_change_threshold` expectations.
-- Check source modes:
+- Check batch controls: `particles.tracking.dt_s`, `run.batch_count`, `run.batch.duration_s` vs `run.batch.duration_steps`, `particles.tracking.max_steps_per_particle`, and `output.diagnostics.charge_rel_change_threshold` expectations.
+- Check particle sources:
   - `volume_seed`: total `sampling.volume_macro_particles_per_batch > 0`, no `sampling.target_macro_particles_per_batch`.
-  - `inflow`: density, temperature, nonperiodic open box faces, drift direction, and `run.batch.duration_s > 0`.
+  - boundary reservoir inflow (`[particles.species.inflow]`): density, temperature, nonperiodic open box faces, drift direction, and `run.batch.duration_s > 0`.
   - `photo_raycast`: rays/current settings, source face, hit expectations, and opposite-charge deposition setting.
 - Check mutually exclusive forms: `distribution.temperature_k` vs `distribution.temperature_ev`, `fields.external.electric_v_m` vs `fields.external.electric_magnitude_v_m` angle form.
 - Check box and boundary consistency, especially `fields.boundary = "periodic2"` with exactly two periodic axes.
@@ -69,4 +67,4 @@ Return a concise report in the response language. Translate headings when approp
 - ...
 ```
 
-Suggest concrete commands only when they fit the environment, for example `beachx lint beach.toml`, `Fortran parser`, `beachx workload beach.toml --threads 8`, or `beach examples/beach.toml`.
+Suggest concrete commands only when they fit the environment, for example `beachx lint beach.toml`, `beach --check-config beach.toml`, `beachx workload beach.toml --threads 8`, or `beach examples/beach.toml`.

@@ -1,9 +1,7 @@
 ---
 name: beach-case-design
-description: Design BEACH simulation configs, parameter edits, and sweeps from physical intent while mapping choices to beach.toml, mesh, species, solver, output, and workload controls.
+description: Design BEACH simulation configs, parameter edits, and sweeps from physical intent while mapping choices to beach.toml, mesh, species, solver, output, and workload controls. Use when the user asks which parameter controls a phenomenon, how to build a new BEACH setup, or how to plan a parameter sweep (「BEACH のどのパラメータを変えればよいか」「新しいケースを作りたい」「パラメータスイープを組みたい」).
 ---
-
-Use this skill when a user asks what parameter controls a phenomenon, how to build a new BEACH setup, or how to plan a parameter sweep.
 
 ## Response Language
 
@@ -24,16 +22,17 @@ Use this skill when a user asks what parameter controls a phenomenon, how to bui
 - Identify the physical objective: reservoir plasma, photoelectron emission, object charging, periodic slab, mobility, force/torque, or workload test.
 - Separate physical controls from numerical controls:
   - physical: species charge/mass, density, temperature, drift velocity, injection face, external `fields.external.electric_v_m`/`fields.external.magnetic_t`, mesh/object geometry, photo current.
-  - numerical: `particles.tracking.dt_s`, `run.batch.duration_s`, `batch_count`, `particles.tracking.max_steps_per_particle`, macro-particle target, solver mode, tree/FMM controls, history cadence.
+  - numerical: `particles.tracking.dt_s`, `run.batch.duration_s`, `run.batch_count`, `particles.tracking.max_steps_per_particle`, macro-particle target, solver mode, tree/FMM controls, history cadence.
 - Treat the P0 triangle panel as the fixed element source.
 - Preserve comparable diagnostics across sweep cases: output flags, history cadence, seed policy, mesh resolution, and solver settings.
 - For sweeps, vary one primary physical control at a time unless the user explicitly asks for coupled scaling.
 - Estimate cost risk before proposing large batch/mesh/history settings.
 - For `fields.periodic.backend="cached_kneq0"`, plan the far-correction cache as its own step: a short job with more MPI ranks than production runs `beach --prepare-periodic-cache beach.toml` for every distinct box/order/Ewald setting and every object set of a sweep (sequentially in one job), with `BEACH_CACHE_DIR` on a shared file system; production jobs depend on it (`--dependency=afterok`) and should report `periodic2_cache_hit=T`. Do not let many production jobs cold-build the same cache: they serialize on its lock.
-- Keep v1 scope clear: absorption and insulator accumulation are standard; conductor/resistive/secondary-emission models are extension points unless the repo now documents them.
-- Treat `sheath.closure="zero_current"` as the implemented reduced outer-sheath closure:
-  the Zhao zero-current root sets species currents and z-high barriers, and `outflow_refresh_batches>0`
-  re-solves the root from the observed PE outflow (a quasi-static weak coupling for periodic regolith cells).
+- Take the model scope from `../../references/SPEC.md` §2. Implemented: insulator accumulation (the default), floating conductors per `mesh_id` (`surface_model="conductor"`), absorption with optional secondary electron emission, and photoemission. Not implemented: surface conduction or diffusion, dielectric polarization, and reflection or general collision models. The supported product configuration is the x/y-periodic irradiation cell; free-space direct/FMM with `volume_seed` is a reference configuration, and other combinations are rejected by `beachx lint` and the Fortran preflight.
+- Treat `sheath.closure="zero_current"` (Zhao model) and `"fixed_reservoir"` (fixed incident-distribution model)
+  as the implemented reduced outer-sheath closures: the zero-current root of the outer 1-D sheath sets species
+  currents and z-high barriers, and `outflow_refresh_batches>0` re-solves the root from the observed PE and SEE
+  outflow (a quasi-static weak coupling for periodic regolith cells).
 - Keep full-VDF, 1D PIC, time-dependent outer-sheath solvers, and external particle
   transport outside the BEACH runtime scope. The removed matching-plane coupling is not available.
 - Use local reservoir inflow, scalar barriers, or closed PE as alternative boundary

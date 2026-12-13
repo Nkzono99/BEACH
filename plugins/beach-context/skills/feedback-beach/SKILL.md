@@ -1,9 +1,7 @@
 ---
 name: feedback-beach
-description: Collect BEACH feedback and prepare GitHub issues for bugs, improvement requests, feature requests, documentation gaps, reproducible simulation problems, and confusing analysis workflows.
+description: Collect BEACH feedback and prepare GitHub issues for bugs, improvement requests, feature requests, documentation gaps, reproducible simulation problems, and confusing analysis workflows. Use when the user wants to give BEACH feedback, report a bug, request an improvement or feature, turn a failed run into an issue, or prepare a GitHub issue for BEACH (「BEACH のバグを報告したい」「issue にして」「改善要望を出したい」).
 ---
-
-Use this skill when a user wants to give BEACH feedback, report a bug, request an improvement or feature, turn a failed run into an issue, or prepare a GitHub issue for BEACH.
 
 ## Response Language
 
@@ -34,7 +32,7 @@ Classify the issue before writing:
 
 Collect or ask for missing critical fields when possible:
 
-- BEACH version: `beachx --version` if available, package version, or git commit/tag.
+- BEACH version: `beach --version` if available, the package version (`python -m pip show beach-bem`), or git commit/tag.
 - Install method: `pip install beach-bem`, Git URL, editable source build, local binary.
 - Execution command: `beach ...`, `fpm run ...`, MPI/Slurm command if used.
 - Config type: direct `beach.toml` or generated snippet.

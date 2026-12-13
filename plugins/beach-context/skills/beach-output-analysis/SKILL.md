@@ -1,9 +1,7 @@
 ---
 name: beach-output-analysis
-description: Guide BEACH output inspection using summary.txt, charges.csv, mesh files, history CSVs, performance profiles, beachx commands, and the Python Beach API.
+description: Guide BEACH output inspection using summary.txt, charges.csv, mesh files, history CSVs, performance profiles, beachx commands, and the Python Beach API. Use when the user asks how to read BEACH outputs, diagnose physical results, compare runs, or build analysis or visualization scripts (「BEACH の出力を見て」「結果を解析して」「可視化したい」「run を比べて」).
 ---
-
-Use this skill when a user asks how to read BEACH outputs, diagnose physical results, compare runs, or build analysis/visualization scripts.
 
 ## Response Language
 

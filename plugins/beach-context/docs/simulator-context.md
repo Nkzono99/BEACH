@@ -10,7 +10,7 @@ BEACH は BEM による表面帯電とテスト粒子追跡を組み合わせた
 - 線分と三角形の最初の交差を衝突として扱う。
 - 衝突粒子は吸収され、`charge_c * sampling.weight` が hit element に堆積する。
 - batch ごとに電荷差分、統計、履歴を commit する。
-- surface model は insulator accumulation が標準。conductor/resistive model は予約・拡張点。
+- surface model は insulator accumulation が既定。`mesh_id` ごとの浮遊 conductor（`surface_model="conductor"`）、吸収時の二次電子放出、光電子放出も実装済み。表面導電・拡散、誘電体分極、反射を含む一般化衝突モデルは未実装（`references/SPEC.md` の 2 節）。
 
 設定入口:
 
@@ -28,7 +28,7 @@ BEACH は BEM による表面帯電とテスト粒子追跡を組み合わせた
 - `charge_history.csv`
 - `potential_history.csv`
 - `mesh_potential.csv`
-- `rng_state.txt`
+- `checkpoint_complete.txt`
 - `macro_residuals.csv`
 - `performance_profile.csv` (`BEACH_PROFILE=1`)
 
@@ -40,8 +40,8 @@ BEACH は BEM による表面帯電とテスト粒子追跡を組み合わせた
 
 実行上の注意:
 
-- `run.batch_count` は今回実行する batch 数。
+- `run.batch_count` は通常実行の batch 数。再開時は累積の到達数。
 - `particles.tracking.max_steps_per_particle` は粒子ごとの上限 step。
 - `output.diagnostics.charge_rel_change_threshold` は既定 0 で無効。正の値は `rel_change` に対する早期終了条件。
-- `[run.restart]` では同じ `output.dir` の `summary.txt`, `charges.csv`, `rng_state.txt` を使う。MPI では前回と同じ world size が必要。
+- `[run.restart]` では `run.restart.from`（未指定なら `output.dir`）の `summary.txt`, `charges.csv`, `checkpoint_complete.txt` と、それが宣言する `macro_residuals.csv`・`charge_ledger.csv` を使う。mesh は checkpoint と一致している必要がある。MPI の rank 数は保存時と違ってよい。
 - `fields.boundary = "periodic2"` は 2 軸周期境界を扱い、FMM と box boundary 設定の組み合わせに注意する。

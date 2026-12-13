@@ -20,8 +20,8 @@
 
 - A positive `output.diagnostics.charge_rel_change_threshold` stops the run before `run.batch_count`; check `charge_rel_change_threshold_reached` before treating a short run as failed.
 - Frequent history output, `output.history.potential`, large meshes, and many batches can create large CSV outputs.
-- `[run.restart]` needs compatible `summary.txt`, `charges.csv`, and RNG state files in the same output directory.
-- MPI resume requires the same world size as the previous run.
+- `[run.restart]` needs `summary.txt`, `charges.csv`, `checkpoint_complete.txt`, and the `macro_residuals.csv` / `charge_ledger.csv` that the checkpoint declares, in `run.restart.from` or else `output.dir`. A missing required file stops the run instead of starting a new one.
+- Resume stops when the mesh differs from the checkpoint. The MPI rank count may differ from the saved run. RNG state files (`rng_state*.txt`) are checked only for checkpoints written before schema v11.
 - A first `cached_kneq0` run that prints no batch line for a long time is building the far-correction operator or waiting on the cache lock (`operator-<fingerprint>.bin.lock`). Check `periodic2_cache_hit` / `periodic2_operator_build_count` in `summary.txt`, and run `beach --prepare-periodic-cache` in a separate job beforehand.
 - Missing `charge_history.csv` usually means `output.history.stride_batches <= 0`.
 - Missing `mesh_potential.csv` usually means `output.final.mesh_potential = false`.
