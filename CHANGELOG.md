@@ -5,6 +5,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [4.6.2] - 2026-12-13
+
+計算結果は 4.6.1 から変わらない（Fortran の source は変えていない）。
+
+### Changed
+
+- 配る skill（`plugins/beach-context/skills`）と同梱の docs を今の実装に合わせた。モデルの範囲（浮遊導体、二次電子放出、
+  光電子放出、外部シースの `fixed_reservoir`）、継続の条件（`checkpoint_complete.txt` とそれが宣言する file が要る。
+  RNG の state file を見るのは checkpoint schema v10 以前だけ。MPI の rank 数は変えてよい）、command 名
+  （`beach --version`、`beach --check-config`、`run.batch_count`、`[particles.species.inflow]`）を直した。
+  各 skill の description に、使う場面と日本語での頼み方を入れた。
+- build の要件を `fpm>=0.12` にした（`pyproject.toml`）。fpm 0.10.1 は Intel の compiler に `-standard-semantics` を足し、
+  約 9 倍遅く、場も違う実行ファイルができる（#136）。
+- `schemas/beach.output-manifest.json`: `rng_state*.txt` は checkpoint schema v10 以前のもので、v11 は書かないと明記した。
+
+### Removed
+
+- `plugins/beach-context-claude`（skill を Claude Code の agent と command に手で写したもの）。Claude Code は、runops が
+  project の `.claude/skills/` に展開する同じ skill を読む。写しは元の skill とずれていた。
+- skill `beach-method-summary`。使う場面、モデルの範囲の注意、「証拠を超えて検証済みと書かない」規則は
+  `beach-simulator-guide` に移した。
+- `plugins/beach-context/docs/skills-guide(.en).md` と、同梱の参照 `fortran_workflow.md`・`batch_duration_stability.md`
+  （元の docs からずれた写しで、どの skill も参照していなかった）。
+
 ## [4.6.1] - 2026-12-10
 
 ### Added
