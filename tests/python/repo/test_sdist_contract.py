@@ -99,7 +99,7 @@ def test_release_metadata_matches_fortran_and_isolated_build_contract() -> None:
     assert project["license"] == "Apache-2.0"
     assert "LICENSE" in project["license-files"]
     assert build_system["build-backend"] == "setuptools.build_meta"
-    assert {"setuptools>=77", "wheel", "fpm"} <= set(build_system["requires"])
+    assert {"setuptools>=77", "wheel", "fpm>=0.12"} <= set(build_system["requires"])
     assert {"beach"} <= {target["name"] for target in fpm["executable"]}
 
 
