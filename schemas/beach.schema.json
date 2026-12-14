@@ -344,6 +344,45 @@
             {
               "properties": {
                 "fixed_reservoir_closure": {
+                  "const": "steady"
+                },
+                "fixed_reservoir_branch": {
+                  "enum": [
+                    "auto",
+                    "a",
+                    "b",
+                    "c"
+                  ]
+                }
+              },
+              "not": {
+                "required": [
+                  "fixed_reservoir_height_m"
+                ]
+              }
+            },
+            {
+              "properties": {
+                "fixed_reservoir_closure": {
+                  "const": "steady_linear"
+                },
+                "fixed_reservoir_branch": {
+                  "enum": [
+                    "auto",
+                    "a",
+                    "c"
+                  ]
+                }
+              },
+              "not": {
+                "required": [
+                  "fixed_reservoir_height_m"
+                ]
+              }
+            },
+            {
+              "properties": {
+                "fixed_reservoir_closure": {
                   "const": "finite_column"
                 },
                 "fixed_reservoir_branch": {
@@ -473,10 +512,12 @@
         "fixed_reservoir_closure": {
           "type": "string",
           "enum": [
-            "finite_column",
-            "presheath"
+            "steady",
+            "steady_linear",
+            "presheath",
+            "finite_column"
           ],
-          "description": "Fixed-reservoir model only. finite_column puts a 0 V top at height_m above the matching plane; presheath adds a quasi-neutral outer region with electron replacement."
+          "description": "sheath.closure=\"fixed_reservoir\" only. steady and steady_linear are the steady connected model: the plane conditions come from the inner layer between the surface and the sheath edge, the electrons enter from the edge distribution of the root, and the far wind must be neutral and current free (equal electron and ion density and drift toward z-high). steady traces the edge electrons to the undisturbed wind (nonlinear edge condition); steady_linear linearizes the exterior response. presheath adds a quasi-neutral outer region with electron replacement; finite_column puts a 0 V top at height_m above the matching plane."
         },
         "fixed_reservoir_height_m": {
           "type": "number",
@@ -494,7 +535,7 @@
             "b_nw"
           ],
           "default": "auto",
-          "description": "auto or one branch of the closure (finite_column: a, b, c; presheath: a, b_out, b_nw, c). An explicit branch is the only one tried, also on outflow refresh."
+          "description": "auto or one branch of the closure (steady: a, b, c; steady_linear: a, c; presheath: a, b_out, b_nw, c; finite_column: a, b, c). An explicit branch is the only one accepted, also on outflow refresh."
         }
       }
     },
@@ -2674,10 +2715,12 @@
                 "closure": {
                   "type": "string",
                   "enum": [
-                    "finite_column",
-                    "presheath"
+                    "steady",
+                    "steady_linear",
+                    "presheath",
+                    "finite_column"
                   ],
-                  "description": "Fixed-reservoir model only. finite_column puts a 0 V top at height_m above the matching plane; presheath adds a quasi-neutral outer region with electron replacement."
+                  "description": "sheath.closure=\"fixed_reservoir\" only. steady and steady_linear are the steady connected model: the plane conditions come from the inner layer between the surface and the sheath edge, the electrons enter from the edge distribution of the root, and the far wind must be neutral and current free (equal electron and ion density and drift toward z-high). steady traces the edge electrons to the undisturbed wind (nonlinear edge condition); steady_linear linearizes the exterior response. presheath adds a quasi-neutral outer region with electron replacement; finite_column puts a 0 V top at height_m above the matching plane."
                 },
                 "height_m": {
                   "type": "number",
@@ -2695,7 +2738,7 @@
                     "b_nw"
                   ],
                   "default": "auto",
-                  "description": "auto or one branch of the closure (finite_column: a, b, c; presheath: a, b_out, b_nw, c). An explicit branch is the only one tried, also on outflow refresh."
+                  "description": "auto or one branch of the closure (steady: a, b, c; steady_linear: a, c; presheath: a, b_out, b_nw, c; finite_column: a, b, c). An explicit branch is the only one accepted, also on outflow refresh."
                 }
               }
             },
@@ -3169,6 +3212,69 @@
                 ]
               },
               "oneOf": [
+                {
+                  "properties": {
+                    "fixed_reservoir": {
+                      "type": "object",
+                      "properties": {
+                        "closure": {
+                          "const": "steady"
+                        },
+                        "branch": {
+                          "enum": [
+                            "auto",
+                            "a",
+                            "b",
+                            "c"
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  "not": {
+                    "required": [
+                      "fixed_reservoir"
+                    ],
+                    "properties": {
+                      "fixed_reservoir": {
+                        "required": [
+                          "height_m"
+                        ]
+                      }
+                    }
+                  }
+                },
+                {
+                  "properties": {
+                    "fixed_reservoir": {
+                      "type": "object",
+                      "properties": {
+                        "closure": {
+                          "const": "steady_linear"
+                        },
+                        "branch": {
+                          "enum": [
+                            "auto",
+                            "a",
+                            "c"
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  "not": {
+                    "required": [
+                      "fixed_reservoir"
+                    ],
+                    "properties": {
+                      "fixed_reservoir": {
+                        "required": [
+                          "height_m"
+                        ]
+                      }
+                    }
+                  }
+                },
                 {
                   "properties": {
                     "fixed_reservoir": {

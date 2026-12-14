@@ -93,17 +93,23 @@ def generate_schema(schema):
         'type': 'string', 'maxLength': 64}
     surface = schema['$defs']['surfaceCurrentModel']['properties']
     surface['fixed_reservoir_closure'] = {
-        'type': 'string', 'enum': ['finite_column', 'presheath'],
-        'description': 'Fixed-reservoir model only. finite_column puts a 0 V top at height_m above the matching plane; '
-                       'presheath adds a quasi-neutral outer region with electron replacement.'}
+        'type': 'string', 'enum': ['steady', 'steady_linear', 'presheath', 'finite_column'],
+        'description': 'sheath.closure="fixed_reservoir" only. steady and steady_linear are the steady connected model: '
+                       'the plane conditions come from the inner layer between the surface and the sheath edge, the '
+                       'electrons enter from the edge distribution of the root, and the far wind must be neutral and '
+                       'current free (equal electron and ion density and drift toward z-high). steady traces the edge '
+                       'electrons to the undisturbed wind (nonlinear edge condition); steady_linear linearizes the '
+                       'exterior response. presheath adds a quasi-neutral outer region with electron replacement; '
+                       'finite_column puts a 0 V top at height_m above the matching plane.'}
     surface['fixed_reservoir_height_m'] = {
         'type': 'number', 'exclusiveMinimum': 0,
         'description': 'Height [m] of the 0 V top above the matching plane. Required by, and only allowed for, '
                        'closure finite_column.'}
     surface['fixed_reservoir_branch'] = {
         'type': 'string', 'enum': ['auto', 'a', 'b', 'c', 'b_out', 'b_nw'], 'default': 'auto',
-        'description': 'auto or one branch of the closure (finite_column: a, b, c; presheath: a, b_out, b_nw, c). '
-                       'An explicit branch is the only one tried, also on outflow refresh.'}
+        'description': 'auto or one branch of the closure (steady: a, b, c; steady_linear: a, c; presheath: a, b_out, '
+                       'b_nw, c; finite_column: a, b, c). An explicit branch is the only one accepted, also on outflow '
+                       'refresh.'}
     surface['outflow_refresh_batches']['description'] = (
         'Outer sheath closures only. Re-solve the outer zero-current root every N accepted batches from the '
         'electron outflow observed at the z-high matching plane. 0 keeps the initial root.')

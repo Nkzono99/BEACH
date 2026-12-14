@@ -194,6 +194,40 @@ def test_schema_checks_fixed_reservoir_closure_keys():
     assert schema_errors(no_photo, schema)
 
 
+def test_schema_checks_steady_closure_keys():
+    schema, _ = load_schema()
+    steady = _example('fixed_reservoir_steady.toml')
+    assert steady['sheath']['fixed_reservoir']['closure'] == 'steady'
+    assert schema_errors(steady, schema) == []
+    linear = copy.deepcopy(steady)
+    linear['sheath']['fixed_reservoir']['closure'] = 'steady_linear'
+    assert schema_errors(linear, schema) == []
+    # The steady closures take no column height; steady has the branches a/b/c, steady_linear a/c.
+    for config in (steady, linear):
+        invalid = copy.deepcopy(config)
+        invalid['sheath']['fixed_reservoir']['height_m'] = 50.0
+        assert schema_errors(invalid, schema)
+    for branch, valid_steady, valid_linear in (
+        ('auto', True, True),
+        ('a', True, True),
+        ('b', True, False),
+        ('c', True, True),
+        ('b_out', False, False),
+        ('b_nw', False, False),
+    ):
+        for config, valid in ((steady, valid_steady), (linear, valid_linear)):
+            variant = copy.deepcopy(config)
+            variant['sheath']['fixed_reservoir']['branch'] = branch
+            assert (schema_errors(variant, schema) == []) is valid, (branch, valid)
+    unknown = copy.deepcopy(steady)
+    unknown['sheath']['fixed_reservoir']['closure'] = 'matched'
+    assert schema_errors(unknown, schema)
+    no_photo = copy.deepcopy(steady)
+    no_photo['sheath']['photoelectrons'] = {'source_scale': 0.0}
+    del no_photo['sheath']['species']['photoelectron']
+    assert schema_errors(no_photo, schema)
+
+
 def test_schema_requires_kind_and_describes_all_part_key_types():
     schema, _ = load_schema()
     config = _example('beach.toml')
