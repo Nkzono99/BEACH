@@ -12,7 +12,7 @@ module bem_zhao_outflow_refresh
   use bem_irradiation_cell_contract, only: &
     irradiation_cell_contract_type, resolve_irradiation_cell_contract, irradiation_cell_ok
   use bem_kinds, only: dp, i32
-  use bem_constants, only: qe
+  use bem_constants, only: qe, pi
   use bem_types, only: mesh_type, matching_plane_stats
   use bem_app_config, only: app_config
   use bem_string_utils, only: lower_ascii
@@ -21,11 +21,11 @@ module bem_zhao_outflow_refresh
   use bem_runtime_modes, only: closure_mode_escape_partner
   use bem_surface_current_model, only: surface_current_model_result_type, evaluate_surface_current_model, &
                                        solve_zhao_outflow_closure, refresh_zhao_outflow_closure, &
-                                       solve_fixed_outflow_closure, refresh_fixed_outflow_closure
+                                       solve_fixed_outflow_closure, refresh_fixed_outflow_closure, resolved_fixed_closure
   use sheath_model, only: sheath_matching_iteration, fixed_reservoir_matching_iteration
   use bem_mpi, only: mpi_context, mpi_is_root, mpi_allreduce_sum_real_dp_array
   use bem_outflow_spectrum, only: outflow_spectrum_bins
-  use bem_sun_schedule, only: sun_schedule_active
+  use bem_sun_schedule, only: sun_schedule_active, night_capable
   implicit none
   private
 
@@ -44,6 +44,10 @@ module bem_zhao_outflow_refresh
     !> 反射して H を抜けた上流電子を外部源に含めるときの電子 species（含めなければ 0）と、最後の窓のその束。
     integer(i32) :: reflected_idx = 0_i32
     real(dp) :: reflected_flux_m2_s = 0.0_dp
+    ! Only the photoelectron component follows the projected illumination between observations.
+    real(dp) :: pe_spectrum(outflow_spectrum_bins) = 0.0_dp
+    real(dp) :: pe_energy_flux = 0.0_dp
+    real(dp) :: projection = 0.0_dp
     real(dp) :: window_duration = 0.0_dp
     integer(i32) :: accepted_solves = 0_i32
     real(dp) :: photo_abs_charge = 0.0_dp
@@ -61,6 +65,7 @@ module bem_zhao_outflow_refresh
   contains
     procedure :: initialize
     procedure :: is_active
+    procedure :: prepare_sun
     procedure :: commit_batch
   end type zhao_outflow_refresh_type
 
@@ -101,6 +106,9 @@ contains
     self%refresh_batches = app%surface_current%outflow_refresh_batches
     self%rebuild_outer = sun_schedule_active(app%sun)
 
+    ! A checkpoint contains only the combined H spectrum. Restart a moving inlet from
+    ! its current wall source because the separate PE contribution cannot be recovered.
+    if (self%rebuild_outer .and. night_capable(app)) receipt%state_valid = .false.
     if (receipt%state_valid .and. self%fixed_reservoir .and. any(receipt%photoelectron_spectrum_m2_s > 0.0_dp)) then
       ! 更新後の外部源は観測スペクトル。符号から枝を決められない（A と B_out はどちらも谷を持つ）ので、保存した枝から
       ! 解き直す。
@@ -166,6 +174,66 @@ contains
       self, receipt, finite_charge_sum(mesh%q_elem, 'zhao outflow refresh initial charge')/self%state%reference_area_m2 &
       )
   end subroutine initialize
+
+  ! Change the inlet before sampling particles. Never combine a day and a night spectrum.
+  subroutine prepare_sun(self, app, mesh, surface_closure, changed)
+    class(zhao_outflow_refresh_type), intent(inout) :: self
+    type(app_config), intent(in) :: app
+    type(mesh_type), intent(in) :: mesh
+    type(surface_closure_contract_type), intent(inout) :: surface_closure
+    logical, intent(out) :: changed
+    logical :: illuminated, switched, success
+    type(surface_current_model_result_type) :: trial
+    type(fixed_reservoir_matching_iteration) :: outer
+    real(dp) :: projection, scale, spectrum(outflow_spectrum_bins), flux, energy
+    character(len=256) :: message
+
+    changed = .false.
+    if (.not. self%active .or. .not. self%rebuild_outer .or. .not. night_capable(app)) return
+    illuminated = app%surface_current%photoelectron_source_scale > 0.0_dp
+    switched = (self%photo_idx > 0_i32) .neqv. illuminated
+    if ((resolved_fixed_closure(app, self%cell) == 'rarefaction') .neqv. &
+        (self%state%kinetic_contract == 'rarefaction_sonic_v1')) switched = .true.
+    projection = max(0.0_dp, sin(app%surface_current%solar_elevation_deg*pi/180.0_dp))
+    success = .false.
+    if (.not. switched .and. any(self%state%outer_photoelectron_spectrum_m2_s > 0.0_dp)) then
+      scale = 1.0_dp
+      if (self%projection > 0.0_dp) scale = projection/self%projection
+      spectrum = max(0.0_dp, self%state%outer_photoelectron_spectrum_m2_s - self%pe_spectrum) + scale*self%pe_spectrum
+      flux = sum(spectrum)
+      energy = self%state%outer_photoelectron_flux_m2_s*self%state%outer_photoelectron_mean_energy_ev
+      energy = max(0.0_dp, energy - self%pe_energy_flux) + scale*self%pe_energy_flux
+      if (flux > 0.0_dp) then
+        call solve_fixed_outflow_closure(app, flux, energy/flux, self%state%outer_branch, trial, success, message, &
+                                         spectrum, self%cell, outer)
+        if (.not. success) write (error_unit, '(a,a)') 'sun inlet: using current wall source: ', trim(message)
+      end if
+    end if
+    if (success) then
+      self%state = trial
+      self%fixed_outer = outer
+      self%pe_spectrum = scale*self%pe_spectrum
+      self%pe_energy_flux = scale*self%pe_energy_flux
+    else
+      call evaluate_surface_current_model(app, self%state, self%cell, fixed_outer=self%fixed_outer, &
+                                          plane_height_m=self%cell%wall_height_above_mesh(mesh))
+      self%pe_spectrum = 0.0_dp
+      self%pe_energy_flux = 0.0_dp
+      self%reflected_flux_m2_s = 0.0_dp
+    end if
+    self%projection = projection
+    if (switched) then
+      self%window_batches = 0_i32
+      self%window_moments = 0.0_dp
+      self%window_spectrum = 0.0_dp
+      self%window_duration = 0.0_dp
+    end if
+    self%photo_idx = self%state%photoelectron_species_idx
+    if (self%photo_idx > 0) self%photo_abs_charge = abs(app%particle_species(self%photo_idx)%q_particle)
+    self%accepted_solves = self%accepted_solves + 1_i32
+    surface_closure = self%state%surface_closure_contract_type
+    changed = .true.
+  end subroutine prepare_sun
 
   logical function is_active(self) result(active)
     class(zhao_outflow_refresh_type), intent(in) :: self
@@ -295,6 +363,14 @@ contains
           self%last_change = max(self%last_change, &
                                  abs(outer_energy_ev - self%state%outer_photoelectron_mean_energy_ev)/denominator)
           self%state = trial
+          if (self%rebuild_outer .and. night_capable(app)) then
+            self%pe_spectrum = 0.0_dp
+            self%pe_energy_flux = 0.0_dp
+            if (photo_flux > 0.0_dp) then
+              self%pe_spectrum = photo_flux*self%window_spectrum(:, 1)/sum(self%window_spectrum(:, 1))
+              self%pe_energy_flux = photo_flux*self%window_moments(2, 1)/(self%window_moments(1, 1)*qe)
+            end if
+          end if
           self%accepted_solves = self%accepted_solves + 1_i32
           self%reflected_flux_m2_s = reflected_flux
           surface_closure = self%state%surface_closure_contract_type
@@ -324,6 +400,16 @@ contains
             ': '//trim(message)
           flush (error_unit)
         end if
+      else if (night_capable(app) .and. self%photo_idx == 0) then
+        ! A zero-source C solution is physical on the dark side.
+        if (self%state%outer_photoelectron_flux_m2_s > 0.0_dp) then
+          call evaluate_surface_current_model(app, self%state, self%cell, fixed_outer=self%fixed_outer, &
+                                              plane_height_m=self%cell%wall_height_above_mesh(mesh))
+          self%accepted_solves = self%accepted_solves + 1_i32
+          self%reflected_flux_m2_s = 0.0_dp
+          surface_closure = self%state%surface_closure_contract_type
+        end if
+        refreshed = .true.
       else if (mpi_is_root(mpi_ctx)) then
         write (error_unit, '(a,i0)') &
           'WARNING: '//label//' outflow refresh observed no surface-electron outflow; kept the previous outer state: '// &

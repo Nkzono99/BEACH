@@ -567,7 +567,7 @@ z 軸方向の円柱です。
 | `hour_angle_at_start_deg` | float | `0.0` | simulated time 0 の時角 $h_0$ [deg]。負が午前、0 が南中 |
 | `latitude_deg` | float | `0.0` | 緯度 $\phi$ [deg]。$[-90, 90]$ |
 | `declination_deg` | float | `0.0` | 太陽の赤緯 $\delta$ [deg]。$[-90, 90]$ |
-| `min_elevation_deg` | float | `1.0` | この実行で進める batch の間に太陽高度がこれを下回るなら、開始時に停止する。$0<$ 値 $<90$ |
+| `min_elevation_deg` | float | `1.0` | この実行で進める batch の間に太陽高度がこれを下回るなら、開始時に停止する。`sheath.fixed_reservoir.closure` が `diurnal`・`rarefaction` のとき $-90\le$ 値 $<90$、ほかは $0<$ 値 $<90$ |
 | `photo_species` | array of string | `[]` | 光線を $-\hat s$ にする `photo_raycast` 種（`inject_face = "z_high"`） |
 | `wind_species` | array of string | `[]` | drift を $-|v|\,\hat s$ にする種。速さ $|v|$ は `drift_velocity_m_s` の大きさ（`>0`） |
 | `couple_sheath` | bool | `true` | `sheath.photoelectrons.solar_elevation_deg` も太陽高度に合わせる |
@@ -585,10 +585,17 @@ x/y 周期面の越境は光線の bounce に数えるので、低い太陽で�
 重みを決めるので、法線束の変化はマクロ粒子数に出ます。`sheath.closure = "zero_current"`・`"fixed_reservoir"` との
 併用には `sheath.coupling.outflow_refresh_batches > 0` が必要で、外部根は更新のたびにその時点の太陽（太陽風の法線入口速度、
 固定入射モデルと横流れモデルでは遠方の電子の法線 drift も、`couple_sheath` なら太陽高度）で前回の枝から解き直し、
-更新の間は前回の目標電流を使います。横流れモデル（`sheath.fixed_reservoir.closure` が `crossflow`・`crossflow_linear`）では、
+`diurnal`・`rarefaction` 以外では更新の間は前回の目標電流を使います。横流れモデル（`sheath.fixed_reservoir.closure` が `crossflow`・`crossflow_linear`）では、
 電子とイオンの両方を `wind_species` に入れます。太陽風イオンを `wind_species` に入れると、
-外部根の超音速条件を `min_elevation_deg` での入口速度で確かめます。太陽の状態は外部根の更新ごと（更新しない run では
+`diurnal`・`rarefaction` 以外では外部根の超音速条件を `min_elevation_deg` での入口速度で確かめます。太陽の状態は外部根の更新ごと（更新しない run では
 `output.history.stride_batches` ごと）に標準出力へ `sun: batch=… t_s=… hour_angle_deg=… elevation_deg=…` の 1 行で出ます。
+
+日没をまたぐには [日周の設定例](../../examples/fixed_reservoir_diurnal.toml) のように `model="diurnal"`、
+`min_elevation_deg=-90.0`、`couple_sheath=true`、`sheath.fixed_reservoir.closure="diurnal"` とします。
+`wind_species` に電子とイオンを、光電子を使う場合は `photo_species` にその種を指定します。
+各 batch の中点で [外部シースの切り替え](../models/FixedReservoirClosure.md#日没と日の出) と目標電流の更新を行い、
+選んだモデルを `sun inlet: batch=… closure=…` に出します。低い太陽で光線が周期面を何度も越える場合は
+`particles.raycast.max_bounces` を増やしてください。
 
 ### `[[particles.species]]`
 
@@ -895,14 +902,14 @@ periodic2では`[domain]`、`periodic_axes=["x","y"]`、`fields.boundary="period
 | 項目 | 必要条件 |
 |---|---|
 | role species | enabled、相互に異なる。電子・イオン・PE は `charging.closure="fixed_current"`、SEE は `charging.closure` を省略 |
-| ambient electron / ion | z-high reservoir から流入。electron の `distribution.drift_velocity_m_s` の z 成分は 0 以下、ion は負。electron にもイオンと同じ drift を与え、`sheath.zhao.upstream_field_floor_v_m=2.0e-3` とする（drift 0 なら不要。[理由](../models/ZhaoUpstreamBand.md)）。手動 `target_*_current_a` は指定不可 |
+| ambient electron / ion | z-high reservoir から流入。electron の `distribution.drift_velocity_m_s` の z 成分は 0 以下、ion は負。`rarefaction`・`diurnal` では両種とも符号は自由。electron にもイオンと同じ drift を与え、`sheath.zhao.upstream_field_floor_v_m=2.0e-3` とする（drift 0 なら不要。[理由](../models/ZhaoUpstreamBand.md)）。手動 `target_*_current_a` は指定不可 |
 | PE なし | `sheath.photoelectrons.source_scale=0.0`、PE 固有キーは省略、`sheath.zhao.branch="auto"` または `"c"` |
 | PE あり | 負電荷の `photo_raycast`、`source.inject_face="z_high"`、`source.deposit_opposite_charge_on_emit=true`、有効な z-high 境界は `open`。`source.emit_current_density_a_m2`（レイ垂直面基準）× ray 仰角の sin が外部源 $e\,s_{UV}\,n_{pe,ref}\sin\alpha\,v_{th}/(2\sqrt\pi)$ から 5% 以上、または ray の仰角が $\alpha$ から 1 度以上ずれると起動時に警告（停止しない） |
-| species 物性 | 単価電荷、ambient electron と PE の質量は同一、$T_e>0$、$T_{pe}>0$、$T_i\ge0$ かつイオンの入口が超音速 $m_i u_z^2/e >$ `sheath.zhao.ion_pressure_factor` $\cdot T_i$ |
+| species 物性 | 単価電荷、ambient electron と PE の質量は同一、$T_e>0$、$T_{pe}>0$、$T_i\ge0$ かつ `rarefaction`・`diurnal` を除きイオンの入口が超音速 $m_i u_z^2/e >$ `sheath.zhao.ion_pressure_factor` $\cdot T_i$ |
 | 外部場 | `fields.external.magnetic_t=[0,0,0]`、`particles.reservoir.inflow_model="infinity_barrier"` は使用不可 |
-| `fixed_reservoir` | PE が必須（`source_scale>0`）。`sheath.zhao` は書かない。`presheath` では電子とイオンの数密度が相対 $10^{-10}$ 以内で等しい。`finite_column` の電子密度は任意で、そのまま遠方の電子分布に使う。`crossflow`・`crossflow_linear` では電子とイオンの数密度と、z-high へ向かう法線 drift（数密度との積）が相対 $10^{-12}$ 以内で等しい。`particles.sun.model="diurnal"` では電子とイオンの両方を `wind_species` に入れ（または両方入れず）、速さ $\lvert\mathbf{v}\rvert$ で比べる |
+| `fixed_reservoir` | `rarefaction`・`diurnal` は PE なし（`source_scale=0.0`）も可。ほかは PE が必須。`sheath.zhao` は書かない。`presheath`・`rarefaction` では電子とイオンの数密度が相対 $10^{-10}$ 以内で等しい。`finite_column` の電子密度は任意で、そのまま遠方の電子分布に使う。`crossflow`・`crossflow_linear`・`diurnal` では電子とイオンの数密度と、z-high へ向かう法線 drift（数密度との積）が相対 $10^{-12}$ 以内で等しい。`particles.sun.model="diurnal"` では電子とイオンの両方を `wind_species` に入れ（`crossflow`・`crossflow_linear` は両方省略も可）、速さ $\lvert\mathbf{v}\rvert$ で比べる |
 | 場 | `fields.boundary="periodic2"`、x/y 周期、明示的な split `[fields.periodic]`（`fields.periodic.backend` が `cached_kneq0` または `panel_spectral_reference`）。上端面の平均電位を壁電位 $\phi_0$ に固定するため |
-| 外部根の更新 | `outflow_refresh_batches>0` では PE、SEE、反射電子（既定）のいずれかが外部源になる。`include_reflected_electrons=false` なら PE または SEE が必要 |
+| 外部根の更新 | `outflow_refresh_batches>0` では PE、SEE、反射電子（既定）のいずれかが外部源になる。`include_reflected_electrons=false` なら `rarefaction`・`diurnal` を除き PE または SEE が必要 |
 
 PEなしType Cは$J_e+J_i=0$を満たすelectron/ion吸収targetとz-high kinetic barrier mapだけを生成し、
 PE emission / return / escape targetは生成しません。SEE があれば PE なしでも更新でき、初期根だけは源 0 の Type C です。
@@ -932,9 +939,9 @@ split `[fields.periodic]` では z-high 面の水平平均電位を外部シー�
 
 | キー | 型 | 既定値 | 説明・条件 |
 |---|---|---:|---|
-| `closure` | string | 必須 | `crossflow`（横流れモデル。端に入る電子を未擾乱の風までたどる）/ `crossflow_linear`（横流れモデルで、外側の応答を線形化）/ `presheath`（電子置換のある準中性の外側領域）/ `finite_column`（上端 0 V の有限箱）。既定値はなく、省略すると設定エラー |
+| `closure` | string | 必須 | `diurnal`（日照と法線風速で横流れと希薄波を選択）/ `rarefaction`（希薄波の音速入口）/ `crossflow`（横流れモデル。端に入る電子を未擾乱の風までたどる）/ `crossflow_linear`（横流れモデルで、外側の応答を線形化）/ `presheath`（電子置換のある準中性の外側領域）/ `finite_column`（上端 0 V の有限箱）。既定値はなく、省略すると設定エラー |
 | `height_m` | float | 未指定 | 0 V の上端の matching plane からの高さ [m]。`finite_column` では必須で有限かつ `>0`、ほかの閉じ方では指定不可 |
-| `branch` | string | `"auto"` | `auto` または閉じ方の枝。`crossflow` は `a` / `b` / `c`、`crossflow_linear` は `a` / `c`、`presheath` は `a` / `b_out` / `b_nw` / `c`、`finite_column` は `a` / `b` / `c`（大文字小文字は区別しない）。明示した枝は初期根と外部根の更新でそれだけを受け取る |
+| `branch` | string | `"auto"` | `auto` または閉じ方の枝。`diurnal`・`rarefaction` は `c`（日周では `auto` を推奨）、`crossflow` は `a` / `b` / `c`、`crossflow_linear` は `a` / `c`、`presheath` は `a` / `b_out` / `b_nw` / `c`、`finite_column` は `a` / `b` / `c`（大文字小文字は区別しない）。明示した枝は初期根と外部根の更新でそれだけを受け取る |
 
 #### `[sheath.species]`
 

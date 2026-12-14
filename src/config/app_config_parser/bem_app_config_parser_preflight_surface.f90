@@ -26,6 +26,8 @@ contains
   if (photoelectron_active) call warn_photoelectron_source_mismatch(cfg, photo_idx)
   call validate_zhao_wall_gauge_config(cfg, periodic2_split_explicit)
   if (cfg%surface_current%outflow_refresh_batches > 0_i32 .and. &
+      cfg%surface_current%fixed_reservoir_closure /= 'rarefaction' .and. &
+      cfg%surface_current%fixed_reservoir_closure /= 'diurnal' .and. &
       .not. (photoelectron_active .or. secondary_active .or. cfg%surface_current%include_reflected_electrons)) then
     error stop 'sheath.coupling.outflow_refresh_batches requires a surface-emitted electron group '// &
       'or sheath.coupling.include_reflected_electrons.'
@@ -88,13 +90,14 @@ contains
     end select
   end function outer_sheath_selected
 
-  !> 固定入射モデルと横流れモデルの閉じ方・高さ・枝を検査する。求解には正の放出源が要るので光電子を必須とする。
+  !> 固定入射モデルと横流れモデルの閉じ方・高さ・枝を検査する。希薄波の入口では放出源ゼロも許す。
   subroutine validate_fixed_reservoir_inputs(cfg, photoelectron_active)
     type(app_config), intent(in) :: cfg
     logical, intent(in) :: photoelectron_active
     character(len=:), allocatable :: branch
 
-    if (.not. photoelectron_active) then
+    if (.not. photoelectron_active .and. cfg%surface_current%fixed_reservoir_closure /= 'rarefaction' .and. &
+        cfg%surface_current%fixed_reservoir_closure /= 'diurnal') then
       error stop 'sheath.closure="fixed_reservoir" requires photoelectrons (sheath.photoelectrons.source_scale > 0): '// &
         'the fixed-reservoir solver needs a positive emitted source.'
     end if
@@ -121,6 +124,19 @@ contains
       case default
         error stop 'sheath.fixed_reservoir.branch must be "auto", "a", "b_out", "b_nw" or "c" for closure="presheath".'
       end select
+    case ('rarefaction', 'diurnal')
+      if (cfg%surface_current%fixed_reservoir_height_m /= 0.0_dp) &
+        error stop 'sheath.fixed_reservoir.height_m applies only to closure="finite_column".'
+      if (branch /= 'auto' .and. branch /= 'c') &
+        error stop 'rarefaction and diurnal require sheath.fixed_reservoir.branch="auto" or "c".'
+      ! A moving night boundary must rotate the wind and switch off the same PE species as the closure.
+      if (cfg%sun%model == 'diurnal') then
+        if (.not. cfg%sun%couple_sheath) error stop 'A moving rarefaction or diurnal sheath needs particles.sun.couple_sheath.'
+        if (photoelectron_active .and. .not. any(cfg%sun%photo_species == cfg%surface_current%photoelectron_species)) &
+          error stop 'Include the sheath photoelectron species in particles.sun.photo_species.'
+        if (.not. any(cfg%sun%wind_species == cfg%surface_current%ion_species)) &
+          error stop 'Include the sheath ion species in particles.sun.wind_species.'
+      end if
     case ('crossflow')
       ! 横流れモデルの面の条件は内層だけで決まり、高さも幾何も入力に取らない。
       if (cfg%surface_current%fixed_reservoir_height_m /= 0.0_dp) then
@@ -145,9 +161,10 @@ contains
       end select
     case ('')
       error stop 'sheath.closure="fixed_reservoir" requires sheath.fixed_reservoir.closure '// &
-        '("crossflow", "crossflow_linear", "presheath" or "finite_column").'
+        '("crossflow", "crossflow_linear", "rarefaction", "diurnal", "presheath" or "finite_column").'
     case default
-      error stop 'sheath.fixed_reservoir.closure must be "crossflow", "crossflow_linear", "presheath" or "finite_column".'
+      error stop 'sheath.fixed_reservoir.closure must be "crossflow", "crossflow_linear", "rarefaction", '// &
+        '"diurnal", "presheath" or "finite_column".'
     end select
   end subroutine validate_fixed_reservoir_inputs
 
@@ -324,8 +341,12 @@ contains
     integer, intent(in) :: electron_idx, ion_idx, photo_idx
     real(dp) :: electron_temperature, ion_temperature, ion_entry_energy_ev, ion_pressure_energy_ev, ion_entry_speed
 
-    if (-cfg%particle_species(electron_idx)%drift_velocity(3) < 0.0_dp .or. &
-        -cfg%particle_species(ion_idx)%drift_velocity(3) <= 0.0_dp) then
+    logical :: signed_wind
+
+    signed_wind = fixed_reservoir .and. (cfg%surface_current%fixed_reservoir_closure == 'rarefaction' .or. &
+                                         cfg%surface_current%fixed_reservoir_closure == 'diurnal')
+    if (.not. signed_wind .and. (-cfg%particle_species(electron_idx)%drift_velocity(3) < 0.0_dp .or. &
+                                 -cfg%particle_species(ion_idx)%drift_velocity(3) <= 0.0_dp)) then
       error stop 'sheath ambient species require nonnegative electron and positive ion inward drift at z-high.'
     end if
     if (cfg%particle_species(ion_idx)%number_density_m3 <= 0.0_dp) then
@@ -337,15 +358,17 @@ contains
       if (cfg%particle_species(electron_idx)%number_density_m3 <= 0.0_dp) then
         error stop 'sheath.closure="fixed_reservoir" requires a positive electron number density.'
       end if
-      if (trim(cfg%surface_current%fixed_reservoir_closure) == 'presheath' .and. &
+      if ((cfg%surface_current%fixed_reservoir_closure == 'presheath' .or. &
+           cfg%surface_current%fixed_reservoir_closure == 'rarefaction') .and. &
           abs(cfg%particle_species(electron_idx)%number_density_m3 - &
               cfg%particle_species(ion_idx)%number_density_m3) > &
           1.0e-10_dp*cfg%particle_species(ion_idx)%number_density_m3) then
-        error stop 'sheath.fixed_reservoir.closure="presheath" requires equal electron and ion number densities '// &
+        error stop 'sheath.fixed_reservoir '//trim(cfg%surface_current%fixed_reservoir_closure)// &
+          ' requires equal electron and ion number densities '// &
           '(a quasi-neutral far reservoir).'
       end if
       select case (trim(cfg%surface_current%fixed_reservoir_closure))
-      case ('crossflow', 'crossflow_linear')
+      case ('crossflow', 'crossflow_linear', 'diurnal')
         call validate_crossflow_wind(cfg, electron_idx, ion_idx)
       end select
     else if (abs(cfg%particle_species(electron_idx)%number_density_m3 - &
@@ -376,7 +399,7 @@ contains
     if (.not. ieee_is_finite(ion_temperature) .or. ion_temperature < 0.0_dp) then
       error stop 'sheath ion temperature must be finite and nonnegative.'
     end if
-    if (.not. (2.0_dp*ion_entry_energy_ev > ion_pressure_energy_ev)) then
+    if (.not. signed_wind .and. .not. (2.0_dp*ion_entry_energy_ev > ion_pressure_energy_ev)) then
       error stop 'sheath ion entry must be supersonic: m_i u_z^2/e must exceed sheath.zhao.ion_pressure_factor*T_i '// &
         '(with particles.sun.model="diurnal", at particles.sun.min_elevation_deg).'
     end if
@@ -394,13 +417,13 @@ contains
 
     associate (electron => cfg%particle_species(electron_idx), ion => cfg%particle_species(ion_idx))
       if (abs(electron%number_density_m3 - ion%number_density_m3) > tolerance*ion%number_density_m3) then
-        error stop 'sheath.fixed_reservoir.closure="crossflow" and "crossflow_linear" require equal electron and ion '// &
+        error stop 'sheath.fixed_reservoir.closure="crossflow", "crossflow_linear" or "diurnal" require equal electron and ion '// &
           'number densities (a neutral wind).'
       end if
       electron_driven = sun_drives_species(cfg%sun, cfg%sun%wind_species_idx, electron_idx)
       ion_driven = sun_drives_species(cfg%sun, cfg%sun%wind_species_idx, ion_idx)
       if (electron_driven .neqv. ion_driven) then
-        error stop 'sheath.fixed_reservoir.closure="crossflow" and "crossflow_linear" with particles.sun.model="diurnal" '// &
+        error stop 'The crossflow and diurnal closures with particles.sun.model="diurnal" '// &
           'require both the electron and the ion species in particles.sun.wind_species, or neither.'
       end if
       if (ion_driven) then
@@ -411,8 +434,8 @@ contains
         ion_speed = -ion%drift_velocity(3)
       end if
       if (abs(electron%number_density_m3*electron_speed - ion%number_density_m3*ion_speed) > &
-          tolerance*ion%number_density_m3*ion_speed) then
-        error stop 'sheath.fixed_reservoir.closure="crossflow" and "crossflow_linear" require equal electron and ion '// &
+          tolerance*ion%number_density_m3*abs(ion_speed)) then
+        error stop 'sheath.fixed_reservoir.closure="crossflow", "crossflow_linear" or "diurnal" require equal electron and ion '// &
           'drift toward z-high (a wind without current).'
       end if
     end associate

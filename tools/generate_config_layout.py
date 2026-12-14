@@ -93,8 +93,8 @@ def generate_schema(schema):
         'type': 'string', 'maxLength': 64}
     surface = schema['$defs']['surfaceCurrentModel']['properties']
     surface['fixed_reservoir_closure'] = {
-        'type': 'string', 'enum': ['crossflow', 'crossflow_linear', 'presheath', 'finite_column'],
-        'description': 'sheath.closure="fixed_reservoir" only. crossflow and crossflow_linear are the crossflow model '
+        'type': 'string', 'enum': ['crossflow', 'crossflow_linear', 'rarefaction', 'diurnal', 'presheath', 'finite_column'],
+        'description': 'sheath.closure="fixed_reservoir" only. rarefaction uses a sonic inlet. diurnal selects crossflow for illuminated supersonic normal wind and rarefaction otherwise. crossflow and crossflow_linear are the crossflow model '
                        'of sheath-model (closures steady and steady_linear of the steady connected model up to '
                        'sheath-model v0.6.0; BEACH does not accept those names): '
                        'the plane conditions come from the inner layer between the surface and the sheath edge, the '
@@ -109,7 +109,7 @@ def generate_schema(schema):
                        'closure finite_column.'}
     surface['fixed_reservoir_branch'] = {
         'type': 'string', 'enum': ['auto', 'a', 'b', 'c', 'b_out', 'b_nw'], 'default': 'auto',
-        'description': 'auto or one branch of the closure (crossflow: a, b, c; crossflow_linear: a, c; presheath: a, b_out, '
+        'description': 'auto or one branch of the closure (rarefaction and diurnal: c; crossflow: a, b, c; crossflow_linear: a, c; presheath: a, b_out, '
                        'b_nw, c; finite_column: a, b, c). An explicit branch is the only one accepted, also on outflow '
                        'refresh.'}
     surface['outflow_refresh_batches']['description'] = (
@@ -138,8 +138,8 @@ def generate_schema(schema):
                                         'description': 'Hour angle at simulated time 0; negative is morning, 0 is noon.'},
             'latitude_deg': {'type': 'number', 'minimum': -90, 'maximum': 90, 'default': 0.0},
             'declination_deg': {'type': 'number', 'minimum': -90, 'maximum': 90, 'default': 0.0},
-            'min_elevation_deg': {'type': 'number', 'exclusiveMinimum': 0, 'exclusiveMaximum': 90, 'default': 1.0,
-                                  'description': 'Run start stops if the batches it will run reach a lower elevation.'},
+            'min_elevation_deg': {'type': 'number', 'minimum': -90, 'exclusiveMaximum': 90, 'default': 1.0,
+                                  'description': 'A nonpositive minimum requires the diurnal or rarefaction fixed reservoir.'},
             'photo_species': {**species_names, 'description': 'photo_raycast species (inject_face z_high) whose ray follows the sun.'},
             'wind_species': {**species_names, 'description': 'Species whose drift direction follows the sun at the configured speed.'},
             'couple_sheath': {'type': 'boolean', 'default': True,

@@ -17,7 +17,8 @@ submodule(bem_simulator) bem_simulator_loop
   use bem_run_outputs, only: flush_run_outputs
   use bem_output_writer, only: summary_identity_type
   use bem_charge_ledger, only: finite_charge_sum
-  use bem_sun_schedule, only: sun_schedule_active, apply_sun_schedule, require_sun_above_minimum, &
+  use bem_surface_current_model, only: resolved_fixed_closure
+  use bem_sun_schedule, only: sun_schedule_active, night_capable, apply_sun_schedule, require_sun_above_minimum, &
                               require_photo_ray_reach, sun_hour_angle_deg, sun_elevation_deg
   implicit none
   integer(i32), parameter :: adaptive_max_halvings = 24_i32
@@ -307,11 +308,18 @@ contains
   subroutine run_accepted_trial()
     integer(i32) :: species_idx, particle_team_size_min, particle_team_size_max
     real(dp) :: duration_ratio, adaptive_metric_values(1)
-    logical :: trial_accepted
+    logical :: trial_accepted, inlet_changed, replay_sun
+    type(zhao_outflow_refresh_type), allocatable :: saved_refresh
+    type(surface_closure_contract_type), allocatable :: saved_closure
 
     trial_batch_duration = app%sim%batch_duration
     trial_halvings = 0_i32
     trial_accepted = .false.
+    replay_sun = replay_active .and. sun_schedule_active(app%sun) .and. night_capable(app)
+    if (replay_sun) then
+      allocate (saved_refresh, source=outflow_refresh)
+      allocate (saved_closure, source=surface_closure)
+    end if
     if (replay_active) then
       if (allocated(injection_residual_before)) injection_residual_before = inject_state%macro_residual
       if (allocated(boundary_injection_residual_before)) then
@@ -345,6 +353,12 @@ contains
       ! 決めたまま保つので、法線束の変化はマクロ粒子数に出る。
       sun_time = stats%simulated_time + 0.5_dp*trial_batch_duration
       call apply_sun_schedule(trial_app, sun_time)
+      if (replay_sun .and. trial_halvings > 0_i32) then
+        outflow_refresh = saved_refresh
+        surface_closure = saved_closure
+      end if
+      call outflow_refresh%prepare_sun(trial_app, mesh, surface_closure, inlet_changed)
+      if (inlet_changed) call apply_surface_plane_gauge(cell, mesh, surface_closure, snapshot, mpi_ctx, .false.)
 
       call perf_region_begin(perf_region_prepare_batch, t0)
       call build_particle_source_plan(trial_app, source_plan, mpi=mpi_ctx, closure=surface_closure)
@@ -624,7 +638,9 @@ contains
   !> 日周の太陽の状態を、外部根を更新した batch（更新しない run では history の間隔）ごとに 1 行出す。
   subroutine print_sun_state()
     if (.not. sun_schedule_active(app%sun)) return
-    if (outflow_refresh%is_active()) then
+    if (night_capable(trial_app)) then
+      write (output_unit, '(a,i0,a,a)') 'sun inlet: batch=', batch_idx, ' closure=', trim(resolved_fixed_closure(trial_app, cell))
+    else if (outflow_refresh%is_active()) then
       if (.not. outflow_refreshed .and. local_batch_idx /= 1_i32) return
     else if (mod(batch_idx - 1_i32, hist_stride) /= 0_i32) then
       return

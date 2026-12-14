@@ -25,7 +25,11 @@ contains
   if (abs(cfg%sun%declination_deg) > 90.0_dp) then
     call stop_config_error('particles.sun.declination_deg must be within [-90, 90].')
   end if
-  if (.not. (cfg%sun%min_elevation_deg > 0.0_dp .and. cfg%sun%min_elevation_deg < 90.0_dp)) then
+  if (cfg%surface_current%model == 'fixed_reservoir' .and. (cfg%surface_current%fixed_reservoir_closure == 'diurnal' .or. &
+                                                            cfg%surface_current%fixed_reservoir_closure == 'rarefaction')) then
+    if (.not. (cfg%sun%min_elevation_deg >= -90.0_dp .and. cfg%sun%min_elevation_deg < 90.0_dp)) &
+      call stop_config_error('particles.sun.min_elevation_deg must satisfy -90 <= elevation < 90.')
+  else if (.not. (cfg%sun%min_elevation_deg > 0.0_dp .and. cfg%sun%min_elevation_deg < 90.0_dp)) then
     call stop_config_error('particles.sun.min_elevation_deg must satisfy 0 < elevation < 90.')
   end if
   ! 局所系の z は照射セル上端面の外向き法線で、x/y は太陽風の横成分が抜けないよう周期軸に限る。
