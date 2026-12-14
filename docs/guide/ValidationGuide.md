@@ -116,7 +116,7 @@ meshを固定したまま経路積分や画像層だけを収束させても、m
 | `infinity_barrier` | reservoir面の平均電位、画像層依存性、面内電位ばらつきの警告 |
 | 光電子 | 放出・帰還・流出の電荷収支、ray samplingと時間刻みへの収束 |
 | `zhao_stationary` の外部根の更新 | `matching_plane_residual`の減少、窓幅`outflow_refresh_batches`と標本数への依存、branch の変化、`charge_ledger.csv`の倍率が1に近いこと、z-high面平均電位と$\phi_0$の一致、`matching_plane_history.csv`の`phi_H_V`の揺れが標本数で決まる幅に収まること、電子にdriftがあれば`surface_current_model_upstream_field_deficit_V_m`が`upstream_field_floor_v_m`以下であること、H高度依存性 |
-| `fixed_reservoir` | `zhao_stationary` と同じ項目（上流の帯を除く）。`presheath` の `B_out`・`B_nw` では `surface_current_model_replaced_return_flux_m2_s` と電子の倍率が 1 に近いこと、外部根の枝の変化と更新ごとの計算時間。`steady`・`steady_linear` では電子の倍率が 1 に近いこと（端の分布の表からの注入が根の電子流入束に合う）、`surface_current_model_net_current_density_A_m2` が各経路の電流の $1.5\times10^{-8}$ 以下であること、更新が直前の根を保った警告の有無 |
+| `fixed_reservoir` | `zhao_stationary` と同じ項目（上流の帯を除く）。`presheath` の `B_out`・`B_nw` では `surface_current_model_replaced_return_flux_m2_s` と電子の倍率が 1 に近いこと、外部根の枝の変化と更新ごとの計算時間。`crossflow`・`crossflow_linear` では電子の倍率が 1 に近いこと（端の分布の表からの注入が根の電子流入束に合う）、`surface_current_model_net_current_density_A_m2` が各経路の電流の $1.5\times10^{-8}$ 以下であること、更新が直前の根を保った警告の有無 |
 
 各診断の定義と適用範囲は、[プラズマ中の周期表面を設定する](PeriodicPlasmaSurface.md)と
 [box 境界での粒子の扱い](../models/ParticleEscapeReturn.md)にあります。外部シースのモデルと適用範囲は

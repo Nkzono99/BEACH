@@ -7,21 +7,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
-- `sheath.fixed_reservoir.closure` に、sheath-model の定常接続モデル `steady`（端に入る電子を未擾乱の風までたどる
-  非線形の端の条件。枝 `a`・`b`・`c`）と `steady_linear`（外側の応答を線形化した端の条件。枝 `a`・`c`）を追加した。
+- `sheath.fixed_reservoir.closure` に、sheath-model の横流れモデル `crossflow`（端に入る電子を未擾乱の風までたどる
+  非線形の端の条件。枝 `a`・`b`・`c`）と `crossflow_linear`（外側の応答を線形化した端の条件。枝 `a`・`c`）を追加した。
+  sheath-model v0.6.0 までの名前は定常接続モデル（閉じ方 `steady`・`steady_linear`）で、BEACH の設定値には新しい名前
+  だけを使う（`steady`・`steady_linear` は設定エラー）。
   上端面の条件は表面から準中性域の端までの内層だけで決まり、`height_m` は取らない。初期根（表面から解いた解を上端面で
   評価する）、観測流出による更新、`[particles.sun]` の日周での解き直し、`summary.txt` の枝と放出源からの再開は
   `presheath` と同じ経路を使う。閉じ方の既定値は足していない（`closure` は必須のまま）。
-- 定常接続モデルの上流電子は、電子種の Maxwell 分布ではなく、外部根が返す端の分布の表（遠方の風を 0 V とする
+- 横流れモデルの上流電子は、電子種の Maxwell 分布ではなく、外部根が返す端の分布の表（遠方の風を 0 V とする
   全エネルギーの bin 別数流束）から z-high へ入れる。届くのは $E\ge-\min(\phi_f,\phi_{path})$ の分で 0 V では切らず、
   1 バッチの粒子数の端数は counter 乱数で丸める。`summary.txt` の `surface_current_model_kinetic_contract` は
-  `steady_edge_table_v1`、`surface_current_model_phi_m_V` は上端面と内層の端の間の最低電位（`B` では 0 V より高い）。
-- 定常接続モデルの設定の検査（設定エラーで停止）: `height_m` を書かない、枝名と閉じ方の対応、電子とイオンの数密度と
+  `crossflow_edge_table_v1`、`surface_current_model_phi_m_V` は上端面と内層の端の間の最低電位（`B` では 0 V より高い）。
+- 横流れモデルの設定の検査（設定エラーで停止）: `height_m` を書かない、枝名と閉じ方の対応、電子とイオンの数密度と
   z-high へ向かう法線 drift が相対 $10^{-12}$ 以内で等しい（中性で電流を運ばない風）、日周では電子とイオンの両方が
   `particles.sun.wind_species` にある。
-- 例 `examples/fixed_reservoir_steady.toml`、テスト `test_steady_closure`（L2。根を解くので debug で gfortran 約 10 秒、ifx 約 2 分）と
-  `test_reservoir_injection` の端の分布の表の注入（L1）、
-  [固定入射モデル](docs/models/FixedReservoirClosure.md)のページの定常接続モデルの節。
+- 例 `examples/fixed_reservoir_crossflow.toml`、テスト `test_crossflow_closure`（L2。根を解くので debug で gfortran 約 10 秒、
+  ifx 約 2 分）と `test_reservoir_injection` の端の分布の表の注入（L1）、
+  [固定入射モデル](docs/models/FixedReservoirClosure.md)のページの横流れモデルの節。
 
 ### Changed
 

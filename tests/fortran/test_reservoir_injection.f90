@@ -378,7 +378,7 @@ contains
                          'mean far energy must follow the bin fluxes')
   end subroutine test_replaced_return_layout
 
-  !> 定常接続モデルの上流電子（closure の exterior_inflow）は、species の Maxwell 分布の reservoir からは入らず、
+  !> 横流れモデルの上流電子（closure の exterior_inflow）は、species の Maxwell 分布の reservoir からは入らず、
   !! 端の分布の表から入る。面に届くのは遠方エネルギー E >= -min(面平均電位, 経路の最低電位) の分で、0 V では切らない。
   !! 境界をまたぐ bin は E について一様として按分するので、バッチ平均の粒子数は届く分の数流束 expected_flux × 面積 ×
   !! バッチ幅 / 重みになり、注入した電子の E は届く下限以上で表の範囲に収まる。

@@ -150,7 +150,7 @@ backend = "cached_kneq0"
 closure = "fixed_reservoir"
 
 [sheath.fixed_reservoir]
-closure = "steady"
+closure = "crossflow"
 branch = "auto"
 
 [sheath.species]
@@ -167,7 +167,7 @@ outflow_refresh_batches = 2
 
 [output]
 enabled = true
-dir = "outputs/periodic2_fixed_reservoir_steady"
+dir = "outputs/periodic2_fixed_reservoir_crossflow"
 
 [output.history]
 stride_batches = 1

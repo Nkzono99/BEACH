@@ -41,7 +41,7 @@ module bem_app_config_particle_runtime
   integer(i32), parameter, public :: slot_kind_reservoir_face = 3_i32
   !> 外部モデルが置き換えて kinetic face から戻す電子（closure の replaced_return スペクトル）。
   integer(i32), parameter, public :: slot_kind_replaced_return = 4_i32
-  !> 定常接続モデルで kinetic face から入る上流電子（closure の exterior_inflow 表。端の分布）。
+  !> 横流れモデルで kinetic face から入る上流電子（closure の exterior_inflow 表。端の分布）。
   integer(i32), parameter, public :: slot_kind_exterior_inflow = 5_i32
 
   !> 1 バッチの注入 layout。全 rank で同じ global 粒子数と面ごとの速度補正を持ち、

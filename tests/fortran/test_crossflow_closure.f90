@@ -1,10 +1,10 @@
-!> 定常接続モデル（sheath.closure="fixed_reservoir" の閉じ方 steady・steady_linear）の外部根から作る closure と
+!> 横流れモデル（sheath.closure="fixed_reservoir" の閉じ方 crossflow・crossflow_linear）の外部根から作る closure と
 !! z-high の写像を検証する。根は sheath-model の計算例（太陽風 20 cm^-3・12 eV・400 km/s、イオン 10 eV、
 !! 放出 2.2 eV・36 uA/m^2）の公開値と、合否は BEACH 側で独立に求まる量（イオンの入射束 n u、半 Maxwell 放出の
 !! 脱出割合、表面電荷の収支、端の分布の表から数えた注入粒子数）で確かめる。
-!! 定常接続モデルの根は debug build で 1 回に数秒〜10 秒かかるので、この target は L2（make test-l2）に置く。
+!! 横流れモデルの根は debug build で 1 回に数秒〜10 秒かかるので、この target は L2（make test-l2）に置く。
 !! 根を解かない注入 layout の検査は test_reservoir_injection（L1）にある。
-program test_steady_closure
+program test_crossflow_closure
   use bem_kinds, only: dp, i32
   use bem_constants, only: qe, kelvin_per_ev, pi
   use bem_types, only: mesh_type, sim_stats, matching_plane_stats, injection_state, bc_open, bc_periodic
@@ -37,41 +37,41 @@ program test_steady_closure
   real(dp), parameter :: electron_mass = 9.1093837015e-31_dp
   real(dp), parameter :: wind_density = 20.0e6_dp, wind_speed = 4.0e5_dp
   real(dp), parameter :: pe_temperature_ev = 2.2_dp, pe_current_a_m2 = 36.0e-6_dp
-  character(len=*), parameter :: summary_path = 'test_steady_closure_summary_tmp.txt'
+  character(len=*), parameter :: summary_path = 'test_crossflow_closure_summary_tmp.txt'
 
-  !> 計算例の steady の初期根。根を解く回数を抑えるため、各テストで使い回す。
+  !> 計算例の crossflow の初期根。根を解く回数を抑えるため、各テストで使い回す。
   type(app_config) :: reference_app
   type(mesh_type) :: reference_plate
   type(surface_current_model_result_type) :: reference_model
   type(fixed_reservoir_matching_iteration) :: reference_outer
 
   call test_init(6)
-  call configure_fixture(reference_plate, reference_app, 'steady', 1_i32)
+  call configure_fixture(reference_plate, reference_app, 'crossflow', 1_i32)
   call evaluate_surface_current_model(reference_app, reference_model, fixed_outer=reference_outer, &
                                       plane_height_m=plane_height(reference_app, reference_plate))
 
-  call test_begin('steady_root_reproduces_the_reference_solution')
-  call check_steady_root()
+  call test_begin('crossflow_root_reproduces_the_reference_solution')
+  call check_crossflow_root()
   call test_end()
 
-  call test_begin('steady_linear_root_reproduces_the_reference_solution')
-  call check_steady_linear_root()
+  call test_begin('crossflow_linear_root_reproduces_the_reference_solution')
+  call check_crossflow_linear_root()
   call test_end()
 
-  call test_begin('steady_injection_follows_the_edge_table')
+  call test_begin('crossflow_injection_follows_the_edge_table')
   call check_edge_table_injection(reference_model%phi0_v)
   call check_edge_table_injection(-6.0_dp)
   call test_end()
 
-  call test_begin('steady_refresh_survives_the_summary_checkpoint')
+  call test_begin('crossflow_refresh_survives_the_summary_checkpoint')
   call check_refresh_checkpoint_round_trip()
   call test_end()
 
-  call test_begin('steady_refresh_follows_the_diurnal_upstream')
+  call test_begin('crossflow_refresh_follows_the_diurnal_upstream')
   call check_refresh_follows_the_sun()
   call test_end()
 
-  call test_begin('steady_unsolvable_upstream_keeps_the_previous_root')
+  call test_begin('crossflow_unsolvable_upstream_keeps_the_previous_root')
   call check_unsolvable_upstream()
   call test_end()
 
@@ -79,11 +79,11 @@ program test_steady_closure
 
 contains
 
-  !> steady の初期根。sheath-model の公開値（面電位 3.912 V、面電場 8.07 V/m、経路の最低電位 -4.324 V、Type A）に
-  !! 一致し、写像が定常接続モデルのもの（端の分布の表で入れる、置き換えなし、外部障壁 = 経路の最低電位）で
+  !> crossflow の初期根。sheath-model の公開値（面電位 3.912 V、面電場 8.07 V/m、経路の最低電位 -4.324 V、Type A）に
+  !! 一致し、写像が横流れモデルのもの（端の分布の表で入れる、置き換えなし、外部障壁 = 経路の最低電位）で
   !! あることを確かめる。物理の合否は、イオンの目標が設定の n u、PE の脱出目標が面の外部源（半 Maxwell）のうち
   !! 経路の最低電位を越える裾、電子の目標がその 2 つの和（零電流）、表のうち面に届く分の和が電子の目標に等しいこと。
-  subroutine check_steady_root()
+  subroutine check_crossflow_root()
     type(app_config) :: app
     type(surface_current_model_result_type) :: explicit
     type(fixed_reservoir_matching_iteration) :: outer
@@ -95,15 +95,15 @@ contains
       call assert_true(trim(result%model) == 'fixed_reservoir', 'model name must be fixed_reservoir')
       call assert_close_dp(result%photoelectron_emission_current_density_a_m2, pe_current_a_m2, 1.0e-9_dp*pe_current_a_m2, &
                            'the fixture must emit the 36 uA/m2 of the reference case')
-      call assert_true(trim(result%outer_branch) == 'A', 'reference steady root must be Type A, got '//result%outer_branch)
+      call assert_true(trim(result%outer_branch) == 'A', 'reference crossflow root must be Type A, got '//result%outer_branch)
       ! 面は表面の 10 um 上で、電位は表面の解（3.912 V）から E H = 8e-5 V だけ低い。
-      call assert_close_dp(result%phi0_v, 3.912_dp, 1.0e-3_dp, 'reference steady plane potential')
-      call assert_close_dp(result%top_field_v_m, 8.07_dp, 1.0e-2_dp, 'reference steady plane field')
+      call assert_close_dp(result%phi0_v, 3.912_dp, 1.0e-3_dp, 'reference crossflow plane potential')
+      call assert_close_dp(result%top_field_v_m, 8.07_dp, 1.0e-2_dp, 'reference crossflow plane field')
       call assert_close_dp(result%species(1)%kinetic_path_potential_v, -4.324_dp, 1.0e-3_dp, &
-                           'reference steady path minimum (the valley)')
+                           'reference crossflow path minimum (the valley)')
       call assert_close_dp(result%phi_m_v, result%species(1)%kinetic_path_potential_v, 0.0_dp, &
                            'the summary minimum potential is the path minimum')
-      call assert_true(trim(result%kinetic_contract) == 'steady_edge_table_v1', 'kinetic contract name')
+      call assert_true(trim(result%kinetic_contract) == 'crossflow_edge_table_v1', 'kinetic contract name')
       call assert_close_dp(result%plane_gauge_potential_v, result%phi0_v, 0.0_dp, 'the plane gauge is the root potential')
 
       area = result%reference_area_m2
@@ -118,7 +118,7 @@ contains
       ion_in = result%species(2)%absorbed_current_a/(qe*area)
       escape = -result%species(3)%escaped_particle_current_a/(qe*area)
       call assert_true(electron_in > 0.0_dp .and. ion_in > 0.0_dp .and. escape > 0.0_dp .and. &
-                       result%species(3)%emission_current_a > 0.0_dp, 'steady target signs')
+                       result%species(3)%emission_current_a > 0.0_dp, 'crossflow target signs')
       call assert_close_dp(ion_in, wind_density*wind_speed, 1.0e-9_dp*ion_in, 'ion target must be the wind flux n u')
       source_flux = result%outer_photoelectron_flux_m2_s
       call assert_close_dp(source_flux, pe_current_a_m2/qe, 1.0e-4_dp*source_flux, &
@@ -131,7 +131,7 @@ contains
 
       ! 写像: 上流電子は端の分布の表で入り、置き換えはなく、外向き電子の障壁は経路の最低電位。
       call assert_equal_i32(result%exterior_inflow_species, 1_i32, 'upstream electrons enter from the edge table')
-      call assert_equal_i32(result%replaced_return_species, 0_i32, 'a steady root has no replaced electrons')
+      call assert_equal_i32(result%replaced_return_species, 0_i32, 'a crossflow root has no replaced electrons')
       call assert_equal_i32(int(size(result%exterior_inflow_energy_edges_ev), i32), &
                             int(size(result%exterior_inflow_flux_m2_s), i32) + 1_i32, 'edge table shape')
       call assert_true(all(result%exterior_inflow_flux_m2_s >= 0.0_dp) .and. &
@@ -152,7 +152,7 @@ contains
       call assert_close_dp(k_esc, plane_electron_escape_threshold_ev(root, result%phi0_v), 1.0e-12_dp, &
                            'outflow barrier must reproduce the escape threshold')
       call assert_close_dp(k_esc, plane_electron_reflection_threshold_ev(root, result%phi0_v), 1.0e-12_dp, &
-                           'a steady root reflects every electron below the escape threshold')
+                           'a crossflow root reflects every electron below the escape threshold')
 
       ! 枝を明示しても同じ根から始まる。
       app = reference_app
@@ -162,23 +162,23 @@ contains
       call assert_true(trim(explicit%outer_branch) == 'A', 'an explicit branch must keep that branch')
       call assert_close_dp(explicit%phi0_v, result%phi0_v, 1.0e-6_dp, 'an explicit branch must start from the same root')
     end associate
-  end subroutine check_steady_root
+  end subroutine check_crossflow_root
 
-  !> steady_linear の初期根（公開値は面電位 3.787 V、経路の最低電位 -4.511 V、Type A）と、その零電流の収支。
-  subroutine check_steady_linear_root()
+  !> crossflow_linear の初期根（公開値は面電位 3.787 V、経路の最低電位 -4.511 V、Type A）と、その零電流の収支。
+  subroutine check_crossflow_linear_root()
     type(app_config) :: app
     type(mesh_type) :: plate
     type(surface_current_model_result_type) :: result
     type(fixed_reservoir_matching_iteration) :: outer
     real(dp) :: area, electron_in, ion_in, escape
 
-    call configure_fixture(plate, app, 'steady_linear', 0_i32)
+    call configure_fixture(plate, app, 'crossflow_linear', 0_i32)
     call evaluate_surface_current_model(app, result, fixed_outer=outer, plane_height_m=plane_height(app, plate))
-    call assert_true(trim(result%outer_branch) == 'A', 'reference steady_linear root must be Type A')
-    call assert_close_dp(result%phi0_v, 3.787_dp, 1.0e-3_dp, 'reference steady_linear plane potential')
+    call assert_true(trim(result%outer_branch) == 'A', 'reference crossflow_linear root must be Type A')
+    call assert_close_dp(result%phi0_v, 3.787_dp, 1.0e-3_dp, 'reference crossflow_linear plane potential')
     call assert_close_dp(result%species(1)%kinetic_path_potential_v, -4.511_dp, 1.0e-3_dp, &
-                         'reference steady_linear path minimum')
-    call assert_true(trim(result%kinetic_contract) == 'steady_edge_table_v1', 'kinetic contract name')
+                         'reference crossflow_linear path minimum')
+    call assert_true(trim(result%kinetic_contract) == 'crossflow_edge_table_v1', 'kinetic contract name')
     call assert_equal_i32(result%exterior_inflow_species, 1_i32, 'upstream electrons enter from the edge table')
     area = result%reference_area_m2
     electron_in = -result%species(1)%absorbed_current_a/(qe*area)
@@ -194,7 +194,7 @@ contains
     call assert_close_dp(table_flux_above(result%exterior_inflow_energy_edges_ev, result%exterior_inflow_flux_m2_s, &
                                           -min(result%phi0_v, result%species(1)%kinetic_path_potential_v)), &
                          electron_in, 1.0e-9_dp*electron_in, 'the edge table above the access energy is the electron target')
-  end subroutine check_steady_linear_root
+  end subroutine check_crossflow_linear_root
 
   !> 計算例の根の表を持つ closure で、z-high の面平均電位が target_potential_v の箱へ電子を注入する。上流電子は
   !! Maxwell 分布の reservoir からは入らず、表からだけ入る。バッチ平均の粒子数 × 重み / (面積 × バッチ幅) が
@@ -292,7 +292,7 @@ contains
         cfg, batch, layout, state=state, mesh=mesh, snapshot=snapshot, source_plan=source_plan &
         )
       call assert_equal_i32(sum(layout%boundary_global_count), 0_i32, &
-                            'the Maxwellian reservoir must not inject the upstream electrons of a steady root')
+                            'the Maxwellian reservoir must not inject the upstream electrons of a crossflow root')
       call assert_equal_i32(layout%total_slots, layout%exterior_count, 'only the edge-table electrons enter')
       total_count = total_count + real(layout%exterior_count, dp)
       if (batch > sampled_batches) cycle
@@ -322,7 +322,7 @@ contains
                          'the share of electrons 12 eV above the access energy must follow the edge table')
   end subroutine check_edge_table_injection
 
-  !> 観測窓の流出スペクトル（流束 9 割、温度 2.0 eV）で steady の根を更新する。更新後の面電位は sheath-model の
+  !> 観測窓の流出スペクトル（流束 9 割、温度 2.0 eV）で crossflow の根を更新する。更新後の面電位は sheath-model の
   !! 公開値（2.855 V）に近く、receipt を summary.txt の書式で書いて読み戻してから再開すると、保存した枝・面電位・
   !! 目標・面電場・端の分布の表が再構成される。更新前の receipt からの再開（初期根の解き直し）は閉じ方によらない
   !! 経路で、test_fixed_reservoir_coupling が確かめる。
@@ -351,7 +351,7 @@ contains
     unclosed = 0.0_dp
     call refresh%commit_batch(reference_app, reference_plate, mpi, moments, emission_charge, closed, unclosed, 1_i32, &
                               receipts%matching_plane, closure, refreshed)
-    call assert_true(refreshed, 'a full window must refresh the steady root')
+    call assert_true(refreshed, 'a full window must refresh the crossflow root')
     call assert_equal_i32(receipts%matching_plane%iterations, 2_i32, 'accepted solves after one refresh')
     call assert_true(trim(receipts%matching_plane%outer_branch) == 'A', 'the refreshed reference root stays Type A')
     ! 公開値 2.855 V は半 Maxwell 源での値。ここでは同じ源を BEACH の対数 bin のスペクトルで渡す。
@@ -461,7 +461,7 @@ contains
                      'without the sun the refresh keeps the initial upstream')
   end subroutine check_refresh_follows_the_sun
 
-  !> 解けない上流では根を返さず、更新は前回の外部状態を残す。定常接続モデルは中性・電流 0 の風を要るので、
+  !> 解けない上流では根を返さず、更新は前回の外部状態を残す。横流れモデルは中性・電流 0 の風を要るので、
   !! 電子だけ drift を止めた風（電流を運ぶ）は解けない。枝を明示して根が別の枝のときも解を返さない。
   subroutine check_unsolvable_upstream()
     type(app_config) :: app, current_wind, wrong_branch
@@ -493,7 +493,7 @@ contains
     unclosed = 0.0_dp
     call refresh%commit_batch(current_wind, reference_plate, mpi, moments, emission_charge, closed, unclosed, 1_i32, &
                               receipts%matching_plane, closure, refreshed)
-    call assert_true(.not. refreshed, 'a current-carrying wind must not give a steady root')
+    call assert_true(.not. refreshed, 'a current-carrying wind must not give a crossflow root')
     call assert_close_dp(receipts%matching_plane%phi_v, initial_phi, 0.0_dp, 'a failed refresh keeps the plane potential')
     call assert_equal_i32(receipts%matching_plane%iterations, 1_i32, 'a failed refresh is not an accepted solve')
     call assert_close_dp(closure%species(1)%absorbed_current_a, initial_target, 0.0_dp, 'a failed refresh keeps the targets')
@@ -586,7 +586,7 @@ contains
   end function plane_height
 
   !> sheath-model の計算例の風（中性・電流 0。電子とイオンが同じ密度と内向き drift）と、z-high からの光電子
-  !! （36 uA/m^2 の半 Maxwell 放出）を持つ平板の周期セル。外部シースは定常接続モデル。
+  !! （36 uA/m^2 の半 Maxwell 放出）を持つ平板の周期セル。外部シースは横流れモデル。
   subroutine configure_fixture(fixture_mesh, fixture_cfg, closure, refresh_batches)
     type(mesh_type), intent(out) :: fixture_mesh
     type(app_config), intent(out) :: fixture_cfg
@@ -652,4 +652,4 @@ contains
     fixture_cfg%particle_species(3)%deposit_opposite_charge_on_emit = .true.
   end subroutine configure_fixture
 
-end program test_steady_closure
+end program test_crossflow_closure

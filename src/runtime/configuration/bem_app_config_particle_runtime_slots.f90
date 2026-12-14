@@ -115,7 +115,7 @@ contains
           if (source_plan%closure%species(s)%inflow_reservoir_density_m3 > 0.0_dp) then
             face_density_m3 = source_plan%closure%species(s)%inflow_reservoir_density_m3
           end if
-          ! 定常接続モデルの上流電子は端の分布の表から入れる（plan_exterior_inflow）。Maxwell 分布の reservoir は使わない。
+          ! 横流れモデルの上流電子は端の分布の表から入れる（plan_exterior_inflow）。Maxwell 分布の reservoir は使わない。
           if (source_plan%closure%exterior_inflow_species == s) cycle
         end if
         if (.not. use_collective_reservoir_count .or. local_rank == 0_i32) then
@@ -186,7 +186,7 @@ contains
     layout%replaced_face = face
   end subroutine plan_replaced_return
 
-  !> 定常接続モデルの上流電子（端の分布の表）の global 粒子数を決め、面に届く範囲の表を layout へ写す。
+  !> 横流れモデルの上流電子（端の分布の表）の global 粒子数を決め、面に届く範囲の表を layout へ写す。
   !! 面に届くのは E >= -min(面平均電位, 経路の最低電位) の電子で、0 V では切らない。境界をまたぐ bin は
   !! E について一様として按分する（sheath-model の plane_electron_inward_flux_m2_s と同じ）。
   subroutine plan_exterior_inflow()

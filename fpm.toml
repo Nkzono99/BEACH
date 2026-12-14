@@ -60,9 +60,9 @@ source-dir = "tests/fortran"
 main = "test_fixed_reservoir_coupling.f90"
 
 [[test]]
-name = "test_steady_closure"
+name = "test_crossflow_closure"
 source-dir = "tests/fortran"
-main = "test_steady_closure.f90"
+main = "test_crossflow_closure.f90"
 
 [[test]]
 name = "test_sun_schedule"

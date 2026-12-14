@@ -93,12 +93,14 @@ def generate_schema(schema):
         'type': 'string', 'maxLength': 64}
     surface = schema['$defs']['surfaceCurrentModel']['properties']
     surface['fixed_reservoir_closure'] = {
-        'type': 'string', 'enum': ['steady', 'steady_linear', 'presheath', 'finite_column'],
-        'description': 'sheath.closure="fixed_reservoir" only. steady and steady_linear are the steady connected model: '
+        'type': 'string', 'enum': ['crossflow', 'crossflow_linear', 'presheath', 'finite_column'],
+        'description': 'sheath.closure="fixed_reservoir" only. crossflow and crossflow_linear are the crossflow model '
+                       'of sheath-model (closures steady and steady_linear of the steady connected model up to '
+                       'sheath-model v0.6.0; BEACH does not accept those names): '
                        'the plane conditions come from the inner layer between the surface and the sheath edge, the '
                        'electrons enter from the edge distribution of the root, and the far wind must be neutral and '
-                       'current free (equal electron and ion density and drift toward z-high). steady traces the edge '
-                       'electrons to the undisturbed wind (nonlinear edge condition); steady_linear linearizes the '
+                       'current free (equal electron and ion density and drift toward z-high). crossflow traces the edge '
+                       'electrons to the undisturbed wind (nonlinear edge condition); crossflow_linear linearizes the '
                        'exterior response. presheath adds a quasi-neutral outer region with electron replacement; '
                        'finite_column puts a 0 V top at height_m above the matching plane.'}
     surface['fixed_reservoir_height_m'] = {
@@ -107,7 +109,7 @@ def generate_schema(schema):
                        'closure finite_column.'}
     surface['fixed_reservoir_branch'] = {
         'type': 'string', 'enum': ['auto', 'a', 'b', 'c', 'b_out', 'b_nw'], 'default': 'auto',
-        'description': 'auto or one branch of the closure (steady: a, b, c; steady_linear: a, c; presheath: a, b_out, '
+        'description': 'auto or one branch of the closure (crossflow: a, b, c; crossflow_linear: a, c; presheath: a, b_out, '
                        'b_nw, c; finite_column: a, b, c). An explicit branch is the only one accepted, also on outflow '
                        'refresh.'}
     surface['outflow_refresh_batches']['description'] = (
