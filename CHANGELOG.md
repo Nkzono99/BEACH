@@ -5,6 +5,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [4.7.0] - 2026-12-14
+
+既存の閉じ方の結果は 4.6.2 から変わらない（`presheath`・`finite_column` は 1 スレッドの run が一致、Zhao モデルは外部根が一致）。
+
 ### Added
 
 - `sheath.fixed_reservoir.closure` に、sheath-model の横流れモデル `crossflow`（端に入る電子を未擾乱の風までたどる
