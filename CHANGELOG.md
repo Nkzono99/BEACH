@@ -5,6 +5,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [4.8.0] - 2026-12-14
+
+### Added
+
+- `sheath.fixed_reservoir.closure` に希薄波を使う `rarefaction` と、日照と法線風速に応じて横流れと希薄波を選ぶ
+  `diurnal` を追加した。太陽風が表面から遠ざかる場合や光電子を放出しない場合にも、希薄波の音速点から上端面への流入を求める。
+- 移動する太陽に合わせて各 batch で風・光電子放出と外部解を更新できる。
+  [一周の設定例](examples/fixed_reservoir_diurnal.toml)と[切り替え条件・再開時の扱い](docs/models/FixedReservoirClosure.md#日没と日の出)を参照。
+  切り替え時に電位が跳ぶ場合がある。移動する太陽での再開時は表面放出から外部根を解き直す。
+
+### Changed
+
+- sheath-model を v0.8.0 に更新した。低い太陽での希薄波の初期化で、接合面の電位を求めるための光電子のエネルギー区間を細かくした。
+
 ## [4.7.0] - 2026-12-14
 
 既存の閉じ方の結果は 4.6.2 から変わらない（`presheath`・`finite_column` は 1 スレッドの run が一致、Zhao モデルは外部根が一致）。

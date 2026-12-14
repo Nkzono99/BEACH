@@ -36,8 +36,9 @@ title: 外部シースとの接続（固定入射モデル）
 | `crossflow` | 横流れモデル。内層の端に入る電子を、磁化された準中性の外側を通して未擾乱の風までたどる | `A`（内層に谷）、`B`（壁が最高で端へ単調に下がる）、`C`（壁が最低） |
 | `crossflow_linear` | 横流れモデルで、外側の応答を風のまわりで線形化したもの | `A`、`C` |
 
-枝と仮定の詳細は sheath-model の[固定入射モデル](https://github.com/Nkzono99/sheath-model/blob/v0.6.0/docs/model/fixed/index.md)と
-[横流れモデル](https://nkzono99.github.io/sheath-model/model/steady/#steady-connection)にあります。
+枝と仮定の詳細は sheath-model の[固定入射モデル](https://github.com/Nkzono99/sheath-model/blob/v0.8.0/docs/model/fixed/index.md)、
+[横流れモデル](https://github.com/Nkzono99/sheath-model/blob/v0.8.0/docs/model/steady/index.md)、
+[希薄波モデル](https://github.com/Nkzono99/sheath-model/blob/v0.8.0/docs/model/rarefaction/index.md)にあります。
 `sheath.fixed_reservoir.branch="auto"` では、`finite_column` は単調解を先に試し、`presheath` は sheath-model の
 分岐判定の順に試します。`a`・`b` などを書くとその枝だけを、初期根でも外部根の更新でも解きます。横流れモデルは
 放出源ごとに根を 1 つ解き、枝を書いた場合は根がその枝のときだけ受け取ります。
