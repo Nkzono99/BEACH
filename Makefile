@@ -104,6 +104,7 @@ FORTRAN_L1_TARGETS ?= \
 	test_particle_pool \
 	test_step_growth
 FORTRAN_L2_TARGETS ?= \
+	test_steady_closure \
 	test_field_kernel_c \
 	test_periodic_zero_mode_c \
 	test_dynamics_fmm \

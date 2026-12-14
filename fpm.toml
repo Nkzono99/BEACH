@@ -60,6 +60,11 @@ source-dir = "tests/fortran"
 main = "test_fixed_reservoir_coupling.f90"
 
 [[test]]
+name = "test_steady_closure"
+source-dir = "tests/fortran"
+main = "test_steady_closure.f90"
+
+[[test]]
 name = "test_sun_schedule"
 source-dir = "tests/fortran"
 main = "test_sun_schedule.f90"
