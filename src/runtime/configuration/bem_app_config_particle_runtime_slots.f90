@@ -115,6 +115,8 @@ contains
           if (source_plan%closure%species(s)%inflow_reservoir_density_m3 > 0.0_dp) then
             face_density_m3 = source_plan%closure%species(s)%inflow_reservoir_density_m3
           end if
+          ! 定常接続モデルの上流電子は端の分布の表から入れる（plan_exterior_inflow）。Maxwell 分布の reservoir は使わない。
+          if (source_plan%closure%exterior_inflow_species == s) cycle
         end if
         if (.not. use_collective_reservoir_count .or. local_rank == 0_i32) then
           call compute_macro_particles_for_species( &
@@ -134,11 +136,13 @@ contains
     end do
   end if
 
+  call plan_exterior_inflow()
   call plan_replaced_return()
 
   ! Slot segments follow the static sampling order: species by species, the source first, then faces 1..6,
-  ! then the replaced electrons.
+  ! then the electrons of the exterior edge table, then the replaced electrons.
   layout%nsegments = count(layout%source_global_count > 0_i32) + count(layout%boundary_global_count > 0_i32)
+  if (layout%exterior_count > 0_i32) layout%nsegments = layout%nsegments + 1_i32
   if (layout%replaced_count > 0_i32) layout%nsegments = layout%nsegments + 1_i32
   allocate (layout%segment_species(layout%nsegments), layout%segment_kind(layout%nsegments), &
             layout%segment_face(layout%nsegments), layout%segment_begin(layout%nsegments), &
@@ -153,6 +157,9 @@ contains
       if (layout%boundary_global_count(face, s) <= 0_i32) cycle
       call push_segment(s, slot_kind_reservoir_face, face, layout%boundary_global_count(face, s))
     end do
+    if (s == layout%exterior_species .and. layout%exterior_count > 0_i32) then
+      call push_segment(s, slot_kind_exterior_inflow, layout%exterior_face, layout%exterior_count)
+    end if
     if (s == layout%replaced_species .and. layout%replaced_count > 0_i32) then
       call push_segment(s, slot_kind_replaced_return, layout%replaced_face, layout%replaced_count)
     end if
@@ -163,37 +170,88 @@ contains
   layout%ready = .true.
 
 contains
-  !> 外部モデルが置き換えて戻す電子の global 粒子数を決め、bin 表を layout へ写す。期待数の端数は
-  !! (batch, species, kind, face) の counter 乱数で確率的に丸めるので、残差を checkpoint に持たず全 rank で同じ数になる。
+  !> 外部モデルが置き換えて戻す電子の global 粒子数を決め、bin 表を layout へ写す。
   !! 面での法線エネルギーは、流入写像と同じ面平均電位の障壁 boundary_barrier で遠方エネルギーから写す。
   subroutine plan_replaced_return()
-    real(dp) :: total_flux, expected, uniform(1)
-    integer(i32) :: n, k
-
     ! closure は正の数流束の表があるときだけ species を置く。
     s = source_plan%closure%replaced_return_species
     if (.not. source_plan%closure%active .or. s <= 0_i32) return
-    total_flux = sum(source_plan%closure%replaced_return_flux_m2_s)
     face = source_plan%closure%kinetic_face
+    call plan_tabulated_inflow( &
+      slot_kind_replaced_return, source_plan%closure%replaced_return_energy_edges_ev, &
+      source_plan%closure%replaced_return_flux_m2_s, layout%replaced_count, layout%replaced_edges_j, &
+      layout%replaced_cumulative &
+      )
+    layout%replaced_species = s
+    layout%replaced_face = face
+  end subroutine plan_replaced_return
+
+  !> 定常接続モデルの上流電子（端の分布の表）の global 粒子数を決め、面に届く範囲の表を layout へ写す。
+  !! 面に届くのは E >= -min(面平均電位, 経路の最低電位) の電子で、0 V では切らない。境界をまたぐ bin は
+  !! E について一様として按分する（sheath-model の plane_electron_inward_flux_m2_s と同じ）。
+  subroutine plan_exterior_inflow()
+    real(dp), allocatable :: edges(:), flux(:)
+    real(dp) :: phi_face, access_ev
+    integer(i32) :: first, n
+
+    s = source_plan%closure%exterior_inflow_species
+    if (.not. source_plan%closure%active .or. s <= 0_i32) return
+    face = source_plan%closure%kinetic_face
+    ! boundary_barrier は流入写像が面平均電位から作った 2 q phi / m。
+    phi_face = layout%boundary_barrier(face, s)*cfg%particle_species(s)%m_particle/ &
+               (2.0_dp*cfg%particle_species(s)%q_particle)
+    access_ev = -min(phi_face, source_plan%closure%species(s)%kinetic_path_potential_v)
+    associate (table_edges => source_plan%closure%exterior_inflow_energy_edges_ev, &
+               table_flux => source_plan%closure%exterior_inflow_flux_m2_s)
+      n = int(size(table_flux), i32)
+      first = n + 1_i32 - int(count(table_edges(2:) > access_ev), i32)
+      layout%exterior_species = s
+      layout%exterior_face = face
+      ! 届く電子が無ければ粒子を作らない（exterior_count は 0 のまま）。
+      if (first > n) return
+      edges = table_edges(first:)
+      flux = table_flux(first:)
+      if (edges(1) < access_ev) then
+        flux(1) = flux(1)*(edges(2) - access_ev)/(edges(2) - edges(1))
+        edges(1) = access_ev
+      end if
+    end associate
+    if (.not. sum(flux) > 0.0_dp) return
+    call plan_tabulated_inflow( &
+      slot_kind_exterior_inflow, edges, flux, layout%exterior_count, layout%exterior_edges_j, &
+      layout%exterior_cumulative &
+      )
+  end subroutine plan_exterior_inflow
+
+  !> species s が面 face から bin 表（遠方エネルギーの境界 [eV]、bin ごとの数流束）で入る粒子の global 数と、
+  !! sampling 用の表（境界 [J]、流束の累積割合）を作る。期待数の端数は (batch, species, kind, face) の counter 乱数で
+  !! 確率的に丸めるので、残差を checkpoint に持たず全 rank で同じ数になる。
+  subroutine plan_tabulated_inflow(kind, energy_edges_ev, flux_m2_s, global_count, edges_j, cumulative)
+    integer(i32), intent(in) :: kind
+    real(dp), intent(in) :: energy_edges_ev(:), flux_m2_s(:)
+    integer(i32), intent(out) :: global_count
+    real(dp), allocatable, intent(out) :: edges_j(:), cumulative(:)
+    real(dp) :: total_flux, expected, uniform(1)
+    integer(i32) :: n, k
+
+    total_flux = sum(flux_m2_s)
     call make_boundary_inflow_spec(cfg%sim, cfg%particle_species(s), face, face_spec)
     expected = total_flux*compute_face_area_from_bounds(face_spec%inject_face, face_spec%pos_low, face_spec%pos_high)* &
                cfg%sim%batch_duration/cfg%particle_species(s)%w_particle
     if (.not. ieee_is_finite(expected) .or. expected > real(huge(0_i32) - 1_i32, dp)) then
-      error stop 'replaced-return macro particle count exceeds integer range.'
+      error stop 'tabulated-inflow macro particle count exceeds integer range.'
     end if
-    call counter_uniforms(cfg%sim%rng_seed, int([batch_idx, s, slot_kind_replaced_return, face, 0_i32], i64), 1_i64, uniform)
-    layout%replaced_count = int(expected, i32)
-    if (uniform(1) < expected - real(layout%replaced_count, dp)) layout%replaced_count = layout%replaced_count + 1_i32
-    layout%replaced_species = s
-    layout%replaced_face = face
-    n = int(size(source_plan%closure%replaced_return_flux_m2_s), i32)
-    layout%replaced_edges_j = qe*source_plan%closure%replaced_return_energy_edges_ev
-    allocate (layout%replaced_cumulative(n))
+    call counter_uniforms(cfg%sim%rng_seed, int([batch_idx, s, kind, face, 0_i32], i64), 1_i64, uniform)
+    global_count = int(expected, i32)
+    if (uniform(1) < expected - real(global_count, dp)) global_count = global_count + 1_i32
+    n = int(size(flux_m2_s), i32)
+    edges_j = qe*energy_edges_ev
+    allocate (cumulative(n))
     do k = 1_i32, n
-      layout%replaced_cumulative(k) = sum(source_plan%closure%replaced_return_flux_m2_s(:k))/total_flux
+      cumulative(k) = sum(flux_m2_s(:k))/total_flux
     end do
-    layout%replaced_cumulative(n) = 1.0_dp
-  end subroutine plan_replaced_return
+    cumulative(n) = 1.0_dp
+  end subroutine plan_tabulated_inflow
 
   !> 相異なる segment 長を昇順に並べ、帯ごとの最後の slot を求める。
   subroutine build_slot_bands()
@@ -301,6 +359,15 @@ contains
       call sample_tabulated_face_particle_counter( &
         cfg%sim%box_min, cfg%sim%box_max, face_spec%inject_face, face_spec%pos_low, face_spec%pos_high, &
         spec%drift_velocity, spec%m_particle, spec%temperature_k, layout%replaced_edges_j, layout%replaced_cumulative, &
+        layout%boundary_barrier(face, s), cfg%sim%rng_seed, counter, x, v &
+        )
+      w = spec%w_particle
+      emitted = .true.
+    case (slot_kind_exterior_inflow)
+      call make_boundary_inflow_spec(cfg%sim, spec, face, face_spec)
+      call sample_tabulated_face_particle_counter( &
+        cfg%sim%box_min, cfg%sim%box_max, face_spec%inject_face, face_spec%pos_low, face_spec%pos_high, &
+        spec%drift_velocity, spec%m_particle, spec%temperature_k, layout%exterior_edges_j, layout%exterior_cumulative, &
         layout%boundary_barrier(face, s), cfg%sim%rng_seed, counter, x, v &
         )
       w = spec%w_particle

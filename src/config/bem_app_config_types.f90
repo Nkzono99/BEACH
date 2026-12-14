@@ -30,7 +30,8 @@ module bem_app_config_types
     real(dp) :: photoelectron_source_scale = 1.0_dp
     real(dp) :: reference_area_m2 = 0.0_dp
     logical :: has_reference_area_m2 = .false.
-    !> 固定入射モデル（fixed_reservoir）の閉じ方（finite_column / presheath）、有限箱の高さ [m]、枝（auto か閉じ方の枝）。
+    !> 固定入射モデル（fixed_reservoir）の閉じ方（steady / steady_linear / presheath / finite_column）、
+    !! 有限箱の高さ [m]、枝（auto か閉じ方の枝）。steady と steady_linear は sheath-model の定常接続モデル。
     character(len=16) :: fixed_reservoir_closure = ''
     real(dp) :: fixed_reservoir_height_m = 0.0_dp
     character(len=16) :: fixed_reservoir_branch = 'auto'
