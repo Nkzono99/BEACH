@@ -60,6 +60,9 @@ contains
   allocate (layout%source_kind(cfg%n_particle_species), layout%source_global_count(cfg%n_particle_species))
   allocate (layout%boundary_global_count(6, cfg%n_particle_species))
   allocate (layout%boundary_vmin(6, cfg%n_particle_species), layout%boundary_barrier(6, cfg%n_particle_species))
+  allocate (layout%sonic_speed(cfg%n_particle_species), layout%sonic_weight(cfg%n_particle_species))
+  layout%sonic_speed = 0.0_dp
+  layout%sonic_weight = 0.0_dp
   allocate (layout%photo_ray_weight(cfg%n_particle_species))
   layout%source_kind = source_plan%source_kind
   layout%source_global_count = 0_i32
@@ -95,6 +98,10 @@ contains
       do face = 1, 6
         if (.not. boundary_inflow_face_enabled(cfg%particle_species(s), face)) cycle
         call make_boundary_inflow_spec(cfg%sim, cfg%particle_species(s), face, face_spec)
+        if (face == source_plan%closure%kinetic_face .and. source_plan%closure%species(s)%rarefaction_flux_m2_s > 0.0_dp) then
+          call plan_sonic_inflow()
+          cycle
+        end if
         call reservoir_face_velocity_correction( &
           cfg, face_spec, correction_vmin_normal, layout%boundary_barrier(face, s), mesh, snapshot, &
           warn_face_variation=local_rank == 0_i32 .and. &
@@ -170,6 +177,30 @@ contains
   layout%ready = .true.
 
 contains
+  ! The rarefaction solution supplies fluxes at H directly, even when the far wind points outward.
+  subroutine plan_sonic_inflow()
+    real(dp) :: particles, expected
+    particles = source_plan%closure%species(s)%rarefaction_flux_m2_s*cfg%sim%batch_duration* &
+                compute_face_area_from_bounds(face_spec%inject_face, face_spec%pos_low, face_spec%pos_high)
+    layout%sonic_face = face
+    call resolve_inward_normal(face_spec%inject_face, layout%sonic_normal)
+    layout%sonic_speed(s) = source_plan%closure%species(s)%rarefaction_speed_m_s
+    layout%sonic_weight(s) = cfg%particle_species(s)%w_particle
+    if (cfg%particle_species(s)%target_macro_particles_per_batch == -1_i32 .and. layout%sonic_weight(1) > 0.0_dp) &
+      layout%sonic_weight(s) = layout%sonic_weight(1)
+    if (cfg%particle_species(s)%has_target_macro_particles_per_batch .and. &
+        cfg%particle_species(s)%target_macro_particles_per_batch > 0_i32) then
+      layout%boundary_global_count(face, s) = cfg%particle_species(s)%target_macro_particles_per_batch
+      layout%sonic_weight(s) = particles/real(layout%boundary_global_count(face, s), dp)
+    else if (.not. use_collective_reservoir_count .or. local_rank == 0_i32) then
+      expected = particles/layout%sonic_weight(s) + state%boundary_macro_residual(face, s)
+      if (.not. ieee_is_finite(expected) .or. expected > real(huge(0_i32) - 1_i32, dp)) &
+        error stop 'rarefaction inlet macro particle count exceeds integer range.'
+      layout%boundary_global_count(face, s) = int(expected, i32)
+      state%boundary_macro_residual(face, s) = expected - real(layout%boundary_global_count(face, s), dp)
+    end if
+  end subroutine plan_sonic_inflow
+
   !> 外部モデルが置き換えて戻す電子の global 粒子数を決め、bin 表を layout へ写す。
   !! 面での法線エネルギーは、流入写像と同じ面平均電位の障壁 boundary_barrier で遠方エネルギーから写す。
   subroutine plan_replaced_return()
@@ -306,6 +337,7 @@ contains
   integer(i32) :: segment, s, kind, face, local_index
   integer(i64) :: counter(5)
   real(dp) :: sigma, z(3, 1), position_uniform(3)
+  logical :: sonic
   type(particle_species_spec) :: face_spec
 
   if (.not. layout%ready) error stop 'batch injection layout is not initialized.'
@@ -347,12 +379,24 @@ contains
         )
     case (slot_kind_reservoir_face)
       call make_boundary_inflow_spec(cfg%sim, spec, face, face_spec)
+      ! Zero normal drift samples the conditional Maxwellian flux at H. Keep tangential velocities.
+      face_spec%drift_velocity = spec%drift_velocity
+      sonic = face == layout%sonic_face .and. layout%sonic_weight(s) > 0.0_dp
+      if (sonic) then
+        where (layout%sonic_normal /= 0.0_dp) face_spec%drift_velocity = 0.0_dp
+      end if
       call sample_reservoir_face_particle_counter( &
         cfg%sim%box_min, cfg%sim%box_max, face_spec%inject_face, face_spec%pos_low, face_spec%pos_high, &
-        spec%drift_velocity, spec%m_particle, spec%temperature_k, &
+        face_spec%drift_velocity, spec%m_particle, spec%temperature_k, &
         layout%boundary_barrier(face, s), layout%boundary_vmin(face, s), cfg%sim%rng_seed, counter, x, v &
         )
       w = spec%w_particle
+      if (sonic) then
+        w = layout%sonic_weight(s)
+        if (layout%sonic_speed(s) > 0.0_dp) then
+          where (layout%sonic_normal /= 0.0_dp) v = layout%sonic_normal*layout%sonic_speed(s)
+        end if
+      end if
       emitted = .true.
     case (slot_kind_replaced_return)
       call make_boundary_inflow_spec(cfg%sim, spec, face, face_spec)

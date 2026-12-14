@@ -40,6 +40,9 @@ module bem_surface_closure_contract
     real(dp) :: outflow_barrier_potential_v = 0.0_dp
     !> 流入写像の0 V貯留部にあるMaxwellianの密度 [m^-3]。0以下ならspecies設定の密度を使う。
     real(dp) :: inflow_reservoir_density_m3 = 0.0_dp
+    ! 希薄波の面流束。正なら、法線は熱流束分布（速さ 0 を指定）または単色ビーム。
+    real(dp) :: rarefaction_flux_m2_s = 0.0_dp
+    real(dp) :: rarefaction_speed_m_s = 0.0_dp
   end type species_closure_channel_type
 
   type, public :: surface_closure_contract_type

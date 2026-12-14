@@ -1,6 +1,7 @@
 !> 外部モデルから species 別の固定表面電流を解決する。
 module bem_surface_current_model
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+  use, intrinsic :: iso_fortran_env, only: error_unit
   use bem_kinds, only: dp, i32
   use bem_constants, only: k_boltzmann, pi, qe
   use bem_app_config_types, only: app_config
@@ -9,6 +10,7 @@ module bem_surface_current_model
   use bem_surface_closure_contract, only: surface_closure_contract_type
   use sheath_model, only: plasma_input, sheath_solver, sheath_matching_conditions, sheath_matching_iteration, &
                           emission_source, maxwellian_emission, observed_outflow_source, emitted_fluxes, SHEATH_OK, &
+                          SHEATH_NUMERICAL_FAILURE, &
                           fixed_reservoir_input, fixed_reservoir_solver, fixed_reservoir_matching_conditions, &
                           fixed_reservoir_matching_iteration, maxwellian_electrons
   use bem_outflow_spectrum, only: outflow_spectrum_bins, outflow_spectrum_edges_ev
@@ -56,6 +58,7 @@ module bem_surface_current_model
   !! exterior_inflow_* は横流れモデルで面へ入る上流電子の表（端の分布）で、ほかのモデルでは大きさ 0。
   type :: outer_plane_type
     character(len=32) :: kinetic_contract = ''
+    real(dp) :: ion_plane_speed_m_s = 0.0_dp
     character(len=5) :: branch = ''
     logical :: has_valley = .false.
     real(dp) :: plane_potential_v = 0.0_dp
@@ -80,6 +83,7 @@ module bem_surface_current_model
   public :: evaluate_surface_current_model
   public :: evaluate_surface_closure
   public :: solve_zhao_outflow_closure, refresh_zhao_outflow_closure
+  public :: resolved_fixed_closure
   public :: solve_fixed_outflow_closure, refresh_fixed_outflow_closure, fixed_reservoir_closure
 
 contains
@@ -194,14 +198,27 @@ contains
     call surface_photoelectron_source(app, source_density_m3, source_temperature_ev)
     reservoir = fixed_outer_reservoir(app, cell, maxwellian_emission(source_density_m3, source_temperature_ev))
     branch = fixed_branch_name(app%surface_current%fixed_reservoir_branch)
-    if (branch == 'auto') then
-      call outer%initialize_from_wall(reservoir, fixed_solver(app), plane_height_m, status, message)
+    if (resolved_fixed_closure(app, cell) == 'rarefaction') then
+      if (source_density_m3 <= 0.0_dp) then
+        ! No wall photoelectrons. A reflected ambient population enters only via observed crossings.
+        call outer%initialize(reservoir, fixed_solver(app, cell), status, message, branch='C')
+      else
+        call outer%initialize_from_wall(reservoir, fixed_solver(app, cell), plane_height_m, status, message, initial_order='C')
+        if (status == SHEATH_NUMERICAL_FAILURE) then
+          ! A finite C root at grazing incidence can miss the wall-profile interpolation by a few mV.
+          write (error_unit, '(a)') 'WARNING: rarefaction, retrying C with a 0.01 V profile tolerance. '//trim(message)
+          call outer%initialize_from_wall(reservoir, fixed_solver(app, cell), plane_height_m, status, message, &
+                                          initial_order='C', potential_tolerance_v=0.01_dp)
+        end if
+      end if
+    else if (branch == 'auto') then
+      call outer%initialize_from_wall(reservoir, fixed_solver(app, cell), plane_height_m, status, message)
     else
-      call outer%initialize_from_wall(reservoir, fixed_solver(app), plane_height_m, status, message, initial_order=branch)
+      call outer%initialize_from_wall(reservoir, fixed_solver(app, cell), plane_height_m, status, message, initial_order=branch)
       ! initialize_from_wall は枝の方針を auto にするので、面の外部源で設定の枝だけを解き直し、更新でもその枝に限る。
       if (status == SHEATH_OK) then
         reservoir%emission = outer%source()
-        call outer%initialize(reservoir, fixed_solver(app), status, message, branch=branch)
+        call outer%initialize(reservoir, fixed_solver(app, cell), status, message, branch=branch)
       end if
     end if
     if (status /= SHEATH_OK) error stop 'fixed_reservoir surface-current root solve failed: '//trim(message)
@@ -310,7 +327,7 @@ contains
 
     call allocate_closure_channels(app, result)
     result%model = 'fixed_reservoir'
-    call finish_outer_closure(app, fixed_plane(conditions), result, success, message, cell)
+    call finish_outer_closure(app, fixed_plane(app, conditions), result, success, message, cell)
   end subroutine fixed_reservoir_closure
 
   !> 観測した H 外向き流出スペクトルを固定入射モデルの放出源として零電流根を解く（外部根を更新した後の checkpoint
@@ -341,7 +358,7 @@ contains
       return
     end if
     call finish_observed_closure( &
-      app, fixed_plane(outer%conditions()), outer_flux_m2_s, outer_mean_energy_ev, result, success, message, &
+      app, fixed_plane(app, outer%conditions()), outer_flux_m2_s, outer_mean_energy_ev, result, success, message, &
       outer_spectrum_m2_s, cell &
       )
   end subroutine solve_fixed_outflow_closure
@@ -374,7 +391,7 @@ contains
       return
     end if
     call finish_observed_closure( &
-      app, fixed_plane(candidate%conditions()), outer_flux_m2_s, outer_mean_energy_ev, result, success, message, &
+      app, fixed_plane(app, candidate%conditions()), outer_flux_m2_s, outer_mean_energy_ev, result, success, message, &
       outer_spectrum_m2_s, cell &
       )
     if (success) outer = candidate
@@ -545,10 +562,12 @@ contains
 
     branch = fixed_branch_name(app%surface_current%fixed_reservoir_branch)
     if (branch /= 'auto') then
-      call outer%initialize(fixed_outer_reservoir(app, cell, emission), fixed_solver(app), status, message, branch=branch)
+      call outer%initialize(fixed_outer_reservoir(app, cell, emission), fixed_solver(app, cell), status, message, branch=branch)
     else
       order = first_branch
-      select case (trim(app%surface_current%fixed_reservoir_closure))
+      select case (resolved_fixed_closure(app, cell))
+      case ('rarefaction')
+        order = 'C'
       case ('finite_column', 'crossflow')
         do i = 1, size(column_branches)
           if (column_branches(i) /= first_branch) order = trim(order)//' '//column_branches(i)
@@ -562,7 +581,7 @@ contains
           if (presheath_branches(i) /= first_branch) order = trim(order)//' '//presheath_branches(i)
         end do
       end select
-      call outer%initialize(fixed_outer_reservoir(app, cell, emission), fixed_solver(app), status, message, &
+      call outer%initialize(fixed_outer_reservoir(app, cell, emission), fixed_solver(app, cell), status, message, &
                             initial_order=order)
     end if
   end subroutine start_fixed_outer
@@ -602,6 +621,9 @@ contains
     associate (electron => app%particle_species(electron_idx), ion => app%particle_species(ion_idx))
       reservoir%electrons = [maxwellian_electrons(electron%number_density_m3, electron%temperature_k*k_boltzmann/qe, &
                                                   -cell%outward_normal_velocity(electron%drift_velocity))]
+      if (resolved_fixed_closure(app, cell) == 'rarefaction') then
+        reservoir%electrons = [maxwellian_electrons(electron%number_density_m3, electron%temperature_k*k_boltzmann/qe, 0.0_dp)]
+      end if
       reservoir%electron_mass_kg = electron%m_particle
       reservoir%ion_density_m3 = ion%number_density_m3
       reservoir%ion_entry_speed_mps = -cell%outward_normal_velocity(ion%drift_velocity)
@@ -613,31 +635,34 @@ contains
 
   !> 設定の閉じ方と有限箱の高さを持つ固定入射モデルのソルバー。数値設定は sheath-model の既定値
   !! （横流れモデルの閉じ方には数値設定も幾何の入力もない）。
-  function fixed_solver(app) result(solver)
+  function fixed_solver(app, cell) result(solver)
     type(app_config), intent(in) :: app
+    type(irradiation_cell_contract_type), intent(in) :: cell
     type(fixed_reservoir_solver) :: solver
 
-    solver%closure = sheath_model_closure(app%surface_current%fixed_reservoir_closure)
+    solver%closure = resolved_fixed_closure(app, cell)
     solver%height_m = app%surface_current%fixed_reservoir_height_m
   end function fixed_solver
 
-  !> BEACH の閉じ方の名前を、sheath-model の fixed_reservoir_solver%closure の名前へ写す。名前が違うのは横流れモデル
-  !! だけで、sheath-model v0.6.0 はこれを 'steady'・'steady_linear'（定常接続モデル）と呼ぶ。sheath-model の名前を
-  !! source に書くのはここだけにする。
-  pure function sheath_model_closure(beach_closure) result(name)
-    character(len=*), intent(in) :: beach_closure
-    character(len=:), allocatable :: name
+  !> Choose the actual inlet from the signed normal wind and illumination, never from PIC shot noise.
+  function resolved_fixed_closure(app, cell) result(name)
+    type(app_config), intent(in) :: app
+    type(irradiation_cell_contract_type), intent(in) :: cell
+    character(len=32) :: name
+    integer(i32) :: e, i
+    real(dp) :: speed, sound_speed
 
-    select case (trim(beach_closure))
-      ! sheath-model を v0.7 以降（'crossflow'・'crossflow_linear'）に上げるときは、下の 2 つの case を消す。
-    case ('crossflow')
-      name = 'steady'
-    case ('crossflow_linear')
-      name = 'steady_linear'
-    case default
-      name = trim(beach_closure)
-    end select
-  end function sheath_model_closure
+    name = app%surface_current%fixed_reservoir_closure
+    if (name /= 'diurnal') return
+    name = 'rarefaction'
+    if (app%surface_current%photoelectron_source_scale <= 0.0_dp .or. app%surface_current%solar_elevation_deg <= 0.0_dp) return
+    e = species_index(app, app%surface_current%electron_species)
+    i = species_index(app, app%surface_current%ion_species)
+    speed = -cell%outward_normal_velocity(app%particle_species(i)%drift_velocity)
+    sound_speed = sqrt(k_boltzmann*(app%particle_species(e)%temperature_k + app%particle_species(i)%temperature_k)/ &
+                       app%particle_species(i)%m_particle)
+    if (speed >= sound_speed) name = 'crossflow'
+  end function resolved_fixed_closure
 
   !> Zhao モデルの面上の条件。外部障壁は経路の極値電位で、同じ法線エネルギーで戻らない放出電子は脱出だけである。
   function zhao_plane(conditions) result(plane)
@@ -669,16 +694,22 @@ contains
   !! closure から見ると、その分は脱出と同じく面を出て戻らない電子で、置き換えた電子は面へ入る電子に加わる。
   !! 横流れモデル（crossflow、crossflow_linear）では、流入電子は遠方の成分ではなく端の分布の表（exterior_inward）で、
   !! 置き換えはない。経路の最低電位は面と内層の端の間の値（A の谷、B の端、C の面）で、0 V より高いこともある。
-  function fixed_plane(conditions) result(plane)
+  function fixed_plane(app, conditions) result(plane)
+    type(app_config), intent(in) :: app
     type(fixed_reservoir_matching_conditions), intent(in) :: conditions
     type(outer_plane_type) :: plane
     logical :: crossflow
 
     ! conditions%closure は sheath-model の名前で返る。
-    crossflow = trim(conditions%closure) == sheath_model_closure('crossflow') .or. &
-                trim(conditions%closure) == sheath_model_closure('crossflow_linear')
+    crossflow = conditions%closure == 'crossflow' .or. conditions%closure == 'crossflow_linear'
     plane%kinetic_contract = 'fixed_reservoir_barrier_v1'
     if (crossflow) plane%kinetic_contract = 'crossflow_edge_table_v1'
+    if (conditions%closure == 'rarefaction') then
+      plane%kinetic_contract = 'rarefaction_sonic_v1'
+      plane%ion_plane_speed_m_s = sqrt(conditions%ion_entry_speed_mps**2 + 2.0_dp*qe* &
+                                       (conditions%ion_entry_potential_v - conditions%plane_potential_v)/ &
+                                       app%particle_species(species_index(app, app%surface_current%ion_species))%m_particle)
+    end if
     plane%branch = conditions%branch
     plane%has_valley = trim(conditions%branch) == 'A' .or. trim(conditions%branch) == 'B_out'
     ! 横流れモデルの B は面が最高点で、電子が越える最低電位は内層の端にある。
@@ -747,7 +778,7 @@ contains
     character(len=*), intent(out) :: message
     type(irradiation_cell_contract_type), intent(in) :: cell
     integer(i32) :: electron_idx, ion_idx, photo_idx, secondary_idx
-    real(dp) :: area, budget_scale, budget_tolerance, replaced_flux
+    real(dp) :: area, budget_scale, budget_tolerance, replaced_flux, reflected_excess
     real(dp) :: surface_density_m3, surface_temperature_ev, emission_current_density, secondary_escape_density
     logical :: photoelectron_active, secondary_active, reflected_only, reflected_active, secondary_pinned
 
@@ -796,6 +827,14 @@ contains
     end if
     result%photoelectron_return_current_density_a_m2 = &
       result%photoelectron_escape_current_density_a_m2 - result%photoelectron_emission_current_density_a_m2
+    ! In a monotone rarefaction the wall-to-H source also contains wind electrons
+    ! turning below H. With no SEE, escape above the entire PE current can only
+    ! come from those electrons. Pin that excess to the wind, never to PE absorption.
+    reflected_excess = 0.0_dp
+    if (plane%ion_plane_speed_m_s > 0.0_dp .and. photoelectron_active .and. .not. secondary_active) then
+      reflected_excess = max(0.0_dp, result%photoelectron_return_current_density_a_m2)
+      result%photoelectron_return_current_density_a_m2 = result%photoelectron_return_current_density_a_m2 - reflected_excess
+    end if
     result%net_current_density_a_m2 = result%electron_current_density_a_m2 + &
                                       result%ion_current_density_a_m2 + &
                                       result%photoelectron_escape_current_density_a_m2
@@ -876,7 +915,7 @@ contains
         result%species(photo_idx)%has_escape_target = .true.
         result%species(photo_idx)%emission_current_a = &
           checked_area_current(area, result%photoelectron_emission_current_density_a_m2)
-        if (secondary_pinned) then
+        if (secondary_pinned .or. reflected_excess > 0.0_dp) then
           ! Type C では放出電子が全て脱出する。PE は帰還 0・脱出 = 放出に固定し、残りの脱出束を SEE に充てる。
           result%species(photo_idx)%absorbed_current_a = 0.0_dp
           result%species(photo_idx)%escaped_particle_current_a = -result%species(photo_idx)%emission_current_a
@@ -917,7 +956,12 @@ contains
                                                            )
         result%species(secondary_idx)%escaped_particle_current_a = -checked_area_current(area, secondary_escape_density)
       end if
-      if (reflected_active .and. (photoelectron_active .or. secondary_active)) then
+      if (reflected_excess > 0.0_dp) then
+        result%species(electron_idx)%absorbed_current_a = &
+          checked_area_current(area, result%electron_current_density_a_m2 + reflected_excess)
+        result%species(electron_idx)%has_escape_target = .true.
+        result%species(electron_idx)%escaped_particle_current_a = -checked_area_current(area, reflected_excess)
+      else if (reflected_active .and. (photoelectron_active .or. secondary_active)) then
         ! 外部根の源にセル内で反射して H を抜けた上流電子を含めるとき、根の脱出・帰還は放出電子と反射電子の合算に
         ! 対する値になる。追跡した反射電子の脱出・帰還を放出電子側の目標から差し引き、脱出した反射電子は壁に届かない
         ! ので電子の吸収目標に足し戻す（bem_simulator_charge の固定電流 closure）。
@@ -954,6 +998,11 @@ contains
       ! 設定の太陽風密度をそのまま電子源に使うと流入fluxが根の電子電流からずれる。固定入射モデルは設定の密度のまま。
       result%species(electron_idx)%inflow_reservoir_density_m3 = plane%electron_reservoir_density_m3
       result%species(ion_idx)%inflow_reservoir_density_m3 = plane%ion_reservoir_density_m3
+      if (plane%ion_plane_speed_m_s > 0.0_dp) then
+        result%species(ion_idx)%rarefaction_flux_m2_s = plane%ion_inward_flux_m2_s
+        result%species(ion_idx)%rarefaction_speed_m_s = plane%ion_plane_speed_m_s
+        result%species(electron_idx)%rarefaction_flux_m2_s = plane%electron_inward_flux_m2_s
+      end if
       ! 放出電子（PE・SEE）も上流電子と同じ外部障壁を通る。Zhao モデルでは障壁は経路の極値電位と同じで、
       ! 固定入射モデルの B_out・B_nw では無衝突シース内で折り返す最も低い電位（帯）になる。
       result%species([electron_idx, ion_idx])%has_outflow_kinetic_barrier = .true.

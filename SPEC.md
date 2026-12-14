@@ -401,7 +401,7 @@ Maxwell分布1成分、イオンはZhaoと同じ超音速流体（圧力係数1�
 初期根は、表面PEの半Maxwell源で表面から解いた解をz-high（mesh最上点からの高さ$H$）で評価した状態から始め
 （sheath-modelの`initialize_from_wall`）、その解でz-highを上向きに横切る電子を放出源とします。`sheath.fixed_reservoir.closure`は`finite_column`（高さ`height_m`に0 Vの上端、枝A/B/C）か
 `presheath`（電子置換のある準中性の外側領域、枝A/B_out/B_nw/C）で、`branch`は`"auto"`か閉じ方の枝です。preflightは、
-PEの存在（sheath-modelの固定入射モデルは正の放出源を要求する）、`finite_column`の正の高さ、`presheath`の高さなしと
+PEの存在（`diurnal`・`rarefaction`を除く）、`finite_column`の正の高さ、`presheath`の高さなしと
 電子・イオン密度の一致（相対$10^{-10}$）、枝名と閉じ方の対応、`[sheath.zhao]`を書かないことを検証します。
 種の役割、流入・開放境界、周期セルと場の条件、固定電流targetの割当、SEE・反射電子の配分、外部根の更新はZhaoと共通です。
 
@@ -432,6 +432,11 @@ access電位に記録します。置き換えはなく、外向き電子は$K<\p
 targetは固定入射モデルの式で$\Gamma_{repl}=0$、kinetic contractは`crossflow_edge_table_v1`です。外部根の更新・日周での解き直し・
 再開（保存した枝と放出源から解き直す）は固定入射モデルと同じで、根は放出源ごとに1つなので、枝を明示して根が別の枝なら
 根なしとして扱います。
+
+日周を扱う`diurnal`は、PE源が正かつ内向き法線風速が音速以上で`crossflow`、それ以外で`rarefaction`を使います。
+後者では希薄波解の流入束、熱電子、音速の端から加速したイオンを使います（`rarefaction_sonic_v1`）。
+どちらも太陽を動かすときは各試行の中点で入射と目標電流を更新し、夜間のPE放出を止めます。
+日の出・日没・モデル変更時と再開時には表面放出から解き直します。切り替えで電位の連続性は要求しません。
 
 このstationary modelはbox外の電場・空間電荷・Debye shielding・return軌道・遅延を解かず、
 `outflow_refresh_batches=0`ではrun中の表面電位に応じてtargetを再計算しません。z-high反射は外部turning pointまでの距離・飛行時間を省略するadiabaticな境界closureです。

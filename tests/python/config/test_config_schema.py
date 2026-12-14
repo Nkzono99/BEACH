@@ -194,6 +194,24 @@ def test_schema_checks_fixed_reservoir_closure_keys():
     assert schema_errors(no_photo, schema)
 
 
+def test_schema_accepts_signed_wind_closures_with_or_without_sunlight():
+    schema, _ = load_schema()
+    for closure in ('diurnal', 'rarefaction'):
+        config = _example('fixed_reservoir_diurnal.toml')
+        fixed = config['sheath']['fixed_reservoir']
+        fixed['closure'] = closure
+        assert schema_errors(config, schema) == []
+        for branch in ('a', 'b', 'b_out', 'b_nw'):
+            fixed['branch'] = branch
+            assert schema_errors(config, schema)
+        fixed['branch'] = 'c'
+        config['sheath']['photoelectrons'] = {'source_scale': 0.0}
+        del config['sheath']['species']['photoelectron']
+        assert schema_errors(config, schema) == []
+        fixed['height_m'] = 50.0
+        assert schema_errors(config, schema)
+
+
 def test_schema_checks_crossflow_closure_keys():
     schema, _ = load_schema()
     crossflow = _example('fixed_reservoir_crossflow.toml')

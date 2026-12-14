@@ -45,7 +45,7 @@ program test_crossflow_closure
   type(surface_current_model_result_type) :: reference_model
   type(fixed_reservoir_matching_iteration) :: reference_outer
 
-  call test_init(6)
+  call test_init(8)
   call configure_fixture(reference_plate, reference_app, 'crossflow', 1_i32)
   call evaluate_surface_current_model(reference_app, reference_model, fixed_outer=reference_outer, &
                                       plane_height_m=plane_height(reference_app, reference_plate))
@@ -75,9 +75,61 @@ program test_crossflow_closure
   call check_unsolvable_upstream()
   call test_end()
 
+  call test_begin('diurnal_sonic_flux_and_ion_energy')
+  call check_dark_inlet()
+  call test_end()
+  call test_begin('diurnal_targets_follow_the_current_batch')
+  call check_diurnal_targets()
+  call test_end()
   call test_summary()
 
 contains
+
+  subroutine check_diurnal_targets()
+    type(app_config) :: cfg
+    type(mesh_type) :: mesh
+    type(sim_stats) :: receipts
+    type(surface_closure_contract_type) :: closure
+    type(zhao_outflow_refresh_type) :: refresh
+    logical :: changed
+
+    call configure_fixture(mesh, cfg, 'diurnal', 1_i32)
+    cfg%sun%model = 'diurnal'
+    call refresh%initialize(cfg, mesh, receipts%matching_plane, closure)
+    cfg%surface_current%solar_elevation_deg = 30.0_dp
+    cfg%particle_species(1:2)%drift_velocity(3) = -0.5_dp*wind_speed
+    call refresh%prepare_sun(cfg, mesh, closure, changed)
+    call assert_true(changed, 'update before the first illuminated batch')
+    call assert_close_dp(closure%species(3)%emission_current_a, 0.5_dp*pe_current_a_m2*cell_width**2, &
+                         1.0e-9_dp*pe_current_a_m2*cell_width**2, 'project the source at the current elevation')
+  end subroutine check_diurnal_targets
+
+  subroutine check_dark_inlet()
+    type(app_config) :: cfg
+    type(mesh_type) :: mesh
+    type(surface_current_model_result_type) :: result
+    type(fixed_reservoir_matching_iteration) :: outer
+    type(fixed_reservoir_matching_conditions) :: edge
+    real(dp) :: gain, flux
+    integer :: j
+
+    call configure_fixture(mesh, cfg, 'diurnal', 1_i32)
+    cfg%surface_current%photoelectron_source_scale = 0.0_dp
+    do j = 0, 1
+      cfg%particle_species(1)%drift_velocity(3) = j*wind_speed
+      cfg%particle_species(2)%drift_velocity(3) = j*wind_speed
+      call evaluate_surface_current_model(cfg, result, fixed_outer=outer, plane_height_m=plane_height(cfg, mesh))
+      edge = outer%conditions()
+      call assert_true(result%kinetic_contract == 'rarefaction_sonic_v1', 'use a sonic inlet for signed dark wind')
+      call assert_true(result%outer_branch == 'C' .and. result%phi0_v < edge%ion_entry_potential_v, 'negative monotone layer')
+      call assert_true(.not. result%photoelectron_active, 'no photons on the dark side')
+      flux = result%species(2)%rarefaction_flux_m2_s
+      call assert_true(flux > 0.0_dp, 'finite flux towards the wall')
+      call assert_close_dp(result%species(1)%rarefaction_flux_m2_s, flux, 1.0e-8_dp*flux, 'dark current balance')
+      gain = cfg%particle_species(2)%m_particle*(result%species(2)%rarefaction_speed_m_s**2 - edge%ion_entry_speed_mps**2)/(2*qe)
+      call assert_close_dp(gain, edge%ion_entry_potential_v - result%phi0_v, 1.0e-9_dp, 'energy gained from sonic edge to H')
+    end do
+  end subroutine check_dark_inlet
 
   !> crossflow の初期根。sheath-model の公開値（面電位 3.912 V、面電場 8.07 V/m、経路の最低電位 -4.324 V、Type A）に
   !! 一致し、写像が横流れモデルのもの（端の分布の表で入れる、置き換えなし、外部障壁 = 経路の最低電位）で

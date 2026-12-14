@@ -664,6 +664,12 @@ program test_app_config_parser
   call test_end()
 
   call test_begin('fixed_reservoir_config')
+  call write_lines_variant('examples/fixed_reservoir_diurnal.toml', fixed_reservoir_variant_path, &
+                           ['    -405299.88897,', '    -405299.88897,'], ['    405299.88897,', '    405299.88897,'])
+  call default_app_config(cfg)
+  call load_app_config(fixed_reservoir_variant_path, cfg)
+  call assert_true(cfg%particle_species(2)%w_particle > 0.0_dp, 'outward wind must allow a sonic ion inlet')
+  call delete_file_if_exists(fixed_reservoir_variant_path)
   call default_app_config(cfg)
   call load_app_config('examples/fixed_reservoir_finite_column.toml', cfg)
   call assert_true(trim(cfg%surface_current%model) == 'fixed_reservoir', 'fixed-reservoir model mismatch')
@@ -1342,13 +1348,13 @@ contains
     call reject_fixed_variant(keys, lines, 'examples/zero_current_no_photo.toml', 'requires photoelectrons')
     key = 'closure = "presheath"'
     line = 'closure = "matched"'
-    call reject_fixed_variant(key, line, presheath, 'must be "crossflow", "crossflow_linear", "presheath" or "finite_column"')
+    call reject_fixed_variant(key, line, presheath, 'must be "crossflow", "crossflow_linear", "rarefaction", "diurnal"')
     ! sheath-model v0.6.0 までの名前（steady・steady_linear）は設定値として受け付けない。
     key = 'closure = "crossflow"'
     line = 'closure = "steady"'
-    call reject_fixed_variant(key, line, crossflow, 'must be "crossflow", "crossflow_linear", "presheath" or "finite_column"')
+    call reject_fixed_variant(key, line, crossflow, 'must be "crossflow", "crossflow_linear", "rarefaction", "diurnal"')
     line = 'closure = "steady_linear"'
-    call reject_fixed_variant(key, line, crossflow, 'must be "crossflow", "crossflow_linear", "presheath" or "finite_column"')
+    call reject_fixed_variant(key, line, crossflow, 'must be "crossflow", "crossflow_linear", "rarefaction", "diurnal"')
     ! 横流れモデル: 高さを取らず、枝は crossflow が a・b・c、crossflow_linear が a・c。
     key = 'branch ='
     line = 'branch = "auto"'//nl//'height_m = 50.0'

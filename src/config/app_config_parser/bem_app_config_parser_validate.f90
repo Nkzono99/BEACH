@@ -1,5 +1,6 @@
 !> lint 済みの設定から電場・流束・粒子重みを導出し、計算結果を検査する。
 submodule(bem_app_config_parser) bem_app_config_parser_validate
+  use bem_constants, only: k_boltzmann
   use bem_config_helpers, only: resolve_inward_normal, &
                                 boundary_face_name, boundary_inflow_face_enabled
   implicit none
@@ -51,8 +52,9 @@ contains
   module procedure resolve_boundary_inflow_weight
   type(particle_species_spec) :: spec
   real(dp) :: physical_rate, area, inward_normal(3), gamma_in
-  integer :: face
+  integer :: face, e
   character(len=6) :: face_name
+  real(dp) :: reference_velocity(3)
 
   spec = cfg%particle_species(species_idx)
   call validate_flux_driven_parameters(cfg, species_idx, spec)
@@ -62,9 +64,27 @@ contains
     call boundary_face_name(face, face_name)
     call resolve_inward_normal(face_name, inward_normal)
     area = compute_face_area_from_bounds(face_name, cfg%sim%box_min, cfg%sim%box_max)
+    reference_velocity = spec%drift_velocity
+    ! A receding cold wind can have zero Maxwellian flux. For the nominal sampling weight
+    ! use the full incident speed, or sound speed for a stationary ion population. The
+    ! sonic inlet sets the actual particle weights from the solved plane flux at runtime.
+    if (cfg%surface_current%model == 'fixed_reservoir' .and. &
+        (cfg%surface_current%fixed_reservoir_closure == 'diurnal' .or. &
+         cfg%surface_current%fixed_reservoir_closure == 'rarefaction') .and. &
+        (spec%species_key == cfg%surface_current%ion_species .or. spec%species_key == cfg%surface_current%electron_species) &
+        .and. dot_product(reference_velocity, inward_normal) <= 0.0_dp) then
+      reference_velocity = norm2(spec%drift_velocity)*inward_normal
+      if (spec%species_key == cfg%surface_current%ion_species .and. norm2(reference_velocity) == 0.0_dp) then
+        do e = 1, cfg%n_particle_species
+          if (cfg%particle_species(e)%species_key /= cfg%surface_current%electron_species) cycle
+          reference_velocity = sqrt(k_boltzmann*(cfg%particle_species(e)%temperature_k + spec%temperature_k)/ &
+                                    spec%m_particle)*inward_normal
+        end do
+      end if
+    end if
     gamma_in = compute_inflow_flux_from_drifting_maxwellian( &
                spec%number_density_m3, spec%temperature_k, spec%m_particle, &
-               spec%drift_velocity, inward_normal &
+               reference_velocity, inward_normal &
                )
     physical_rate = physical_rate + gamma_in*area
   end do

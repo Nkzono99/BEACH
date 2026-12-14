@@ -16,7 +16,7 @@ module bem_sun_schedule
   public :: sun_schedule_active
   public :: sun_hour_angle_deg
   public :: sun_unit_vector
-  public :: sun_elevation_deg
+  public :: sun_elevation_deg, night_capable
   public :: sun_min_elevation_deg
   public :: apply_sun_schedule
   public :: require_sun_above_minimum
@@ -91,6 +91,17 @@ contains
 
     if (.not. sun_schedule_active(app%sun)) return
     s = sun_unit_vector(app%sun, time_s)
+    if (night_capable(app)) then
+      if (s(3) <= 32.0_dp*epsilon(1.0_dp)) then
+        app%surface_current%photoelectron_source_scale = 0.0_dp
+        do i = 1, size(app%sun%photo_species_idx)
+          app%particle_species(app%sun%photo_species_idx(i))%emit_current_density_a_m2 = 0.0_dp
+        end do
+      else if (size(app%sun%photo_species_idx) > 0) then
+        if (photo_ray_periodic_crossings(app%sim%box_min, app%sim%box_max, s) > app%sim%raycast_max_bounce) &
+          error stop 'Sunlit batch exceeds particles.raycast.max_bounces. Increase the bounce limit for this grazing angle.'
+      end if
+    end if
     do i = 1, size(app%sun%photo_species_idx)
       idx = app%sun%photo_species_idx(i)
       app%particle_species(idx)%ray_direction = -s
@@ -102,6 +113,13 @@ contains
     end do
     if (app%sun%couple_sheath) app%surface_current%solar_elevation_deg = sun_elevation_deg(app%sun, time_s)
   end subroutine apply_sun_schedule
+
+  pure logical function night_capable(app)
+    type(app_config), intent(in) :: app
+    night_capable = app%surface_current%model == 'fixed_reservoir' .and. &
+                    (app%surface_current%fixed_reservoir_closure == 'diurnal' .or. &
+                     app%surface_current%fixed_reservoir_closure == 'rarefaction')
+  end function night_capable
 
   !> この process が進める [t0, t1] で太陽高度が min_elevation_deg を下回るなら停止する。
   !! 光線は上端面から内向きでなければならず、外部根のイオン入口は preflight が最低高度で超音速を確かめている。
@@ -126,8 +144,11 @@ contains
     real(dp), intent(in) :: box_min(3), box_max(3), s(3)
     real(dp) :: drop
 
+    crossings = 0_i32
+    if (s(3) <= 0.0_dp) return
     drop = (box_max(3) - box_min(3))/s(3)
-    crossings = int(ceiling(drop*(abs(s(1))/(box_max(1) - box_min(1)) + abs(s(2))/(box_max(2) - box_min(2)))), i32) + 1_i32
+    crossings = ceiling(min(real(huge(1_i32) - 1_i32, dp), drop*(abs(s(1))/(box_max(1) - box_min(1)) + &
+                                                                 abs(s(2))/(box_max(2) - box_min(2)))), kind=i32) + 1_i32
   end function photo_ray_periodic_crossings
 
   !> [t0, t1] で太陽を追う光線が床まで届く前に bounce 上限で消えるなら停止する。区間を細かく見て最大の越境回数を使う。
@@ -143,6 +164,7 @@ contains
 
     if (.not. sun_schedule_active(app%sun)) return
     if (size(app%sun%photo_species_idx) == 0) return
+    if (night_capable(app)) return ! Check the actual sunlit trial times instead of sampling across the horizon.
     crossings = 0_i32
     do i = 0, samples
       t = t0 + (t1 - t0)*real(i, dp)/real(samples, dp)
