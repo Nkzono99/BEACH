@@ -5,6 +5,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [4.8.1] - 2026-12-15
+
+### Fixed
+
+- sheath-model を v0.9.0 に更新した。横流れの Type B で上端面の流出スペクトルを使うときに、
+  脱出流束の積分誤差で外部解を更新できないことがあった。入力と再開の形式は従来と同じ。
+
 ## [4.8.0] - 2026-12-14
 
 ### Added

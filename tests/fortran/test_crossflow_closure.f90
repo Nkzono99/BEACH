@@ -45,7 +45,7 @@ program test_crossflow_closure
   type(surface_current_model_result_type) :: reference_model
   type(fixed_reservoir_matching_iteration) :: reference_outer
 
-  call test_init(8)
+  call test_init(9)
   call configure_fixture(reference_plate, reference_app, 'crossflow', 1_i32)
   call evaluate_surface_current_model(reference_app, reference_model, fixed_outer=reference_outer, &
                                       plane_height_m=plane_height(reference_app, reference_plate))
@@ -65,6 +65,10 @@ program test_crossflow_closure
 
   call test_begin('crossflow_refresh_survives_the_summary_checkpoint')
   call check_refresh_checkpoint_round_trip()
+  call test_end()
+
+  call test_begin('crossflow_type_b_resolves_two_temperature_outflow')
+  call check_type_b_outflow()
   call test_end()
 
   call test_begin('crossflow_refresh_follows_the_diurnal_upstream')
@@ -445,6 +449,42 @@ contains
                                           -min(restored%phi_v, restored_closure%species(1)%kinetic_path_potential_v)), &
                          updated_inflow, 1.0e-6_dp*updated_inflow, 'restart reproduces the flux of the edge table')
   end subroutine check_refresh_checkpoint_round_trip
+
+  !> 冷たい風の Type B。障壁が bin の途中にあっても脱出流束は両端での累積流束の間にある。
+  subroutine check_type_b_outflow()
+    type(app_config) :: app
+    type(irradiation_cell_contract_type) :: cell
+    type(surface_current_model_result_type) :: result
+    type(fixed_reservoir_matching_iteration) :: outer
+    type(fixed_reservoir_matching_conditions) :: root
+    real(dp) :: edges(outflow_spectrum_bins + 1), tail(outflow_spectrum_bins + 1), spectrum(outflow_spectrum_bins)
+    integer(i32) :: status
+    integer :: k
+    character(len=512) :: message
+    logical :: success
+
+    app = reference_app
+    app%particle_species(1)%temperature_k = 3.5_dp*kelvin_per_ev
+    call resolve_irradiation_cell_contract(app, cell, status, message)
+    call assert_equal_i32(status, 0_i32, 'the test cell must resolve: '//trim(message))
+    if (status /= 0_i32) return
+    edges = outflow_spectrum_edges_ev()
+    tail = pe_current_a_m2/qe*(0.8_dp*exp(-edges/1.6_dp) + 0.2_dp*exp(-edges/4.0_dp))
+    tail(size(tail)) = 0.0_dp
+    spectrum = tail(:outflow_spectrum_bins) - tail(2:)
+    call solve_fixed_outflow_closure(app, pe_current_a_m2/qe, 2.08_dp, 'B', result, success, message, spectrum, cell, outer)
+    call assert_true(success, 'the two-temperature spectrum must admit a Type B solution: '//trim(message))
+    if (.not. success) return
+    root = outer%conditions()
+    call assert_true(result%outer_branch == 'B', 'the matching plane must report Type B')
+    call assert_close_dp(result%phi0_v, 10.919377_dp, 5.0e-4_dp, 'the plane potential must follow the resolved spectrum')
+    call assert_close_dp(root%net_current_a_m2, 0.0_dp, 1.0e-7_dp*qe*wind_density*wind_speed, 'the net current must vanish')
+    k = count(edges <= plane_electron_escape_threshold_ev(root, result%phi0_v))
+    call assert_true(k >= 1 .and. k <= outflow_spectrum_bins, 'the barrier must lie in the measured energy range')
+    if (k < 1 .or. k > outflow_spectrum_bins) return
+    call assert_true(root%emitted_escape_flux_m2_s >= tail(k + 1) .and. root%emitted_escape_flux_m2_s <= tail(k), &
+                     'the escaping flux must be bounded by the tails at the bin edges')
+  end subroutine check_type_b_outflow
 
   !> 日周の太陽では、太陽風の法線成分（電子とイオンの drift。中性・電流 0 のまま両方が変わる）が更新のたびに変わる。
   !! 太陽を有効にした更新は今の設定の風で根を解き直し、同じ流出で直接解いた根と一致する。太陽のない更新は
