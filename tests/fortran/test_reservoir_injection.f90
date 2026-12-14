@@ -6,7 +6,7 @@ program test_reservoir_injection
                             species_from_defaults, seed_particles_from_config, init_particle_batch_from_config
   use bem_app_config_runtime, only: particle_source_plan_type, build_particle_source_plan, &
                                     batch_injection_layout_type, build_batch_injection_layout, make_boundary_inflow_spec, &
-                                    generate_batch_slot, slot_kind_replaced_return, &
+                                    generate_batch_slot, slot_kind_replaced_return, slot_kind_exterior_inflow, &
                                     compute_face_average_potential, compute_wall_box_potential_statistics, &
                                     reservoir_face_velocity_correction
   use bem_app_config_types, only: particle_inflow_reservoir, particle_species_spec
@@ -33,7 +33,7 @@ program test_reservoir_injection
   real(dp) :: gamma1, area1, expected_w1
   real(dp) :: inward_normal(3)
 
-  call test_init(10)
+  call test_init(11)
 
   call test_begin('snapshot_infinity_barrier')
   call test_snapshot_infinity_barrier()
@@ -49,6 +49,15 @@ program test_reservoir_injection
 
   call test_begin('replaced_return_follows_the_closure_spectrum')
   call test_replaced_return_layout()
+  call test_end()
+
+  call test_begin('exterior_inflow_follows_the_edge_table_above_the_access_energy')
+  ! 経路の最低電位が 0 V より高い（端が最低の単調な根）: E < 0 の bin も届く。
+  call test_exterior_inflow_layout(0.5_dp, 1.0_dp, 3.3_dp)
+  ! 谷が面より低い: 谷を越える E >= 0.5 eV の分（2 番目の bin の半分と 3 番目の bin）。
+  call test_exterior_inflow_layout(-0.5_dp, 1.0_dp, 2.0_dp)
+  ! 面が経路の最低電位より低い: 面に届く E >= 0.25 eV の分。
+  call test_exterior_inflow_layout(0.5_dp, -0.25_dp, 2.5_dp)
   call test_end()
 
   call test_begin('boundary_inflow_full_faces_and_volume_source')
@@ -368,6 +377,112 @@ contains
     call assert_close_dp(energy_sum/real(sampled, dp), expected_mean, 0.05_dp, &
                          'mean far energy must follow the bin fluxes')
   end subroutine test_replaced_return_layout
+
+  !> 横流れモデルの上流電子（closure の exterior_inflow）は、species の Maxwell 分布の reservoir からは入らず、
+  !! 端の分布の表から入る。面に届くのは遠方エネルギー E >= -min(面平均電位, 経路の最低電位) の分で、0 V では切らない。
+  !! 境界をまたぐ bin は E について一様として按分するので、バッチ平均の粒子数は届く分の数流束 expected_flux × 面積 ×
+  !! バッチ幅 / 重みになり、注入した電子の E は届く下限以上で表の範囲に収まる。
+  subroutine test_exterior_inflow_layout(path_potential_v, face_potential_v, expected_flux)
+    real(dp), intent(in) :: path_potential_v, face_potential_v, expected_flux
+    integer(i32), parameter :: batches = 400_i32
+    real(dp), parameter :: edges(4) = [-0.5_dp, 0.0_dp, 1.0_dp, 2.0_dp], flux(3) = [0.3_dp, 2.0_dp, 1.0_dp]
+    real(dp), parameter :: electron_mass = 9.1093837015e-31_dp
+    type(app_config) :: cfg
+    type(particle_source_plan_type) :: source_plan
+    type(batch_injection_layout_type) :: layout
+    type(mesh_type) :: mesh
+    type(injection_state) :: state
+    type(electrostatic_snapshot_type) :: snapshot
+    type(surface_closure_contract_type) :: closure
+    type(particle_species_spec) :: face_spec
+    real(dp) :: v0(3, 1), v1(3, 1), v2(3, 1), x(3), v(3), w, q, m, phi_face, energy_ev, total_count, access_ev
+    real(dp) :: lowest_ev
+    integer(i32) :: batch, slot, segment, local_index, species_idx, source_element, collision_status, bounce_count
+    logical :: emitted, counts_bounded
+
+    v0(:, 1) = [0.0_dp, 0.0_dp, 0.5_dp]
+    v1(:, 1) = [1.0_dp, 0.0_dp, 0.5_dp]
+    v2(:, 1) = [0.0_dp, 1.0_dp, 0.5_dp]
+    call init_mesh(mesh, v0, v1, v2, q0=[0.0_dp])
+    mesh%elem_vacuum_sign = 1_i32
+    call default_app_config(cfg)
+    cfg%sim%batch_count = batches
+    cfg%sim%batch_duration = 1.0_dp
+    cfg%sim%use_box = .true.
+    cfg%sim%box_min = [0.0_dp, 0.0_dp, 0.0_dp]
+    cfg%sim%box_max = [1.0_dp, 1.0_dp, 1.0_dp]
+    cfg%sim%e0 = [0.0_dp, 0.0_dp, -1.0_dp]
+    cfg%sim%injection_face_phi_grid_n = 2_i32
+    cfg%n_particle_species = 1_i32
+    cfg%particle_species(1) = species_from_defaults()
+    cfg%particle_species(1)%source_mode = 'volume_seed'
+    cfg%particle_species(1)%npcls_per_step = 0_i32
+    ! Maxwell 分布の reservoir として使えば 1 バッチに 10 個入る密度と drift。表から入れる種では使わない。
+    cfg%particle_species(1)%number_density_m3 = 10.0_dp
+    cfg%particle_species(1)%temperature_k = 0.0_dp
+    cfg%particle_species(1)%drift_velocity = [0.0_dp, 0.0_dp, -1.0_dp]
+    cfg%particle_species(1)%q_particle = -qe
+    cfg%particle_species(1)%m_particle = electron_mass
+    cfg%particle_species(1)%w_particle = 1.0_dp
+    cfg%particle_species(1)%has_w_particle = .true.
+    cfg%particle_species(1)%boundary_inflow_high(3) = particle_inflow_reservoir
+    call make_boundary_inflow_spec(cfg%sim, cfg%particle_species(1), 6_i32, face_spec)
+    ! 一様場の大きさを、z-high の面平均電位が face_potential_v になるように決める（電位は場に比例する）。
+    call snapshot%init(mesh, cfg%sim, cfg%periodic2)
+    call snapshot%refresh(mesh)
+    call compute_face_average_potential(mesh, cfg%sim, face_spec, snapshot, phi_face)
+    cfg%sim%e0(3) = -face_potential_v/phi_face
+    call snapshot%init(mesh, cfg%sim, cfg%periodic2)
+    call snapshot%refresh(mesh)
+    call compute_face_average_potential(mesh, cfg%sim, face_spec, snapshot, phi_face)
+    call assert_close_dp(phi_face, face_potential_v, 1.0e-12_dp, 'the fixture must set the face potential')
+    allocate (closure%species(1))
+    closure%active = .true.
+    closure%kinetic_face = 6_i32
+    closure%species(1)%has_inflow_kinetic_map = .true.
+    closure%species(1)%kinetic_path_potential_v = path_potential_v
+    closure%exterior_inflow_species = 1_i32
+    closure%exterior_inflow_energy_edges_ev = edges
+    closure%exterior_inflow_flux_m2_s = flux
+    allocate (state%macro_residual(1), state%boundary_macro_residual(6, 1))
+    state%macro_residual = 0.0_dp
+    state%boundary_macro_residual = 0.0_dp
+    call build_particle_source_plan(cfg, source_plan, closure=closure)
+
+    access_ev = -min(phi_face, path_potential_v)
+    total_count = 0.0_dp
+    lowest_ev = huge(1.0_dp)
+    counts_bounded = .true.
+    do batch = 1_i32, batches
+      call build_batch_injection_layout( &
+        cfg, batch, layout, state=state, mesh=mesh, snapshot=snapshot, source_plan=source_plan &
+        )
+      call assert_equal_i32(sum(layout%boundary_global_count), 0_i32, &
+                            'the Maxwellian reservoir must not inject the species of the edge table')
+      counts_bounded = counts_bounded .and. (layout%exterior_count == int(expected_flux, i32) .or. &
+                                             layout%exterior_count == int(expected_flux, i32) + 1_i32)
+      total_count = total_count + real(layout%exterior_count, dp)
+      do slot = 1_i32, layout%total_slots
+        call layout%locate_slot(slot, segment, local_index)
+        call assert_true(layout%segment_kind(segment) == slot_kind_exterior_inflow, 'only edge-table electrons enter')
+        call generate_batch_slot( &
+          cfg, layout, slot, mesh, x, v, w, q, m, species_idx, source_element, emitted, collision_status, bounce_count &
+          )
+        call assert_true(emitted .and. species_idx == 1_i32 .and. v(3) < 0.0_dp .and. x(3) < 1.0_dp, &
+                         'edge-table electrons must enter inward through z-high as the closure species')
+        energy_ev = 0.5_dp*m*v(3)**2/qe - phi_face
+        call assert_true(energy_ev >= access_ev - 1.0e-9_dp .and. energy_ev <= edges(4) + 1.0e-9_dp, &
+                         'far energy must lie between the access energy and the top of the table')
+        lowest_ev = min(lowest_ev, energy_ev)
+      end do
+    end do
+    call assert_true(counts_bounded, 'each batch must round the expected count to floor or floor+1')
+    ! 面積 1 m^2、バッチ幅 1 s、重み 1 なので、粒子数の平均は届く分の数流束そのもの。
+    call assert_close_dp(total_count/real(batches, dp), expected_flux, 0.1_dp, &
+                         'mean injected count must equal the table flux above the access energy')
+    ! 1000 個以上を E について一様に近く取るので、最も低い E は届く下限のすぐ上にある（0 V で切れば 0 eV 以上になる）。
+    call assert_true(lowest_ev < access_ev + 0.1_dp, 'the sampled far energies must start at the access energy')
+  end subroutine test_exterior_inflow_layout
 
   !> 一様場 E=(0,0,-1) では z_low と z_high の面平均電位が違う。
   !! 二つの種が両面から流入する layout の障壁は、種ごと・面ごとに、

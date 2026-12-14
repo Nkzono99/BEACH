@@ -140,9 +140,12 @@ lower_boundary_model = "e_bottom_zero"
 上流の電子分布を設定の密度・温度・drift のまま固定したいときは、`sheath.closure="fixed_reservoir"` と
 `[sheath.fixed_reservoir]` に替えます（`[sheath.zhao]` は書かず、PE が必須）。外部シースを高さ `height_m` の有限箱で閉じる
 `finite_column` と、準中性の外側領域で閉じる `presheath` があり、`presheath` の根は 1 回に数秒から数十秒かかります。
+同じ表の `closure` を `crossflow` か `crossflow_linear` にすると、表面から準中性域の端までの内層を解いて端の電子を外側の風へ
+つなぐ横流れモデルになります（電子とイオンに同じ数密度と drift を与え、根は 1 回に 0.2〜4 s）。
 違いは[外部シースとの接続（固定入射モデル）](../models/FixedReservoirClosure.md)、完全な設定は
-[`examples/fixed_reservoir_finite_column.toml`](../../examples/fixed_reservoir_finite_column.toml) と
-[`fixed_reservoir_presheath.toml`](../../examples/fixed_reservoir_presheath.toml) です。
+[`examples/fixed_reservoir_finite_column.toml`](../../examples/fixed_reservoir_finite_column.toml)、
+[`fixed_reservoir_presheath.toml`](../../examples/fixed_reservoir_presheath.toml)、
+[`fixed_reservoir_crossflow.toml`](../../examples/fixed_reservoir_crossflow.toml) です。
 
 ## 結果を確認する
 

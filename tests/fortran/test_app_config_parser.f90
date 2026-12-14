@@ -680,6 +680,25 @@ program test_app_config_parser
   call load_app_config(fixed_reservoir_variant_path, cfg)
   call assert_true(trim(cfg%surface_current%fixed_reservoir_branch) == 'b_nw', 'presheath branch must be case-insensitive')
   call delete_file_if_exists(fixed_reservoir_variant_path)
+  ! 横流れモデルの閉じ方。crossflow は A・B・C、crossflow_linear は A・C の枝を受け付ける。
+  call default_app_config(cfg)
+  call load_app_config('examples/fixed_reservoir_crossflow.toml', cfg)
+  call assert_true(trim(cfg%surface_current%model) == 'fixed_reservoir' .and. &
+                   trim(cfg%surface_current%fixed_reservoir_closure) == 'crossflow', 'crossflow closure mismatch')
+  call assert_true(trim(cfg%surface_current%fixed_reservoir_branch) == 'auto', 'crossflow branch mismatch')
+  call write_lines_variant('examples/fixed_reservoir_crossflow.toml', fixed_reservoir_variant_path, &
+                           ['branch ='], ['branch = "B"   '])
+  call default_app_config(cfg)
+  call load_app_config(fixed_reservoir_variant_path, cfg)
+  call assert_true(trim(cfg%surface_current%fixed_reservoir_branch) == 'b', 'crossflow accepts the monotone branch')
+  call write_lines_variant('examples/fixed_reservoir_crossflow.toml', fixed_reservoir_variant_path, &
+                           [character(len=64) :: 'closure = "crossflow"', 'branch ='], &
+                           [character(len=64) :: 'closure = "crossflow_linear"', 'branch = "c"'])
+  call default_app_config(cfg)
+  call load_app_config(fixed_reservoir_variant_path, cfg)
+  call assert_true(trim(cfg%surface_current%fixed_reservoir_closure) == 'crossflow_linear' .and. &
+                   trim(cfg%surface_current%fixed_reservoir_branch) == 'c', 'crossflow_linear closure mismatch')
+  call delete_file_if_exists(fixed_reservoir_variant_path)
   call test_end()
 
   call test_begin('fixed_reservoir_preflight_rejections')
@@ -1288,8 +1307,10 @@ contains
   subroutine check_fixed_reservoir_rejections()
     character(len=*), parameter :: column = 'examples/fixed_reservoir_finite_column.toml'
     character(len=*), parameter :: presheath = 'examples/fixed_reservoir_presheath.toml'
+    character(len=*), parameter :: crossflow = 'examples/fixed_reservoir_crossflow.toml'
     character(len=64) :: key(1), keys(2)
     character(len=128) :: line(1), lines(2)
+    character(len=256) :: sun_line(1)
     character(len=1) :: nl
 
     nl = new_line('a')
@@ -1319,6 +1340,54 @@ contains
     lines = [character(len=128) :: 'closure = "fixed_reservoir"'//nl//'[sheath.fixed_reservoir]'//nl// &
              'closure = "presheath"', '']
     call reject_fixed_variant(keys, lines, 'examples/zero_current_no_photo.toml', 'requires photoelectrons')
+    key = 'closure = "presheath"'
+    line = 'closure = "matched"'
+    call reject_fixed_variant(key, line, presheath, 'must be "crossflow", "crossflow_linear", "presheath" or "finite_column"')
+    ! sheath-model v0.6.0 までの名前（steady・steady_linear）は設定値として受け付けない。
+    key = 'closure = "crossflow"'
+    line = 'closure = "steady"'
+    call reject_fixed_variant(key, line, crossflow, 'must be "crossflow", "crossflow_linear", "presheath" or "finite_column"')
+    line = 'closure = "steady_linear"'
+    call reject_fixed_variant(key, line, crossflow, 'must be "crossflow", "crossflow_linear", "presheath" or "finite_column"')
+    ! 横流れモデル: 高さを取らず、枝は crossflow が a・b・c、crossflow_linear が a・c。
+    key = 'branch ='
+    line = 'branch = "auto"'//nl//'height_m = 50.0'
+    call reject_fixed_variant(key, line, crossflow, 'height_m applies only to closure="finite_column"')
+    line = 'branch = "b_out"'
+    call reject_fixed_variant(key, line, crossflow, 'branch must be "auto", "a", "b" or "c" for closure="crossflow"')
+    keys = [character(len=64) :: 'closure = "crossflow"', 'branch =']
+    lines = [character(len=128) :: 'closure = "crossflow_linear"', 'branch = "b"']
+    call reject_fixed_variant(keys, lines, crossflow, 'branch must be "auto", "a" or "c" for closure="crossflow_linear"')
+    lines = [character(len=128) :: 'closure = "crossflow_linear"', 'branch = "auto"'//nl//'height_m = 50.0']
+    call reject_fixed_variant(keys, lines, crossflow, 'height_m applies only to closure="finite_column"')
+    ! 遠方の風は中性で電流を運ばない: 電子とイオンの密度と z-high へ向かう drift が等しい。
+    key = 'number_density_cm3 ='
+    line = 'number_density_cm3 = 8.8'
+    call reject_fixed_variant(key, line, crossflow, 'require equal electron and ion number densities (a neutral wind)')
+    key = '    -405299.88897,'
+    line = '    -405300.0,'
+    call reject_fixed_variant(key, line, crossflow, 'drift toward z-high (a wind without current)')
+    lines = [character(len=128) :: 'closure = "crossflow_linear"', 'branch = "auto"']
+    keys(2) = '    -405299.88897,'
+    lines(2) = '    0.0,'
+    call reject_fixed_variant(keys, lines, crossflow, 'drift toward z-high (a wind without current)')
+    ! 日周では太陽が wind_species の drift だけを動かすので、電子とイオンの片方だけでは電流が生じる。
+    key = 'outflow_refresh_batches ='
+    sun_line = 'outflow_refresh_batches = 2'//nl//'[particles.sun]'//nl//'model = "diurnal"'//nl// &
+               'hour_angle_at_start_deg = -30.0'//nl//'photo_species = ["photoelectron"]'//nl// &
+               'wind_species = ["solar_wind_ion"]'
+    call reject_fixed_variant(key, sun_line, crossflow, &
+                              'require both the electron and the ion species in particles.sun.wind_species')
+    sun_line = 'outflow_refresh_batches = 2'//nl//'[particles.sun]'//nl//'model = "diurnal"'//nl// &
+               'hour_angle_at_start_deg = -30.0'//nl//'photo_species = ["photoelectron"]'//nl// &
+               'wind_species = ["solar_wind_electron", "solar_wind_ion"]'
+    call write_lines_variant(crossflow, fixed_reservoir_variant_path, key, sun_line)
+    call default_app_config(cfg)
+    call load_app_config(fixed_reservoir_variant_path, cfg)
+    call assert_true(trim(cfg%sun%model) == 'diurnal' .and. size(cfg%sun%wind_species_idx) == 2 .and. &
+                     trim(cfg%surface_current%fixed_reservoir_closure) == 'crossflow', &
+                     'a diurnal sun that drives both wind species parses with the crossflow closure')
+    call delete_file_if_exists(fixed_reservoir_variant_path)
     ! 有限箱の上端は非中性でもよい。
     key = 'number_density_cm3 ='
     line = 'number_density_cm3 = 8.8'

@@ -59,6 +59,13 @@ module bem_surface_closure_contract
     integer(i32) :: replaced_return_species = 0_i32
     real(dp), allocatable :: replaced_return_energy_edges_ev(:)
     real(dp), allocatable :: replaced_return_flux_m2_s(:)
+    !> 横流れモデルで、kinetic_face から入る上流電子を species の Maxwell 分布ではなく端の分布の表から入れる
+    !! species（0 なら無し）と、その表。遠方の風を 0 V とする全エネルギー E [eV] の bin 境界と bin ごとの数流束
+    !! [1/(m^2 s)] で、面に届くのは E >= -min(面の電位, その species の kinetic_path_potential_v) の分
+    !! （0 V で切らない）。面での法線エネルギーは E + 面の電位。
+    integer(i32) :: exterior_inflow_species = 0_i32
+    real(dp), allocatable :: exterior_inflow_energy_edges_ev(:)
+    real(dp), allocatable :: exterior_inflow_flux_m2_s(:)
   end type surface_closure_contract_type
 
 contains

@@ -88,7 +88,7 @@ contains
     end select
   end function outer_sheath_selected
 
-  !> 固定入射モデルの閉じ方・高さ・枝を検査する。求解には正の放出源が要るので光電子を必須とする。
+  !> 固定入射モデルと横流れモデルの閉じ方・高さ・枝を検査する。求解には正の放出源が要るので光電子を必須とする。
   subroutine validate_fixed_reservoir_inputs(cfg, photoelectron_active)
     type(app_config), intent(in) :: cfg
     logical, intent(in) :: photoelectron_active
@@ -121,10 +121,33 @@ contains
       case default
         error stop 'sheath.fixed_reservoir.branch must be "auto", "a", "b_out", "b_nw" or "c" for closure="presheath".'
       end select
+    case ('crossflow')
+      ! 横流れモデルの面の条件は内層だけで決まり、高さも幾何も入力に取らない。
+      if (cfg%surface_current%fixed_reservoir_height_m /= 0.0_dp) then
+        error stop 'sheath.fixed_reservoir.height_m applies only to closure="finite_column".'
+      end if
+      select case (branch)
+      case ('auto', 'a', 'b', 'c')
+        continue
+      case default
+        error stop 'sheath.fixed_reservoir.branch must be "auto", "a", "b" or "c" for closure="crossflow".'
+      end select
+    case ('crossflow_linear')
+      if (cfg%surface_current%fixed_reservoir_height_m /= 0.0_dp) then
+        error stop 'sheath.fixed_reservoir.height_m applies only to closure="finite_column".'
+      end if
+      ! 端の条件を線形にした解には、面が最高点で端が最低点の B がない。
+      select case (branch)
+      case ('auto', 'a', 'c')
+        continue
+      case default
+        error stop 'sheath.fixed_reservoir.branch must be "auto", "a" or "c" for closure="crossflow_linear".'
+      end select
     case ('')
-      error stop 'sheath.closure="fixed_reservoir" requires sheath.fixed_reservoir.closure ("finite_column" or "presheath").'
+      error stop 'sheath.closure="fixed_reservoir" requires sheath.fixed_reservoir.closure '// &
+        '("crossflow", "crossflow_linear", "presheath" or "finite_column").'
     case default
-      error stop 'sheath.fixed_reservoir.closure must be "finite_column" or "presheath".'
+      error stop 'sheath.fixed_reservoir.closure must be "crossflow", "crossflow_linear", "presheath" or "finite_column".'
     end select
   end subroutine validate_fixed_reservoir_inputs
 
@@ -321,6 +344,10 @@ contains
         error stop 'sheath.fixed_reservoir.closure="presheath" requires equal electron and ion number densities '// &
           '(a quasi-neutral far reservoir).'
       end if
+      select case (trim(cfg%surface_current%fixed_reservoir_closure))
+      case ('crossflow', 'crossflow_linear')
+        call validate_crossflow_wind(cfg, electron_idx, ion_idx)
+      end select
     else if (abs(cfg%particle_species(electron_idx)%number_density_m3 - &
                  cfg%particle_species(ion_idx)%number_density_m3) > &
              1.0e-9_dp*cfg%particle_species(ion_idx)%number_density_m3) then
@@ -354,6 +381,42 @@ contains
         '(with particles.sun.model="diurnal", at particles.sun.min_elevation_deg).'
     end if
   end subroutine validate_zhao_species_physics
+
+  !> 横流れモデルの遠方の風は中性で電流を運ばない。sheath-model と同じ式と許容差（相対 1e-12）で、電子とイオンの
+  !! 数密度と、z-high から入る法線方向の粒子束が等しいことを確かめる。日周では太陽が wind_species の drift を
+  !! -|v| s に揃えて動かすので、電子とイオンの両方を動かし（片方だけでは法線成分がずれる）、速さ |v| で比べる。
+  subroutine validate_crossflow_wind(cfg, electron_idx, ion_idx)
+    type(app_config), intent(in) :: cfg
+    integer, intent(in) :: electron_idx, ion_idx
+    real(dp), parameter :: tolerance = 1.0e-12_dp
+    real(dp) :: electron_speed, ion_speed
+    logical :: electron_driven, ion_driven
+
+    associate (electron => cfg%particle_species(electron_idx), ion => cfg%particle_species(ion_idx))
+      if (abs(electron%number_density_m3 - ion%number_density_m3) > tolerance*ion%number_density_m3) then
+        error stop 'sheath.fixed_reservoir.closure="crossflow" and "crossflow_linear" require equal electron and ion '// &
+          'number densities (a neutral wind).'
+      end if
+      electron_driven = sun_drives_species(cfg%sun, cfg%sun%wind_species_idx, electron_idx)
+      ion_driven = sun_drives_species(cfg%sun, cfg%sun%wind_species_idx, ion_idx)
+      if (electron_driven .neqv. ion_driven) then
+        error stop 'sheath.fixed_reservoir.closure="crossflow" and "crossflow_linear" with particles.sun.model="diurnal" '// &
+          'require both the electron and the ion species in particles.sun.wind_species, or neither.'
+      end if
+      if (ion_driven) then
+        electron_speed = norm2(electron%drift_velocity)
+        ion_speed = norm2(ion%drift_velocity)
+      else
+        electron_speed = -electron%drift_velocity(3)
+        ion_speed = -ion%drift_velocity(3)
+      end if
+      if (abs(electron%number_density_m3*electron_speed - ion%number_density_m3*ion_speed) > &
+          tolerance*ion%number_density_m3*ion_speed) then
+        error stop 'sheath.fixed_reservoir.closure="crossflow" and "crossflow_linear" require equal electron and ion '// &
+          'drift toward z-high (a wind without current).'
+      end if
+    end associate
+  end subroutine validate_crossflow_wind
 
   !> 表面放出の生の束と照射幾何が、外部シースへ渡す放出源 $e\,s\,n_{ref}\sin\alpha\,v_{th}/(2\sqrt\pi)$ と
   !! 一致しないときに警告する。固定電流の倍率が差を吸収するので停止はしない。

@@ -18,7 +18,8 @@ module bem_surface_current_model
 
   type, extends(surface_closure_contract_type), public :: surface_current_model_result_type
     character(len=32) :: model = 'none'
-    !> 外部根の枝。Zhao モデルは A / B / C、固定入射モデルは閉じ方の枝（A / B / C、A / B_out / B_nw / C）。
+    !> 外部根の枝。Zhao モデルは A / B / C、固定入射モデルと横流れモデルは閉じ方の枝（finite_column と crossflow は
+    !! A / B / C、crossflow_linear は A / C、presheath は A / B_out / B_nw / C）。
     character(len=5) :: outer_branch = ''
     integer(i32) :: electron_species_idx = 0_i32
     integer(i32) :: photoelectron_species_idx = 0_i32
@@ -44,7 +45,7 @@ module bem_surface_current_model
     real(dp) :: outer_photoelectron_flux_m2_s = 0.0_dp
     real(dp) :: outer_photoelectron_mean_energy_ev = 0.0_dp
     !> 外部源に使ったH外向きスペクトル [1/(m2 s)]、bin別。全て0は初期根の外部源（Zhao モデルは表面放出の半Maxwell源、
-    !! 固定入射モデルは表面から解いた解で面を上向きに横切る電子）。
+    !! 固定入射モデルと横流れモデルは表面から解いた解で面を上向きに横切る電子）。
     real(dp) :: outer_photoelectron_spectrum_m2_s(outflow_spectrum_bins) = 0.0_dp
     character(len=32) :: kinetic_contract = 'none'
   end type surface_current_model_result_type
@@ -52,6 +53,7 @@ module bem_surface_current_model
   !> 外部モデルによらない面上の条件。Zhao モデルと固定入射モデルの条件型から作り、closure の写像はこれだけを読む。
   !! removed は面を外へ出て戻らない放出電子（脱出と、固定入射モデルで置き換えられる分）、return は同じ法線エネルギーで
   !! 戻る放出電子。electron_reflection は外部障壁の電位、replaced_* は置き換えて戻す電子の遠方エネルギー表。
+  !! exterior_inflow_* は横流れモデルで面へ入る上流電子の表（端の分布）で、ほかのモデルでは大きさ 0。
   type :: outer_plane_type
     character(len=32) :: kinetic_contract = ''
     character(len=5) :: branch = ''
@@ -71,6 +73,8 @@ module bem_surface_current_model
     real(dp) :: upstream_field_deficit_v_m = 0.0_dp
     real(dp), allocatable :: replaced_return_energy_edges_ev(:)
     real(dp), allocatable :: replaced_return_flux_m2_s(:)
+    real(dp), allocatable :: exterior_inflow_energy_edges_ev(:)
+    real(dp), allocatable :: exterior_inflow_flux_m2_s(:)
   end type outer_plane_type
 
   public :: evaluate_surface_current_model
@@ -171,8 +175,8 @@ contains
   end subroutine evaluate_zhao_stationary_current
 
   !> 設定の表面放出（PE の半 Maxwell 源）で表面から零電流解を解き、表面から plane_height_m [m] の matching plane で
-  !! 評価した状態から固定入射モデルの外部解を始める（sheath-model の initialize_from_wall）。外部源は面を上向きに
-  !! 横切る電子で、受領値にはその束と平均法線エネルギーを記録する。
+  !! 評価した状態から固定入射モデル・横流れモデルの外部解を始める（sheath-model の initialize_from_wall）。外部源は
+  !! 面を上向きに横切る電子で、受領値にはその束と平均法線エネルギーを記録する。
   subroutine evaluate_fixed_reservoir_current(app, result, cell, plane_height_m, outer)
     type(app_config), intent(in) :: app
     type(surface_current_model_result_type), intent(inout) :: result
@@ -523,7 +527,7 @@ contains
   end function zhao_solver
 
   !> 設定の枝で固定入射モデルの外部根を解く。明示した枝ではそれだけを解く（更新でも同じ）。auto では first_branch を
-  !! 先頭に閉じ方の残りの枝を試す。
+  !! 先頭に閉じ方の残りの枝を試す。横流れモデルは放出源ごとに根を 1 つ解き、その枝が並べた枝にあれば受け取る。
   subroutine start_fixed_outer(app, cell, emission, first_branch, outer, status, message)
     type(app_config), intent(in) :: app
     type(irradiation_cell_contract_type), intent(in) :: cell
@@ -533,6 +537,7 @@ contains
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
     character(len=5), parameter :: column_branches(3) = [character(len=5) :: 'A', 'B', 'C']
+    character(len=5), parameter :: linear_branches(2) = [character(len=5) :: 'A', 'C']
     character(len=5), parameter :: presheath_branches(4) = [character(len=5) :: 'A', 'B_out', 'B_nw', 'C']
     character(len=5) :: branch
     character(len=32) :: order
@@ -543,15 +548,20 @@ contains
       call outer%initialize(fixed_outer_reservoir(app, cell, emission), fixed_solver(app), status, message, branch=branch)
     else
       order = first_branch
-      if (trim(app%surface_current%fixed_reservoir_closure) == 'finite_column') then
+      select case (trim(app%surface_current%fixed_reservoir_closure))
+      case ('finite_column', 'crossflow')
         do i = 1, size(column_branches)
           if (column_branches(i) /= first_branch) order = trim(order)//' '//column_branches(i)
         end do
-      else
+      case ('crossflow_linear')
+        do i = 1, size(linear_branches)
+          if (linear_branches(i) /= first_branch) order = trim(order)//' '//linear_branches(i)
+        end do
+      case default
         do i = 1, size(presheath_branches)
           if (presheath_branches(i) /= first_branch) order = trim(order)//' '//presheath_branches(i)
         end do
-      end if
+      end select
       call outer%initialize(fixed_outer_reservoir(app, cell, emission), fixed_solver(app), status, message, &
                             initial_order=order)
     end if
@@ -579,6 +589,7 @@ contains
 
   !> 固定入射モデルの遠方リザーバー。電子は設定の電子種の密度・温度・内向き drift の Maxwell 分布 1 成分で、
   !! 密度を外部根で調整しない。イオンは Zhao モデルと同じ上流接続の流体ビーム（圧力係数は sheath-model の既定 1）。
+  !! 横流れモデルでは同じ値が遠方の風で、中性・電流 0（電子とイオンの密度と法線 drift が等しい）を preflight が確かめる。
   function fixed_outer_reservoir(app, cell, emission) result(reservoir)
     type(app_config), intent(in) :: app
     type(irradiation_cell_contract_type), intent(in) :: cell
@@ -600,14 +611,33 @@ contains
     reservoir%emission = emission
   end function fixed_outer_reservoir
 
-  !> 設定の閉じ方と有限箱の高さを持つ固定入射モデルのソルバー。数値設定は sheath-model の既定値。
+  !> 設定の閉じ方と有限箱の高さを持つ固定入射モデルのソルバー。数値設定は sheath-model の既定値
+  !! （横流れモデルの閉じ方には数値設定も幾何の入力もない）。
   function fixed_solver(app) result(solver)
     type(app_config), intent(in) :: app
     type(fixed_reservoir_solver) :: solver
 
-    solver%closure = trim(app%surface_current%fixed_reservoir_closure)
+    solver%closure = sheath_model_closure(app%surface_current%fixed_reservoir_closure)
     solver%height_m = app%surface_current%fixed_reservoir_height_m
   end function fixed_solver
+
+  !> BEACH の閉じ方の名前を、sheath-model の fixed_reservoir_solver%closure の名前へ写す。名前が違うのは横流れモデル
+  !! だけで、sheath-model v0.6.0 はこれを 'steady'・'steady_linear'（定常接続モデル）と呼ぶ。sheath-model の名前を
+  !! source に書くのはここだけにする。
+  pure function sheath_model_closure(beach_closure) result(name)
+    character(len=*), intent(in) :: beach_closure
+    character(len=:), allocatable :: name
+
+    select case (trim(beach_closure))
+      ! sheath-model を v0.7 以降（'crossflow'・'crossflow_linear'）に上げるときは、下の 2 つの case を消す。
+    case ('crossflow')
+      name = 'steady'
+    case ('crossflow_linear')
+      name = 'steady_linear'
+    case default
+      name = trim(beach_closure)
+    end select
+  end function sheath_model_closure
 
   !> Zhao モデルの面上の条件。外部障壁は経路の極値電位で、同じ法線エネルギーで戻らない放出電子は脱出だけである。
   function zhao_plane(conditions) result(plane)
@@ -631,18 +661,28 @@ contains
     plane%upstream_negative_band_v = conditions%upstream_negative_band_v
     plane%upstream_field_deficit_v_m = conditions%upstream_field_deficit_v_m
     allocate (plane%replaced_return_energy_edges_ev(0), plane%replaced_return_flux_m2_s(0))
+    allocate (plane%exterior_inflow_energy_edges_ev(0), plane%exterior_inflow_flux_m2_s(0))
   end function zhao_plane
 
   !> 固定入射モデルの面上の条件。流入電子は遠方の電子成分そのもの（密度を調整しない）。B_out・B_nw では
   !! 外向き電子のうち帯より上で折り返す分を外部モデルが吸収し、replaced_return の表で置き換えて戻す。
   !! closure から見ると、その分は脱出と同じく面を出て戻らない電子で、置き換えた電子は面へ入る電子に加わる。
+  !! 横流れモデル（crossflow、crossflow_linear）では、流入電子は遠方の成分ではなく端の分布の表（exterior_inward）で、
+  !! 置き換えはない。経路の最低電位は面と内層の端の間の値（A の谷、B の端、C の面）で、0 V より高いこともある。
   function fixed_plane(conditions) result(plane)
     type(fixed_reservoir_matching_conditions), intent(in) :: conditions
     type(outer_plane_type) :: plane
+    logical :: crossflow
 
+    ! conditions%closure は sheath-model の名前で返る。
+    crossflow = trim(conditions%closure) == sheath_model_closure('crossflow') .or. &
+                trim(conditions%closure) == sheath_model_closure('crossflow_linear')
     plane%kinetic_contract = 'fixed_reservoir_barrier_v1'
+    if (crossflow) plane%kinetic_contract = 'crossflow_edge_table_v1'
     plane%branch = conditions%branch
     plane%has_valley = trim(conditions%branch) == 'A' .or. trim(conditions%branch) == 'B_out'
+    ! 横流れモデルの B は面が最高点で、電子が越える最低電位は内層の端にある。
+    if (crossflow) plane%has_valley = trim(conditions%branch) /= 'C'
     plane%plane_potential_v = conditions%plane_potential_v
     plane%plane_field_v_m = conditions%plane_field_v_m
     plane%electron_path_minimum_v = conditions%electron_path_minimum_v
@@ -656,6 +696,12 @@ contains
     plane%emitted_return_flux_m2_s = conditions%emitted_reflected_flux_m2_s
     plane%replaced_return_energy_edges_ev = conditions%replaced_return_energy_edges_ev
     plane%replaced_return_flux_m2_s = conditions%replaced_return_flux_m2_s
+    if (crossflow) then
+      plane%exterior_inflow_energy_edges_ev = conditions%exterior_inward_energy_edges_ev
+      plane%exterior_inflow_flux_m2_s = conditions%exterior_inward_flux_m2_s
+    else
+      allocate (plane%exterior_inflow_energy_edges_ev(0), plane%exterior_inflow_flux_m2_s(0))
+    end if
   end function fixed_plane
 
   !> 外部根と放出源の換算に使う電子質量 [kg]。ambient electron と PE の質量は同一（preflight が確認する）。
@@ -692,6 +738,7 @@ contains
   !!
   !! 外部シースが見る放出源と表面放出の差は、周期セル内で再吸収されたPEであり、return target に含まれる。
   !! 固定入射モデルで置き換えて戻す電子は上流電子の種で注入し、電子の吸収目標に加える。
+  !! 横流れモデルでは、上流電子を端の分布の表から注入する（電子の吸収目標は根の流入束のまま）。
   subroutine finish_outer_closure(app, plane, result, success, message, cell)
     type(app_config), intent(in) :: app
     type(outer_plane_type), intent(in) :: plane
@@ -899,6 +946,7 @@ contains
     subroutine assign_kinetic_map()
       ! 1-D外部シースを、z-high interfaceに対するkinetic boundary mapへ縮約する。
       ! 経路の電位は面の電位とは別に越える電位で、谷のある根の電子は谷、それ以外は上流の0 V。流入写像の貯留部は上流の0 V。
+      ! 横流れモデルでは面と内層の端の間の最低電位（A の谷、B の端、C の面）。
       result%kinetic_contract = plane%kinetic_contract
       result%kinetic_face = cell%wall_face
       result%species([electron_idx, ion_idx])%has_inflow_kinetic_map = .true.
@@ -926,6 +974,13 @@ contains
         result%replaced_return_species = electron_idx
         result%replaced_return_energy_edges_ev = plane%replaced_return_energy_edges_ev
         result%replaced_return_flux_m2_s = plane%replaced_return_flux_m2_s
+      end if
+      ! 横流れモデルの上流電子は、外側の電場を受けて変わった端の分布から入る。貯留部の Maxwell 分布の代わりに
+      ! 根の表で注入し、届く範囲は経路の最低電位と面の電位で決める（0 V で切らない）。
+      if (size(plane%exterior_inflow_flux_m2_s) > 0) then
+        result%exterior_inflow_species = electron_idx
+        result%exterior_inflow_energy_edges_ev = plane%exterior_inflow_energy_edges_ev
+        result%exterior_inflow_flux_m2_s = plane%exterior_inflow_flux_m2_s
       end if
       ! 外部障壁と流入写像は上流0 Vからの電位差なので、z-high面の平均電位を壁電位phi0へ固定する。
       ! 外部での横移動はセル幅よりはるかに大きいので、x/y周期セルでは戻り位置を面内一様にする。
