@@ -10,6 +10,11 @@ title: 外部シースとの接続（固定入射モデル）
 根から上端面の条件（粒子種ごとの電流、壁電位 $\phi_0$、法線電場、流入分布、流出障壁）を作り、外部根を観測流出で
 更新する流れは Zhao モデルと共通です。このページは固定入射モデルで違う点だけを説明します。
 
+同じ `sheath.closure="fixed_reservoir"` で、sheath-model の定常接続モデル（`sheath.fixed_reservoir.closure` が
+`steady` か `steady_linear`）も選べます。遠方の風の入力は固定入射モデルと同じで、外部シースを有限箱や電子の置き換えで
+閉じる代わりに、表面から準中性域の端までの内層を解き、端に入る電子を外側の風へつなぎます。固定入射モデルと違う点は
+[定常接続モデル](#定常接続モデル)にまとめます。
+
 ## 何を解くか
 
 遠方（電位 0 V）の電子を、設定の電子種の密度 $n_e$・温度 $T_e$・内向き drift の Maxwell 分布 1 成分で固定します。
@@ -22,10 +27,14 @@ title: 外部シースとの接続（固定入射モデル）
 |---|---|---|
 | `finite_column` | 上端面から高さ `height_m` に 0 V の上端を置く有限箱。上端の電場は自由 | `A`（箱の中に谷）、`B`（単調・壁が正）、`C`（単調・壁が負） |
 | `presheath` | 無衝突シースの外に、電子が置き換えられる準中性の外側領域 | `A`（シース内に谷）、`B_out`（外側領域に谷）、`B_nw`（谷なし・壁が正）、`C`（壁が負） |
+| `steady` | 定常接続モデル。内層の端に入る電子を、磁化された準中性の外側を通して未擾乱の風までたどる | `A`（内層に谷）、`B`（壁が最高で端へ単調に下がる）、`C`（壁が最低） |
+| `steady_linear` | 定常接続モデルで、外側の応答を風のまわりで線形化したもの | `A`、`C` |
 
-枝と仮定の詳細は sheath-model の[固定入射モデル](https://github.com/Nkzono99/sheath-model/blob/v0.3.5/docs/model.md#fixed-reservoir)にあります。
+枝と仮定の詳細は sheath-model の[固定入射モデル](https://github.com/Nkzono99/sheath-model/blob/v0.6.0/docs/model/fixed/index.md)と
+[定常接続モデル](https://github.com/Nkzono99/sheath-model/blob/v0.6.0/docs/model/steady/index.md)にあります。
 `sheath.fixed_reservoir.branch="auto"` では、`finite_column` は単調解を先に試し、`presheath` は sheath-model の
-分岐判定の順に試します。`a`・`b` などを書くとその枝だけを、初期根でも外部根の更新でも解きます。
+分岐判定の順に試します。`a`・`b` などを書くとその枝だけを、初期根でも外部根の更新でも解きます。定常接続モデルは
+放出源ごとに根を 1 つ解き、枝を書いた場合は根がその枝のときだけ受け取ります。
 
 ## BEACH での扱い
 
@@ -108,6 +117,32 @@ SEE と反射電子の配分は Zhao モデルと同じです（[外部根を更
 `branch="auto"` なら残りの枝も試します。外部根を一度も更新していない checkpoint（スペクトルが全て 0）からは、
 新規 run と同じ[初期根](#初期根)を解き直します。
 
+### 定常接続モデル
+
+`steady` と `steady_linear` は、[初期根](#初期根)、[電流の目標](#電流の目標)、[外部根の更新と再開](#外部根の更新と再開)の
+手順を固定入射モデルと共有します。違うのは次の点です。
+
+| 項目 | 定常接続モデルでの扱い |
+|---|---|
+| 遠方の風 | 電子とイオンの数密度と、z-high へ向かう法線 drift がそれぞれ等しい（中性で電流を運ばない）。sheath-model と同じ相対 $10^{-12}$ で確かめ、違えば設定エラー。イオンは密度と流束が一定の流体で、吸収目標は $e n u$ |
+| 入ってくる電子 | 外部根が返す端の分布の表（遠方の風を 0 V とする全エネルギー $E$ の bin ごとの数流束）から入れる。電子種の Maxwell 分布からは入れない。上端面に届くのは $E \ge -\min(\phi_f, \phi_{path})$ の分で、0 V では切らない |
+| 経路の最低電位 $\phi_{path}$ | 上端面と内層の端の間の最低電位。`A` は谷、`B` は端、`C` は上端面。`B` では 0 V より高い |
+| 外向き電子 | 置き換えがなく、$K < \phi_c - \min(\phi_c, \phi_{path})$ は反射、それ以上は脱出の 2 区分。電流の目標は $\Gamma_{repl}=0$ の式 |
+| 高さと幾何 | 上端面の条件は内層だけで決まり、`height_m` も天体の大きさも入力に取らない |
+
+端の分布の表からの注入は、[置き換えた電子](#外向き電子の-3-区分)と同じ手順です。届く範囲の bin を数流束の割合で選び、
+境界をまたぐ bin は $E$ について一様として按分し、上端面での法線運動エネルギーを $E+\phi_f$ とします。1 バッチの粒子数は
+届く範囲の数流束 × 面積 × バッチ幅 / 重みで、上端面の平均電位が $\phi_0$ のとき外部根の電子流入束
+（`plane_electron_inward_flux_m2_s`）に一致します。
+
+`[particles.sun]` の日周では、`wind_species` に電子とイオンの両方を書きます。片方だけを動かすと法線 drift がずれて
+電流を運ぶ風になるので、設定エラーにします。
+
+根が解けない入力があります。`steady` の `B`（風が冷たいときの形）には冷たい側に下限があり、太陽風 20 cm⁻³・400 km/s、
+PE 2.2 eV・36 µA/m² の例では、風の電子温度 3 eV は `B` で解け、2 eV は解けません。`steady_linear` には `B` がなく、
+同じ例の 3 eV は解けません。初期根が解けなければ実行を止め（`fixed_reservoir surface-current root solve failed`）、
+更新で解けなければ警告して直前の根を保ちます。
+
 ### 計算時間
 
 1 回の零電流根の計算時間は閉じ方と枝で大きく違います。release ビルド・1 コア・sheath-model の既定の数値設定で、
@@ -116,8 +151,12 @@ SEE と反射電子の配分は Zhao モデルと同じです（[外部根を更
 | 閉じ方・枝 | 1 回の根 | 初期根 |
 |---|---:|---:|
 | `finite_column` の `B` / `A` | 0.01 s / 0.6 s | 0.01 s / 1.1 s |
-| `presheath` の `A` | 約 6 s | 約 11 s |
+| `presheath` の `A` | 約 1.5 s | 約 2 s |
 | `presheath` の `B_nw` | 約 20 s（観測スペクトルでの更新は 1 回約 13 s） | 約 27 s |
+| `steady`・`steady_linear` の `A` | 0.2〜4 s | 0.3〜4 s |
+
+定常接続モデルの値は、太陽風 5〜20 cm⁻³・10〜12 eV、太陽高度 5°〜90° の範囲を測ったものです。
+`presheath` の `B_nw` の値は sheath-model v0.3.5 で測ったもので、ほかは v0.6.0 の値です。
 
 初期根は表面からの解と上端面の根の 2 回を解きます（`branch` を明示すると上端面の根をもう 1 回）。新規の run は開始時に
 初期根を 1 回、更新のたびに 1 回以上（枝が変わればその分）解きます。外部根を更新した後の checkpoint からの再開では、
@@ -148,19 +187,29 @@ ref_density_m3 = 6.4e7
 outflow_refresh_batches = 2
 ```
 
+定常接続モデルでは `[sheath.fixed_reservoir]` を次のように書き、`height_m` は書きません。電子種とイオン種の
+数密度（`number_density_cm3` または `number_density_m3`）と `drift_velocity_m_s` を同じ値にします。
+
+```toml
+[sheath.fixed_reservoir]
+closure = "steady"
+branch = "auto"
+```
+
 - 粒子種の役割、流入と開放境界、周期セルと場の条件は Zhao モデルと同じです（[入力パラメータ](../reference/Parameters.md#sheath)）。
 - PE が必須です。sheath-model の固定入射モデルは正の放出源を必要とするので、`source_scale=0.0` は設定エラーになります。
 - `[sheath.zhao]` は書きません。イオンの圧力係数は 1（等温）です。
 - 電子の drift はそのまま遠方の分布に入ります。Zhao モデルのような上流の帯の制約（`upstream_field_floor_v_m`）はありません。
 
-完全な例は [`examples/fixed_reservoir_finite_column.toml`](../../examples/fixed_reservoir_finite_column.toml) と
-[`examples/fixed_reservoir_presheath.toml`](../../examples/fixed_reservoir_presheath.toml) です。
+完全な例は [`examples/fixed_reservoir_finite_column.toml`](../../examples/fixed_reservoir_finite_column.toml)、
+[`examples/fixed_reservoir_presheath.toml`](../../examples/fixed_reservoir_presheath.toml)、
+[`examples/fixed_reservoir_steady.toml`](../../examples/fixed_reservoir_steady.toml) です。
 
 ## 確認する出力
 
 | 出力 | 見るもの |
 |---|---|
-| `summary.txt` | `surface_current_model_fixed_reservoir_closure`、`surface_current_model_fixed_reservoir_branch`、`surface_current_model_replaced_return_flux_m2_s`（初期根）。外部根の更新では `matching_plane_branch` と `matching_plane_*`（初期根の `matching_plane_photoelectron_outward_flux_m2_s` は表面の解から作った上端面の外部源の束） |
+| `summary.txt` | `surface_current_model_fixed_reservoir_closure`、`surface_current_model_fixed_reservoir_branch`、`surface_current_model_replaced_return_flux_m2_s`（初期根）。定常接続モデルでは `surface_current_model_kinetic_contract` が `steady_edge_table_v1`、`surface_current_model_phi_m_V` が経路の最低電位。外部根の更新では `matching_plane_branch` と `matching_plane_*`（初期根の `matching_plane_photoelectron_outward_flux_m2_s` は表面の解から作った上端面の外部源の束） |
 | 標準出力 | 更新ごとの `fixed_reservoir outflow refresh:` 行（枝、$\phi_0$、置き換えて戻す電子の数流束） |
 | `fixed_current_history.csv` | 電子・イオン・PE の倍率が 1 の近く |
 | `matching_plane_history.csv` | `photoelectron_barrier_potential_V` は外向き電子を反射させる電位（`B_out`・`B_nw` では帯）、`electron_access_potential_V` は流入の経路の最低電位 |
@@ -174,6 +223,15 @@ outflow_refresh_batches = 2
 - 遠方の電子は Maxwell 分布 1 成分です。κ 分布や複数成分は BEACH の設定から指定できません。
 - 置き換えて戻す電子の bin 内の分布は一様とし、上端面の位置による電位の違いは面平均電位で代表させます。
 - `presheath` の外側領域の長さ（電子置換長）はセルより十分長いと仮定し、外側領域での粒子の時間・横移動は扱いません。
+- 定常接続モデルは、外側の電子が磁化され、磁場が表面の法線に平行であることを仮定します。セルの中は法線方向の運動だけが
+  外部解と対応するので、BEACH では他の外部シースと同じく `fields.external.magnetic_t` を 0 にします。風が中性で電流を
+  運ばないこと、イオンが高マッハ数であること、`steady_linear` では端の電位が風の電子温度に比べて小さいことが前提です
+  （sheath-model の[適用範囲](https://github.com/Nkzono99/sheath-model/blob/v0.6.0/docs/model/steady/index.md#steady-limits)）。
+- 定常接続モデルの上端面は内層の中（表面と準中性域の端の間）に置きます。[初期根](#初期根)は表面から解いた内層を高さ $H$ で
+  評価するので、$H$ が内層の計算範囲を超える設定では初期根が得られず、実行を止めます。
+- 定常接続モデルの根に残る正味電流は、太陽風 5 cm⁻³・10 eV・400 km/s、太陽高度 5°〜90° の例で、PE の放出電流の
+  $1.5\times10^{-9}$ 以下でした。BEACH は正味電流が最大の経路の $1.5\times10^{-8}$ を超える根を受け取らず、初期根では
+  実行を止め、更新では警告して直前の根を保ちます。
 - 上端面が外部の谷のすぐ上（電子過剰の層）にあると、`presheath` の面での零電流解が求まらないことがあります
   （sheath-model の既知の制限）。更新の失敗時は前の外部根を保ちます。セルが光電子シースに比べて十分薄い通常の
   設定では、上端面は谷から離れており、この状況になりません。

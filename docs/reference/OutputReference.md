@@ -193,18 +193,18 @@ periodic field の key は次のとおりです。物理的な意味と solver �
 | receipt | 読み方 |
 | --- | --- |
 | `surface_current_model`, `surface_current_model_zhao_branch` | 選択された model と初期根の branch（Zhao モデル） |
-| `surface_current_model_fixed_reservoir_closure`, `surface_current_model_fixed_reservoir_branch` | 固定入射モデルの閉じ方と初期根の枝（`zhao_branch` の代わりに書く） |
+| `surface_current_model_fixed_reservoir_closure`, `surface_current_model_fixed_reservoir_branch` | `sheath.closure="fixed_reservoir"` の閉じ方（固定入射モデルの `finite_column`・`presheath`、定常接続モデルの `steady`・`steady_linear`）と初期根の枝（`zhao_branch` の代わりに書く） |
 | `surface_current_model_replaced_return_flux_m2_s` | 固定入射モデルの `B_out`・`B_nw` で、外部モデルが置き換えて上端面から戻す電子の数流束（初期根）。他の枝は 0 |
 | `surface_current_model_outflow_refresh_batches` | 外部根を解き直す accepted batch 間隔。0 は初期根を固定 |
 | `surface_current_model_dynamic_state_source` | `initial_root` なら下表が run 中の値。`matching_plane_state_outflow_refresh` なら現在の外部状態は `matching_plane_*` |
 | `surface_current_model_outer_return_position` | 外部障壁で戻る粒子の位置。`cell_uniform` は z-high 面内一様、`crossing_point` は横切り位置 |
-| `surface_current_model_kinetic_contract` | 電流と対になる速度空間境界写像の契約。Zhao モデルは `zhao_barrier_v1`、固定入射モデルは置き換えて戻す電子を含む `fixed_reservoir_barrier_v1` |
+| `surface_current_model_kinetic_contract` | 電流と対になる速度空間境界写像の契約。Zhao モデルは `zhao_barrier_v1`、固定入射モデルは置き換えて戻す電子を含む `fixed_reservoir_barrier_v1`、定常接続モデルは上流電子を端の分布の表から入れる `steady_edge_table_v1` |
 | `surface_current_model_photoelectron_active` | PE channel の有無。false なら PE 関連 receipt は 0 |
 | `surface_current_model_reference_area_m2` | 電流 target の参照面積 |
-| `surface_current_model_phi0_V`, `surface_current_model_phi_m_V` | 解かれた表面電位と極小電位 |
+| `surface_current_model_phi0_V`, `surface_current_model_phi_m_V` | 解かれた表面電位と極小電位。定常接続モデルの `phi_m_V` は上端面と内層の端の間の最低電位（`A` は谷、`B` は端で 0 V より高い、`C` は上端面） |
 | `surface_current_model_upstream_negative_band_V` | 上流に接する $E^2<0$ の電位幅 [V]。電子の drift がある A/C の根を `sheath.zhao.upstream_band_tolerance` または `sheath.zhao.upstream_field_floor_v_m` で受理したときだけ 0 より大きい |
 | `surface_current_model_upstream_field_deficit_V_m` | その帯の内側の場の不足 $\sqrt{-\min E^2}$ [V/m]。上流プラズマが供給しなければならない外部の場で、`sheath.zhao.upstream_field_floor_v_m` と比べる |
-| `surface_current_model_ambient_electron_density_m3` | 解かれた上流電子 Maxwellian の密度。z-high の電子流入はこの密度で注入する。固定入射モデルでは設定の電子密度 |
+| `surface_current_model_ambient_electron_density_m3` | 解かれた上流電子 Maxwellian の密度。z-high の電子流入はこの密度で注入する。固定入射モデルでは設定の電子密度。定常接続モデルでも設定の電子密度を書くが、電子流入は外部根の端の分布の表から注入する |
 | `surface_current_model_electron_current_density_A_m2`, `surface_current_model_ion_current_density_A_m2` | signed electron / ion 電流密度 |
 | `surface_current_model_pe_emission_current_density_A_m2`, `surface_current_model_pe_escape_current_density_A_m2`, `surface_current_model_pe_return_current_density_A_m2` | signed PE 電流密度。emission と escape は正、return は負 |
 | `surface_current_model_pe_escape_particle_current_A` | 外向き PE 粒子が運ぶ signed 電流なので負 |
@@ -232,7 +232,7 @@ face 番号は `1..6 = x_low, x_high, y_low, y_high, z_low, z_high` です。
 | `matching_plane_top_cell_mean_V_m` | `E_top_cell_mean_V_m` | 零モードの $E_\mathrm{bottom}+Q/(\epsilon_0A)$ [V/m]。一様外部 E0 は別に加算 |
 | `matching_plane_phi_V` | `phi_H_V` | 外部根の壁電位 $\phi_0$。z-high 面平均電位の基準 |
 | `matching_plane_electron_inward_flux_m2_s`, `matching_plane_ion_inward_flux_m2_s` | `electron_inward_flux_m2_s`, `ion_inward_flux_m2_s` | 外部根の electron / ion 吸収 target の数束 |
-| `matching_plane_electron_access_potential_V`, `matching_plane_photoelectron_barrier_potential_V` | `electron_access_potential_V`, `photoelectron_barrier_potential_V` | 流入の経路の最低電位と、外向き電子を反射させる電位。Zhao の Type A では共に $\phi_m$、Type B / C では 0。固定入射モデルの access は `A`・`B_out` の谷（他は 0）、barrier は `B_out`・`B_nw` では帯の電位 |
+| `matching_plane_electron_access_potential_V`, `matching_plane_photoelectron_barrier_potential_V` | `electron_access_potential_V`, `photoelectron_barrier_potential_V` | 流入の経路の最低電位と、外向き電子を反射させる電位。Zhao の Type A では共に $\phi_m$、Type B / C では 0。固定入射モデルの access は `A`・`B_out` の谷（他は 0）、barrier は `B_out`・`B_nw` では帯の電位。定常接続モデルは access と barrier が共に上端面と内層の端の間の最低電位 |
 | `matching_plane_ion_access_potential_V` | `ion_access_potential_V` | 常に 0 |
 | `matching_plane_photoelectron_outward_flux_m2_s`, `matching_plane_photoelectron_mean_normal_energy_eV` | `photoelectron_outward_flux_m2_s`, `photoelectron_mean_normal_energy_eV` | 外部根の放出源の束と平均法線エネルギー。初期根では Zhao モデルは表面放出、固定入射モデルは表面から解いた解で z-high を上向きに横切る電子。更新後は窓の観測流出 |
 | `matching_plane_photoelectron_spectrum_m2_s` | `matching_plane_spectrum_history.csv` | 外部根の放出源の法線運動エネルギー別の束。145 個の値を空白区切りで 1 行に書く。全て 0 なら放出源は初期根のもの（束と平均だけを書く）、正の値があれば合計が `matching_plane_photoelectron_outward_flux_m2_s` に等しい |

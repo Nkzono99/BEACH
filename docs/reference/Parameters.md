@@ -584,8 +584,9 @@ x/y 周期面の越境は光線の bounce に数えるので、低い太陽で�
 放出量は光線の向きから $\sin$(高度) に比例して変わります。reservoir の `target_macro_particles_per_batch` は設定の drift で
 重みを決めるので、法線束の変化はマクロ粒子数に出ます。`sheath.closure = "zero_current"`・`"fixed_reservoir"` との
 併用には `sheath.coupling.outflow_refresh_batches > 0` が必要で、外部根は更新のたびにその時点の太陽（太陽風の法線入口速度、
-固定入射モデルでは遠方の電子の法線 drift も、`couple_sheath` なら太陽高度）で前回の枝から解き直し、更新の間は前回の
-目標電流を使います。太陽風イオンを `wind_species` に入れると、
+固定入射モデルと定常接続モデルでは遠方の電子の法線 drift も、`couple_sheath` なら太陽高度）で前回の枝から解き直し、
+更新の間は前回の目標電流を使います。定常接続モデル（`sheath.fixed_reservoir.closure` が `steady`・`steady_linear`）では、
+電子とイオンの両方を `wind_species` に入れます。太陽風イオンを `wind_species` に入れると、
 外部根の超音速条件を `min_elevation_deg` での入口速度で確かめます。太陽の状態は外部根の更新ごと（更新しない run では
 `output.history.stride_batches` ごと）に標準出力へ `sun: batch=… t_s=… hour_angle_deg=… elevation_deg=…` の 1 行で出ます。
 
@@ -887,7 +888,7 @@ periodic2では`[domain]`、`periodic_axes=["x","y"]`、`fields.boundary="period
 |---|---|---|
 | `none` | 外部シース closure を使わない | species 側の `charging.closure` を設定 |
 | `zero_current` | 外部 1-D シースの Zhao 零電流根から species 別電流と z-high のエネルギー障壁を決定 | [Zhao closure](../models/ZhaoStationaryClosure.md) |
-| `fixed_reservoir` | 遠方の電子分布と密度を固定した外部シース（固定入射モデル）の零電流根から同じ量を決定 | [固定入射モデル](../models/FixedReservoirClosure.md) |
+| `fixed_reservoir` | 遠方の電子分布と密度を固定した外部シース（固定入射モデル、または定常接続モデル）の零電流根から同じ量を決定 | [固定入射モデル](../models/FixedReservoirClosure.md) |
 
 入力制約:
 
@@ -899,7 +900,7 @@ periodic2では`[domain]`、`periodic_axes=["x","y"]`、`fields.boundary="period
 | PE あり | 負電荷の `photo_raycast`、`source.inject_face="z_high"`、`source.deposit_opposite_charge_on_emit=true`、有効な z-high 境界は `open`。`source.emit_current_density_a_m2`（レイ垂直面基準）× ray 仰角の sin が外部源 $e\,s_{UV}\,n_{pe,ref}\sin\alpha\,v_{th}/(2\sqrt\pi)$ から 5% 以上、または ray の仰角が $\alpha$ から 1 度以上ずれると起動時に警告（停止しない） |
 | species 物性 | 単価電荷、ambient electron と PE の質量は同一、$T_e>0$、$T_{pe}>0$、$T_i\ge0$ かつイオンの入口が超音速 $m_i u_z^2/e >$ `sheath.zhao.ion_pressure_factor` $\cdot T_i$ |
 | 外部場 | `fields.external.magnetic_t=[0,0,0]`、`particles.reservoir.inflow_model="infinity_barrier"` は使用不可 |
-| `fixed_reservoir` | PE が必須（`source_scale>0`）。`sheath.zhao` は書かない。`presheath` では電子とイオンの数密度が相対 $10^{-10}$ 以内で等しい。`finite_column` の電子密度は任意で、そのまま遠方の電子分布に使う |
+| `fixed_reservoir` | PE が必須（`source_scale>0`）。`sheath.zhao` は書かない。`presheath` では電子とイオンの数密度が相対 $10^{-10}$ 以内で等しい。`finite_column` の電子密度は任意で、そのまま遠方の電子分布に使う。`steady`・`steady_linear` では電子とイオンの数密度と、z-high へ向かう法線 drift（数密度との積）が相対 $10^{-12}$ 以内で等しい。`particles.sun.model="diurnal"` では電子とイオンの両方を `wind_species` に入れ（または両方入れず）、速さ $\lvert\mathbf{v}\rvert$ で比べる |
 | 場 | `fields.boundary="periodic2"`、x/y 周期、明示的な split `[fields.periodic]`（`fields.periodic.backend` が `cached_kneq0` または `panel_spectral_reference`）。上端面の平均電位を壁電位 $\phi_0$ に固定するため |
 | 外部根の更新 | `outflow_refresh_batches>0` では PE、SEE、反射電子（既定）のいずれかが外部源になる。`include_reflected_electrons=false` なら PE または SEE が必要 |
 
@@ -914,7 +915,7 @@ split `[fields.periodic]` では z-high 面の水平平均電位を外部シー�
 
 計算例は `examples/zero_current.toml`、外部根を更新する例は
 `examples/zero_current_refresh.toml`、固定入射モデルの例は `examples/fixed_reservoir_finite_column.toml` と
-`examples/fixed_reservoir_presheath.toml` です。
+`examples/fixed_reservoir_presheath.toml`、定常接続モデルの例は `examples/fixed_reservoir_steady.toml` です。
 
 #### `[sheath.zhao]`
 
@@ -931,9 +932,9 @@ split `[fields.periodic]` では z-high 面の水平平均電位を外部シー�
 
 | キー | 型 | 既定値 | 説明・条件 |
 |---|---|---:|---|
-| `closure` | string | 必須 | `finite_column`（上端 0 V の有限箱）/ `presheath`（電子置換のある準中性の外側領域） |
-| `height_m` | float | 未指定 | 0 V の上端の matching plane からの高さ [m]。`finite_column` では必須で有限かつ `>0`、`presheath` では指定不可 |
-| `branch` | string | `"auto"` | `auto` または閉じ方の枝。`finite_column` は `a` / `b` / `c`、`presheath` は `a` / `b_out` / `b_nw` / `c`（大文字小文字は区別しない）。明示した枝は初期根と外部根の更新でそれだけを解く |
+| `closure` | string | 必須 | `steady`（定常接続モデル。端に入る電子を未擾乱の風までたどる）/ `steady_linear`（定常接続モデルで、外側の応答を線形化）/ `presheath`（電子置換のある準中性の外側領域）/ `finite_column`（上端 0 V の有限箱）。既定値はなく、省略すると設定エラー |
+| `height_m` | float | 未指定 | 0 V の上端の matching plane からの高さ [m]。`finite_column` では必須で有限かつ `>0`、ほかの閉じ方では指定不可 |
+| `branch` | string | `"auto"` | `auto` または閉じ方の枝。`steady` は `a` / `b` / `c`、`steady_linear` は `a` / `c`、`presheath` は `a` / `b_out` / `b_nw` / `c`、`finite_column` は `a` / `b` / `c`（大文字小文字は区別しない）。明示した枝は初期根と外部根の更新でそれだけを受け取る |
 
 #### `[sheath.species]`
 

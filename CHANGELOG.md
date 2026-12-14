@@ -5,6 +5,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Added
+
+- `sheath.fixed_reservoir.closure` に、sheath-model の定常接続モデル `steady`（端に入る電子を未擾乱の風までたどる
+  非線形の端の条件。枝 `a`・`b`・`c`）と `steady_linear`（外側の応答を線形化した端の条件。枝 `a`・`c`）を追加した。
+  上端面の条件は表面から準中性域の端までの内層だけで決まり、`height_m` は取らない。初期根（表面から解いた解を上端面で
+  評価する）、観測流出による更新、`[particles.sun]` の日周での解き直し、`summary.txt` の枝と放出源からの再開は
+  `presheath` と同じ経路を使う。閉じ方の既定値は足していない（`closure` は必須のまま）。
+- 定常接続モデルの上流電子は、電子種の Maxwell 分布ではなく、外部根が返す端の分布の表（遠方の風を 0 V とする
+  全エネルギーの bin 別数流束）から z-high へ入れる。届くのは $E\ge-\min(\phi_f,\phi_{path})$ の分で 0 V では切らず、
+  1 バッチの粒子数の端数は counter 乱数で丸める。`summary.txt` の `surface_current_model_kinetic_contract` は
+  `steady_edge_table_v1`、`surface_current_model_phi_m_V` は上端面と内層の端の間の最低電位（`B` では 0 V より高い）。
+- 定常接続モデルの設定の検査（設定エラーで停止）: `height_m` を書かない、枝名と閉じ方の対応、電子とイオンの数密度と
+  z-high へ向かう法線 drift が相対 $10^{-12}$ 以内で等しい（中性で電流を運ばない風）、日周では電子とイオンの両方が
+  `particles.sun.wind_species` にある。
+- 例 `examples/fixed_reservoir_steady.toml`、テスト `test_steady_closure`（L2。根を解くので debug で gfortran 約 10 秒、ifx 約 2 分）と
+  `test_reservoir_injection` の端の分布の表の注入（L1）、
+  [固定入射モデル](docs/models/FixedReservoirClosure.md)のページの定常接続モデルの節。
+
+### Changed
+
+- 依存する sheath-model を v0.3.5 から v0.6.0 にした。`presheath`・`finite_column`・Zhao モデルの根は変わらない
+  （BEACH が渡す入力で v0.3.5 と比べ、面電位・面電場・流束が一致。有限箱の `A` の 3 量だけ最終桁が 1 つ違う）。
+  `presheath` の根の計算は約 1/4 の時間になった。`sheath.fixed_reservoir.closure` の設定エラーの文言は 4 つの閉じ方を挙げる。
+
 ## [4.6.2] - 2026-12-13
 
 計算結果は 4.6.1 から変わらない（Fortran の source は変えていない）。

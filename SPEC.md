@@ -419,6 +419,20 @@ PE脱出$e\Gamma_{removed}$（外部源のうち反射で戻らない分）で�
 保存した放出源（スペクトル）から根を解き直します（AとB_outは壁電位の符号で区別できないため枝を保存する）。スペクトルを
 持つのに枝を持たないcheckpointからの固定入射モデルの再開は停止します。外部根を更新する前のcheckpointからは初期根を解き直します。
 
+`sheath.fixed_reservoir.closure`が`steady`か`steady_linear`のときは、同じ型と手順でsheath-modelの定常接続モデルを解きます
+（`steady`は端に入る電子を未擾乱の風までたどる非線形の端の条件で枝A/B/C、`steady_linear`は外側の応答を線形化した条件で枝A/C）。
+上端面の条件は表面から準中性域の端までの内層だけで決まり、`height_m`は取りません。preflightは、遠方の風が中性で電流を
+運ばないこと（電子とイオンの数密度、および数密度×z-highへ向かう法線driftが相対$10^{-12}$以内で等しい。日周では電子とイオンの
+両方が`particles.sun.wind_species`にあり、速さで比べる）、高さなし、枝名と閉じ方の対応を検証します。
+z-highの上流電子はambient electronのMaxwell分布からは注入せず、外部根が返す端の分布の表（遠方の風を0 Vとする全エネルギー$E$の
+bin別数流束）から、置き換えて戻す電子と同じ手順（binを数流束比、bin内の$E$を一様、法線エネルギー$E+\phi_f$、端数はcounter乱数で
+丸める）で注入します。届くのは$E\ge-\min(\phi_f,\phi_{path})$の分で0 Vでは切らず、境界をまたぐbinは$E$について一様として
+按分します。$\phi_{path}$は上端面と内層の端の間の最低電位（Aは谷、Bは端、Cは上端面）で、Bでは0 Vより高く、`phi_m_V`と
+access電位に記録します。置き換えはなく、外向き電子は$K<\phi_c-\min(\phi_c,\phi_{path})$で反射、それ以上は脱出です。
+targetは固定入射モデルの式で$\Gamma_{repl}=0$、kinetic contractは`steady_edge_table_v1`です。外部根の更新・日周での解き直し・
+再開（保存した枝と放出源から解き直す）は固定入射モデルと同じで、根は放出源ごとに1つなので、枝を明示して根が別の枝なら
+根なしとして扱います。
+
 このstationary modelはbox外の電場・空間電荷・Debye shielding・return軌道・遅延を解かず、
 `outflow_refresh_batches=0`ではrun中の表面電位に応じてtargetを再計算しません。z-high反射は外部turning pointまでの距離・飛行時間を省略するadiabaticな境界closureです。
 外部シースの過渡解ではなく、BEACHの軌道追跡から得る空間分布へ固定総電流を与えるclosureです。
