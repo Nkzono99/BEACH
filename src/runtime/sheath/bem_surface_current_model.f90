@@ -199,16 +199,17 @@ contains
     reservoir = fixed_outer_reservoir(app, cell, maxwellian_emission(source_density_m3, source_temperature_ev))
     branch = fixed_branch_name(app%surface_current%fixed_reservoir_branch)
     if (resolved_fixed_closure(app, cell) == 'rarefaction') then
+      if (branch == 'auto') branch = 'C A'
       if (source_density_m3 <= 0.0_dp) then
         ! No wall photoelectrons. A reflected ambient population enters only via observed crossings.
         call outer%initialize(reservoir, fixed_solver(app, cell), status, message, branch='C')
       else
-        call outer%initialize_from_wall(reservoir, fixed_solver(app, cell), plane_height_m, status, message, initial_order='C')
+        call outer%initialize_from_wall(reservoir, fixed_solver(app, cell), plane_height_m, status, message, initial_order=branch)
         if (status == SHEATH_NUMERICAL_FAILURE) then
           ! A finite C root at grazing incidence can miss the wall-profile interpolation by a few mV.
-          write (error_unit, '(a)') 'WARNING: rarefaction, retrying C with a 0.01 V profile tolerance. '//trim(message)
+          write (error_unit, '(a)') 'WARNING: rarefaction, retrying with a 0.01 V profile tolerance. '//trim(message)
           call outer%initialize_from_wall(reservoir, fixed_solver(app, cell), plane_height_m, status, message, &
-                                          initial_order='C', potential_tolerance_v=0.01_dp)
+                                          initial_order=branch, potential_tolerance_v=0.01_dp)
         end if
       end if
     else if (branch == 'auto') then
@@ -573,6 +574,7 @@ contains
       order = first_branch
       select case (resolved_fixed_closure(app, cell))
       case ('rarefaction')
+        ! Observed, binned outflow supports the monotone root only.
         order = 'C'
       case ('finite_column', 'crossflow')
         do i = 1, size(column_branches)

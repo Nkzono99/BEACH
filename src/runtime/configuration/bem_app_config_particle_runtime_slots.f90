@@ -179,12 +179,19 @@ contains
 contains
   ! The rarefaction solution supplies fluxes at H directly, even when the far wind points outward.
   subroutine plan_sonic_inflow()
-    real(dp) :: particles, expected
+    real(dp) :: particles, expected, drop_v
     particles = source_plan%closure%species(s)%rarefaction_flux_m2_s*cfg%sim%batch_duration* &
                 compute_face_area_from_bounds(face_spec%inject_face, face_spec%pos_low, face_spec%pos_high)
     layout%sonic_face = face
     call resolve_inward_normal(face_spec%inject_face, layout%sonic_normal)
     layout%sonic_speed(s) = source_plan%closure%species(s)%rarefaction_speed_m_s
+    ! The flux at H is already conditioned on crossing the minimum. At the
+    ! minimum the incoming Maxwellian flux has exponential normal energy.
+    ! Its kinetic energy increases by e*(phi_H - phi_min) on the way to H.
+    if (face_spec%q_particle < 0.0_dp) then
+      drop_v = source_plan%closure%plane_gauge_potential_v - source_plan%closure%species(s)%kinetic_path_potential_v
+      layout%boundary_barrier(face, s) = 2.0_dp*face_spec%q_particle/face_spec%m_particle*max(0.0_dp, drop_v)
+    end if
     layout%sonic_weight(s) = cfg%particle_species(s)%w_particle
     if (cfg%particle_species(s)%target_macro_particles_per_batch == -1_i32 .and. layout%sonic_weight(1) > 0.0_dp) &
       layout%sonic_weight(s) = layout%sonic_weight(1)
