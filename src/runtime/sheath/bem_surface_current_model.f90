@@ -199,16 +199,17 @@ contains
     reservoir = fixed_outer_reservoir(app, cell, maxwellian_emission(source_density_m3, source_temperature_ev))
     branch = fixed_branch_name(app%surface_current%fixed_reservoir_branch)
     if (resolved_fixed_closure(app, cell) == 'rarefaction') then
+      if (branch == 'auto') branch = 'C A'
       if (source_density_m3 <= 0.0_dp) then
         ! No wall photoelectrons. A reflected ambient population enters only via observed crossings.
         call outer%initialize(reservoir, fixed_solver(app, cell), status, message, branch='C')
       else
-        call outer%initialize_from_wall(reservoir, fixed_solver(app, cell), plane_height_m, status, message, initial_order='C')
+        call outer%initialize_from_wall(reservoir, fixed_solver(app, cell), plane_height_m, status, message, initial_order=branch)
         if (status == SHEATH_NUMERICAL_FAILURE) then
           ! A finite C root at grazing incidence can miss the wall-profile interpolation by a few mV.
-          write (error_unit, '(a)') 'WARNING: rarefaction, retrying C with a 0.01 V profile tolerance. '//trim(message)
+          write (error_unit, '(a)') 'WARNING: rarefaction, retrying with a 0.01 V profile tolerance. '//trim(message)
           call outer%initialize_from_wall(reservoir, fixed_solver(app, cell), plane_height_m, status, message, &
-                                          initial_order='C', potential_tolerance_v=0.01_dp)
+                                          initial_order=branch, potential_tolerance_v=0.01_dp)
         end if
       end if
     else if (branch == 'auto') then
@@ -221,10 +222,16 @@ contains
         call outer%initialize(reservoir, fixed_solver(app, cell), status, message, branch=branch)
       end if
     end if
-    if (status /= SHEATH_OK) error stop 'fixed_reservoir surface-current root solve failed: '//trim(message)
+    if (status /= SHEATH_OK) then
+      write (error_unit, '(a)') trim(message)
+      error stop 'fixed_reservoir surface-current root solve failed.'
+    end if
     plane = outer%conditions()
     call fixed_reservoir_closure(app, plane, cell, result, success, message)
-    if (.not. success) error stop 'fixed_reservoir '//trim(message)
+    if (.not. success) then
+      write (error_unit, '(a)') trim(message)
+      error stop 'fixed_reservoir surface current assignment failed.'
+    end if
     reservoir%emission = outer%source()
     result%outer_photoelectron_flux_m2_s = plane%emitted_outward_flux_m2_s
     result%outer_photoelectron_mean_energy_ev = reservoir%emission%mean_normal_energy()
@@ -567,6 +574,7 @@ contains
       order = first_branch
       select case (resolved_fixed_closure(app, cell))
       case ('rarefaction')
+        ! Observed, binned outflow supports the monotone root only.
         order = 'C'
       case ('finite_column', 'crossflow')
         do i = 1, size(column_branches)
@@ -827,11 +835,13 @@ contains
     end if
     result%photoelectron_return_current_density_a_m2 = &
       result%photoelectron_escape_current_density_a_m2 - result%photoelectron_emission_current_density_a_m2
-    ! In a monotone rarefaction the wall-to-H source also contains wind electrons
+    ! In a monotone rarefaction or crossflow the wall-to-H source also contains wind electrons
     ! turning below H. With no SEE, escape above the entire PE current can only
     ! come from those electrons. Pin that excess to the wind, never to PE absorption.
     reflected_excess = 0.0_dp
-    if (plane%ion_plane_speed_m_s > 0.0_dp .and. photoelectron_active .and. .not. secondary_active) then
+    if ((plane%ion_plane_speed_m_s > 0.0_dp .or. &
+         (plane%kinetic_contract == 'crossflow_edge_table_v1' .and. plane%branch == 'C')) .and. &
+        photoelectron_active .and. .not. secondary_active) then
       reflected_excess = max(0.0_dp, result%photoelectron_return_current_density_a_m2)
       result%photoelectron_return_current_density_a_m2 = result%photoelectron_return_current_density_a_m2 - reflected_excess
     end if

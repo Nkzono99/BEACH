@@ -941,7 +941,7 @@ split `[fields.periodic]` では z-high 面の水平平均電位を外部シー�
 |---|---|---:|---|
 | `closure` | string | 必須 | `diurnal`（日照と法線風速で横流れと希薄波を選択）/ `rarefaction`（希薄波の音速入口）/ `crossflow`（横流れモデル。端に入る電子を未擾乱の風までたどる）/ `crossflow_linear`（横流れモデルで、外側の応答を線形化）/ `presheath`（電子置換のある準中性の外側領域）/ `finite_column`（上端 0 V の有限箱）。既定値はなく、省略すると設定エラー |
 | `height_m` | float | 未指定 | 0 V の上端の matching plane からの高さ [m]。`finite_column` では必須で有限かつ `>0`、ほかの閉じ方では指定不可 |
-| `branch` | string | `"auto"` | `auto` または閉じ方の枝。`diurnal`・`rarefaction` は `c`（日周では `auto` を推奨）、`crossflow` は `a` / `b` / `c`、`crossflow_linear` は `a` / `c`、`presheath` は `a` / `b_out` / `b_nw` / `c`、`finite_column` は `a` / `b` / `c`（大文字小文字は区別しない）。明示した枝は初期根と外部根の更新でそれだけを受け取る |
+| `branch` | string | `"auto"` | `auto` または閉じ方の枝。`diurnal`・`rarefaction` の明示指定は `c`（`auto` なら希薄波でも半 Maxwell 放出で谷のある `a` を扱える）、`crossflow` は `a` / `b` / `c`、`crossflow_linear` は `a` / `c`、`presheath` は `a` / `b_out` / `b_nw` / `c`、`finite_column` は `a` / `b` / `c`（大文字小文字は区別しない）。明示した枝は初期根と外部根の更新でそれだけを受け取る |
 
 #### `[sheath.species]`
 
