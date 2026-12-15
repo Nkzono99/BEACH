@@ -81,6 +81,9 @@ program test_crossflow_closure
 
   call test_begin('diurnal_sonic_flux_and_ion_energy')
   call check_dark_inlet()
+
+  call test_begin('diurnal_monotone_crossflow_accounts_for_turning_wind')
+  call check_turning_wind()
   call test_end()
   call test_begin('diurnal_targets_follow_the_current_batch')
   call check_diurnal_targets()
@@ -134,6 +137,32 @@ contains
       call assert_close_dp(gain, edge%ion_entry_potential_v - result%phi0_v, 1.0e-9_dp, 'energy gained from sonic edge to H')
     end do
   end subroutine check_dark_inlet
+
+  subroutine check_turning_wind()
+    type(app_config) :: cfg
+    type(mesh_type) :: mesh
+    type(surface_current_model_result_type) :: result
+    type(fixed_reservoir_matching_iteration) :: outer
+    real(dp) :: mu, emitted, current
+
+    call configure_fixture(mesh, cfg, 'diurnal', 200_i32)
+    mu = sin(10.0_dp*pi/180.0_dp)
+    cfg%surface_current%solar_elevation_deg = 10.0_dp
+    cfg%surface_current%include_reflected_electrons = .true.
+    cfg%surface_current%photoelectron_ref_density_m3 = 4.5e-6_dp/qe/sqrt(qe*2.2_dp/(2.0_dp*pi*electron_mass))
+    cfg%particle_species(1:2)%number_density_m3 = 15.0e6_dp
+    cfg%particle_species(1:2)%temperature_k = 10.0_dp*kelvin_per_ev
+    cfg%particle_species(1:2)%drift_velocity(3) = -400000.0_dp*mu
+    cfg%particle_species(3)%temperature_k = 2.2_dp*kelvin_per_ev
+    call evaluate_surface_current_model(cfg, result, fixed_outer=outer, plane_height_m=148.492424e-6_dp)
+    call assert_true(result%outer_branch == 'C', 'monotone crossflow')
+    emitted = result%reference_area_m2*4.5e-6_dp*mu
+    call assert_close_dp(result%species(3)%emission_current_a, emitted, emitted*1e-9_dp, 'illuminated current')
+    call assert_close_dp(result%species(3)%absorbed_current_a, 0.0_dp, 0.0_dp, 'no photoelectron return')
+    call assert_true(result%species(1)%escaped_particle_current_a < 0.0_dp, 'wind turns below the plane')
+    current = sum(result%species(1:3)%absorbed_current_a) + emitted
+    call assert_close_dp(current, 0.0_dp, emitted*2e-8_dp, 'zero current including returning wind')
+  end subroutine check_turning_wind
 
   !> crossflow の初期根。sheath-model の公開値（面電位 3.912 V、面電場 8.07 V/m、経路の最低電位 -4.324 V、Type A）に
   !! 一致し、写像が横流れモデルのもの（端の分布の表で入れる、置き換えなし、外部障壁 = 経路の最低電位）で
