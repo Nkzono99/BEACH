@@ -129,6 +129,18 @@ contains
       reader_path = 'surface_current_model.fixed_reservoir_height_m'
     case ('sheath.fixed_reservoir.branch')
       reader_path = 'surface_current_model.fixed_reservoir_branch'
+    case ('sheath.fixed_reservoir.imf_cone_angle_deg')
+      reader_path = 'surface_current_model.imf_cone_angle_deg'
+    case ('sheath.fixed_reservoir.field_line_x_r')
+      reader_path = 'surface_current_model.field_line_x_r'
+    case ('sheath.fixed_reservoir.field_line_side')
+      reader_path = 'surface_current_model.field_line_side'
+    case ('sheath.fixed_reservoir.field_line_radius_m')
+      reader_path = 'surface_current_model.field_line_radius_m'
+    case ('sheath.fixed_reservoir.field_line_transition')
+      reader_path = 'surface_current_model.field_line_transition'
+    case ('sheath.fixed_reservoir.field_line_gyro_escape')
+      reader_path = 'surface_current_model.field_line_gyro_escape'
     case ('sheath.species.electron')
       reader_path = 'surface_current_model.electron_species'
     case ('sheath.species.ion')

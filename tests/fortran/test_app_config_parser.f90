@@ -704,6 +704,25 @@ program test_app_config_parser
   call load_app_config(fixed_reservoir_variant_path, cfg)
   call assert_true(trim(cfg%surface_current%fixed_reservoir_closure) == 'crossflow_linear' .and. &
                    trim(cfg%surface_current%fixed_reservoir_branch) == 'c', 'crossflow_linear closure mismatch')
+  ! 斜め IMF 磁力線移流モデルの閉じ方と省略可能パラメータの読み取り。
+  call write_lines_variant('examples/fixed_reservoir_crossflow.toml', fixed_reservoir_variant_path, &
+                           [character(len=64) :: 'closure = "crossflow"', 'branch ='], &
+                           [character(len=256) :: 'closure = "field_line"', &
+                            'branch = "a"'//achar(10)//'imf_cone_angle_deg = 45.0'//achar(10)// &
+                            'field_line_x_r = -0.5'//achar(10)//'field_line_side = -1'//achar(10)// &
+                            'field_line_radius_m = 1737400.0'//achar(10)//'field_line_transition = "curvature"'// &
+                            achar(10)//'field_line_gyro_escape = true'])
+  call default_app_config(cfg)
+  call load_app_config(fixed_reservoir_variant_path, cfg)
+  call assert_true(trim(cfg%surface_current%fixed_reservoir_closure) == 'field_line' .and. &
+                   trim(cfg%surface_current%fixed_reservoir_branch) == 'a' .and. &
+                   cfg%surface_current%has_field_line_x_r .and. &
+                   cfg%surface_current%field_line_side == -1_i32 .and. &
+                   trim(cfg%surface_current%field_line_transition) == 'curvature' .and. &
+                   cfg%surface_current%field_line_gyro_escape, 'field_line closure config mismatch')
+  call assert_close_dp(cfg%surface_current%imf_cone_angle_deg, 45.0_dp, 1.0e-12_dp, 'imf_cone_angle_deg mismatch')
+  call assert_close_dp(cfg%surface_current%field_line_x_r, -0.5_dp, 1.0e-12_dp, 'field_line_x_r mismatch')
+  call assert_close_dp(cfg%surface_current%field_line_radius_m, 1737.4e3_dp, 1.0e-6_dp, 'field_line_radius_m mismatch')
   call delete_file_if_exists(fixed_reservoir_variant_path)
   call test_end()
 
@@ -1366,6 +1385,24 @@ contains
     call reject_fixed_variant(keys, lines, crossflow, 'branch must be "auto", "a" or "c" for closure="crossflow_linear"')
     lines = [character(len=128) :: 'closure = "crossflow_linear"', 'branch = "auto"'//nl//'height_m = 50.0']
     call reject_fixed_variant(keys, lines, crossflow, 'height_m applies only to closure="finite_column"')
+    ! 斜め IMF 磁力線移流モデル: 値域・枝・他閉じ方との排他を検査する。
+    key = 'branch ='
+    line = 'branch = "auto"'//nl//'imf_cone_angle_deg = 45.0'
+    call reject_fixed_variant(key, line, crossflow, 'field-line settings apply only to closure="field_line"')
+    keys = [character(len=64) :: 'closure = "crossflow"', 'branch =']
+    lines = [character(len=128) :: 'closure = "field_line"', 'branch = "b"']
+    call reject_fixed_variant(keys, lines, crossflow, 'branch must be "auto", "a" or "c" for closure="field_line"')
+    lines = [character(len=128) :: 'closure = "field_line"', 'branch = "auto"'//nl//'imf_cone_angle_deg = 4.0']
+    call reject_fixed_variant(keys, lines, crossflow, 'imf_cone_angle_deg must be finite and within [5, 90] deg')
+    lines = [character(len=128) :: 'closure = "field_line"', 'branch = "auto"'//nl//'field_line_side = 0']
+    call reject_fixed_variant(keys, lines, crossflow, 'field_line_side must be -1 or 1')
+    lines = [character(len=128) :: 'closure = "field_line"', 'branch = "auto"'//nl//'field_line_x_r = 1.0']
+    call reject_fixed_variant(keys, lines, crossflow, 'field_line_x_r must be finite and strictly within (-1, 1)')
+    lines = [character(len=128) :: 'closure = "field_line"', 'branch = "auto"'//nl//'field_line_transition = "frozen"']
+    call reject_fixed_variant(keys, lines, crossflow, 'field_line_transition must be "poisson" or "curvature"')
+    lines = [character(len=128) :: 'closure = "field_line"', &
+             'branch = "auto"'//nl//'imf_cone_angle_deg = 45.0'//nl//'field_line_x_r = 0.0'//nl//'field_line_side = 1']
+    call reject_fixed_variant(keys, lines, crossflow, 'contact is on the dark side')
     ! 遠方の風は中性で電流を運ばない: 電子とイオンの密度と z-high へ向かう drift が等しい。
     key = 'number_density_cm3 ='
     line = 'number_density_cm3 = 8.8'

@@ -31,11 +31,24 @@ module bem_app_config_types
     real(dp) :: reference_area_m2 = 0.0_dp
     logical :: has_reference_area_m2 = .false.
     !> 固定入射モデル（fixed_reservoir）の閉じ方（crossflow / crossflow_linear / rarefaction / diurnal /
-    !! presheath / finite_column）、
+    !! field_line / presheath / finite_column）、
     !! 有限箱の高さ [m]、枝（auto か閉じ方の枝）。crossflow と crossflow_linear は sheath-model の横流れモデル。
     character(len=16) :: fixed_reservoir_closure = ''
     real(dp) :: fixed_reservoir_height_m = 0.0_dp
     character(len=16) :: fixed_reservoir_branch = 'auto'
+    !> 斜め IMF 磁力線移流モデル（closure="field_line"）のパラメータ。
+    real(dp) :: imf_cone_angle_deg = 90.0_dp
+    logical :: has_imf_cone_angle_deg = .false.
+    real(dp) :: field_line_x_r = 0.0_dp
+    logical :: has_field_line_x_r = .false.
+    integer(i32) :: field_line_side = -1_i32
+    logical :: has_field_line_side = .false.
+    real(dp) :: field_line_radius_m = 1737.4e3_dp
+    logical :: has_field_line_radius_m = .false.
+    character(len=16) :: field_line_transition = 'poisson'
+    logical :: has_field_line_transition = .false.
+    logical :: field_line_gyro_escape = .false.
+    logical :: has_field_line_gyro_escape = .false.
     !> 外部シース源を観測流出で解き直す accepted batch 間隔。0 は初期根を固定する。
     integer(i32) :: outflow_refresh_batches = 0_i32
     !> 外部根の源に、セル内で反射して z-high を外向きに抜けた上流電子を含める。外部根を更新する

@@ -70,7 +70,8 @@ contains
     ! sonic inlet sets the actual particle weights from the solved plane flux at runtime.
     if (cfg%surface_current%model == 'fixed_reservoir' .and. &
         (cfg%surface_current%fixed_reservoir_closure == 'diurnal' .or. &
-         cfg%surface_current%fixed_reservoir_closure == 'rarefaction') .and. &
+         cfg%surface_current%fixed_reservoir_closure == 'rarefaction' .or. &
+         cfg%surface_current%fixed_reservoir_closure == 'field_line') .and. &
         (spec%species_key == cfg%surface_current%ion_species .or. spec%species_key == cfg%surface_current%electron_species) &
         .and. dot_product(reference_velocity, inward_normal) <= 0.0_dp) then
       reference_velocity = norm2(spec%drift_velocity)*inward_normal

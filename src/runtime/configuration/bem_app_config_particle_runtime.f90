@@ -58,6 +58,8 @@ module bem_app_config_particle_runtime
     integer(i32) :: sonic_face = 0_i32
     real(dp) :: sonic_normal(3) = 0.0_dp
     real(dp), allocatable :: sonic_speed(:), sonic_weight(:)
+    logical, allocatable :: sonic_has_tangential(:)
+    real(dp), allocatable :: sonic_tangential(:, :)
     real(dp), allocatable :: boundary_barrier(:, :)
     !> 1 本の ray が当たったときのマクロ粒子重み（全 rank 合計の ray 数で分担）。
     real(dp), allocatable :: photo_ray_weight(:)
@@ -72,6 +74,7 @@ module bem_app_config_particle_runtime
     integer(i32) :: exterior_species = 0_i32
     integer(i32) :: exterior_face = 0_i32
     integer(i32) :: exterior_count = 0_i32
+    real(dp) :: exterior_weight = 0.0_dp
     real(dp), allocatable :: exterior_edges_j(:)
     real(dp), allocatable :: exterior_cumulative(:)
     integer(i32) :: nsegments = 0_i32

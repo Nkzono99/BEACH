@@ -61,8 +61,11 @@ contains
   allocate (layout%boundary_global_count(6, cfg%n_particle_species))
   allocate (layout%boundary_vmin(6, cfg%n_particle_species), layout%boundary_barrier(6, cfg%n_particle_species))
   allocate (layout%sonic_speed(cfg%n_particle_species), layout%sonic_weight(cfg%n_particle_species))
+  allocate (layout%sonic_has_tangential(cfg%n_particle_species), layout%sonic_tangential(3, cfg%n_particle_species))
   layout%sonic_speed = 0.0_dp
   layout%sonic_weight = 0.0_dp
+  layout%sonic_has_tangential = .false.
+  layout%sonic_tangential = 0.0_dp
   allocate (layout%photo_ray_weight(cfg%n_particle_species))
   layout%source_kind = source_plan%source_kind
   layout%source_global_count = 0_i32
@@ -185,6 +188,8 @@ contains
     layout%sonic_face = face
     call resolve_inward_normal(face_spec%inject_face, layout%sonic_normal)
     layout%sonic_speed(s) = source_plan%closure%species(s)%rarefaction_speed_m_s
+    layout%sonic_has_tangential(s) = source_plan%closure%species(s)%has_inflow_tangential_velocity
+    layout%sonic_tangential(:, s) = source_plan%closure%species(s)%inflow_tangential_velocity_m_s
     ! The flux at H is already conditioned on crossing the minimum. At the
     ! minimum the incoming Maxwellian flux has exponential normal energy.
     ! Its kinetic energy increases by e*(phi_H - phi_min) on the way to H.
@@ -255,33 +260,54 @@ contains
       end if
     end associate
     if (.not. sum(flux) > 0.0_dp) return
-    call plan_tabulated_inflow( &
-      slot_kind_exterior_inflow, edges, flux, layout%exterior_count, layout%exterior_edges_j, &
-      layout%exterior_cumulative &
-      )
+    if (source_plan%closure%exterior_inflow_use_target_count .and. &
+        cfg%particle_species(s)%has_target_macro_particles_per_batch .and. &
+        cfg%particle_species(s)%target_macro_particles_per_batch > 0_i32) then
+      call plan_tabulated_inflow( &
+        slot_kind_exterior_inflow, edges, flux, layout%exterior_count, layout%exterior_edges_j, &
+        layout%exterior_cumulative, target_count=cfg%particle_species(s)%target_macro_particles_per_batch, &
+        macro_weight=layout%exterior_weight &
+        )
+    else
+      layout%exterior_weight = cfg%particle_species(s)%w_particle
+      call plan_tabulated_inflow( &
+        slot_kind_exterior_inflow, edges, flux, layout%exterior_count, layout%exterior_edges_j, &
+        layout%exterior_cumulative &
+        )
+    end if
   end subroutine plan_exterior_inflow
 
   !> species s が面 face から bin 表（遠方エネルギーの境界 [eV]、bin ごとの数流束）で入る粒子の global 数と、
   !! sampling 用の表（境界 [J]、流束の累積割合）を作る。期待数の端数は (batch, species, kind, face) の counter 乱数で
   !! 確率的に丸めるので、残差を checkpoint に持たず全 rank で同じ数になる。
-  subroutine plan_tabulated_inflow(kind, energy_edges_ev, flux_m2_s, global_count, edges_j, cumulative)
+  subroutine plan_tabulated_inflow(kind, energy_edges_ev, flux_m2_s, global_count, edges_j, cumulative, &
+                                   target_count, macro_weight)
     integer(i32), intent(in) :: kind
     real(dp), intent(in) :: energy_edges_ev(:), flux_m2_s(:)
     integer(i32), intent(out) :: global_count
     real(dp), allocatable, intent(out) :: edges_j(:), cumulative(:)
-    real(dp) :: total_flux, expected, uniform(1)
+    integer(i32), intent(in), optional :: target_count
+    real(dp), intent(out), optional :: macro_weight
+    real(dp) :: total_flux, expected, uniform(1), particles
     integer(i32) :: n, k
 
     total_flux = sum(flux_m2_s)
     call make_boundary_inflow_spec(cfg%sim, cfg%particle_species(s), face, face_spec)
-    expected = total_flux*compute_face_area_from_bounds(face_spec%inject_face, face_spec%pos_low, face_spec%pos_high)* &
-               cfg%sim%batch_duration/cfg%particle_species(s)%w_particle
-    if (.not. ieee_is_finite(expected) .or. expected > real(huge(0_i32) - 1_i32, dp)) then
-      error stop 'tabulated-inflow macro particle count exceeds integer range.'
+    particles = total_flux*compute_face_area_from_bounds(face_spec%inject_face, face_spec%pos_low, face_spec%pos_high)* &
+                cfg%sim%batch_duration
+    if (present(target_count)) then
+      global_count = target_count
+      if (present(macro_weight)) macro_weight = particles/real(global_count, dp)
+    else
+      expected = particles/cfg%particle_species(s)%w_particle
+      if (.not. ieee_is_finite(expected) .or. expected > real(huge(0_i32) - 1_i32, dp)) then
+        error stop 'tabulated-inflow macro particle count exceeds integer range.'
+      end if
+      call counter_uniforms(cfg%sim%rng_seed, int([batch_idx, s, kind, face, 0_i32], i64), 1_i64, uniform)
+      global_count = int(expected, i32)
+      if (uniform(1) < expected - real(global_count, dp)) global_count = global_count + 1_i32
+      if (present(macro_weight)) macro_weight = cfg%particle_species(s)%w_particle
     end if
-    call counter_uniforms(cfg%sim%rng_seed, int([batch_idx, s, kind, face, 0_i32], i64), 1_i64, uniform)
-    global_count = int(expected, i32)
-    if (uniform(1) < expected - real(global_count, dp)) global_count = global_count + 1_i32
     n = int(size(flux_m2_s), i32)
     edges_j = qe*energy_edges_ev
     allocate (cumulative(n))
@@ -390,6 +416,7 @@ contains
       face_spec%drift_velocity = spec%drift_velocity
       sonic = face == layout%sonic_face .and. layout%sonic_weight(s) > 0.0_dp
       if (sonic) then
+        if (layout%sonic_has_tangential(s)) face_spec%drift_velocity = layout%sonic_tangential(:, s)
         where (layout%sonic_normal /= 0.0_dp) face_spec%drift_velocity = 0.0_dp
       end if
       call sample_reservoir_face_particle_counter( &
@@ -421,7 +448,7 @@ contains
         spec%drift_velocity, spec%m_particle, spec%temperature_k, layout%exterior_edges_j, layout%exterior_cumulative, &
         layout%boundary_barrier(face, s), cfg%sim%rng_seed, counter, x, v &
         )
-      w = spec%w_particle
+      w = layout%exterior_weight
       emitted = .true.
     case default
       error stop 'batch injection layout has an unknown slot kind.'

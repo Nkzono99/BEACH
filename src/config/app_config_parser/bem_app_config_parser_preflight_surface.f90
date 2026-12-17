@@ -28,6 +28,7 @@ contains
   if (cfg%surface_current%outflow_refresh_batches > 0_i32 .and. &
       cfg%surface_current%fixed_reservoir_closure /= 'rarefaction' .and. &
       cfg%surface_current%fixed_reservoir_closure /= 'diurnal' .and. &
+      cfg%surface_current%fixed_reservoir_closure /= 'field_line' .and. &
       .not. (photoelectron_active .or. secondary_active .or. cfg%surface_current%include_reflected_electrons)) then
     error stop 'sheath.coupling.outflow_refresh_batches requires a surface-emitted electron group '// &
       'or sheath.coupling.include_reflected_electrons.'
@@ -58,7 +59,8 @@ contains
                     cfg%surface_current%zhao_ion_pressure_factor /= 1.0_dp
     fixed_settings = len_trim(cfg%surface_current%fixed_reservoir_closure) > 0 .or. &
                      cfg%surface_current%fixed_reservoir_height_m /= 0.0_dp .or. &
-                     trim(cfg%surface_current%fixed_reservoir_branch) /= 'auto'
+                     trim(cfg%surface_current%fixed_reservoir_branch) /= 'auto' .or. &
+                     has_field_line_settings(cfg)
     select case (model)
     case ('none')
       if (cfg%surface_current%outflow_refresh_batches /= 0_i32) then
@@ -90,16 +92,21 @@ contains
     end select
   end function outer_sheath_selected
 
-  !> 固定入射モデルと横流れモデルの閉じ方・高さ・枝を検査する。希薄波の入口では放出源ゼロも許す。
+  !> 固定入射モデルと横流れモデルの閉じ方・高さ・枝を検査する。希薄波・日周・磁力線モデルでは放出源ゼロも許す。
   subroutine validate_fixed_reservoir_inputs(cfg, photoelectron_active)
     type(app_config), intent(in) :: cfg
     logical, intent(in) :: photoelectron_active
     character(len=:), allocatable :: branch
+    real(dp) :: cone_rad, s, sin_alpha, contact_elev_deg
 
     if (.not. photoelectron_active .and. cfg%surface_current%fixed_reservoir_closure /= 'rarefaction' .and. &
-        cfg%surface_current%fixed_reservoir_closure /= 'diurnal') then
+        cfg%surface_current%fixed_reservoir_closure /= 'diurnal' .and. &
+        cfg%surface_current%fixed_reservoir_closure /= 'field_line') then
       error stop 'sheath.closure="fixed_reservoir" requires photoelectrons (sheath.photoelectrons.source_scale > 0): '// &
         'the fixed-reservoir solver needs a positive emitted source.'
+    end if
+    if (trim(cfg%surface_current%fixed_reservoir_closure) /= 'field_line' .and. has_field_line_settings(cfg)) then
+      error stop 'sheath.fixed_reservoir field-line settings apply only to closure="field_line".'
     end if
     branch = trim(cfg%surface_current%fixed_reservoir_branch)
     select case (trim(cfg%surface_current%fixed_reservoir_closure))
@@ -137,6 +144,79 @@ contains
         if (.not. any(cfg%sun%wind_species == cfg%surface_current%ion_species)) &
           error stop 'Include the sheath ion species in particles.sun.wind_species.'
       end if
+    case ('field_line')
+      if (cfg%surface_current%fixed_reservoir_height_m /= 0.0_dp) then
+        error stop 'sheath.fixed_reservoir.height_m applies only to closure="finite_column".'
+      end if
+      select case (branch)
+      case ('auto', 'a', 'c')
+        continue
+      case default
+        error stop 'sheath.fixed_reservoir.branch must be "auto", "a" or "c" for closure="field_line".'
+      end select
+      if (.not. photoelectron_active .and. cfg%sun%model /= 'diurnal' .and. branch == 'a') then
+        error stop 'sheath.fixed_reservoir.closure="field_line" with source_scale=0 requires branch="auto" or "c".'
+      end if
+      if (.not. ieee_is_finite(cfg%surface_current%imf_cone_angle_deg) .or. &
+          cfg%surface_current%imf_cone_angle_deg < 5.0_dp .or. cfg%surface_current%imf_cone_angle_deg > 90.0_dp) then
+        error stop 'sheath.fixed_reservoir.imf_cone_angle_deg must be finite and within [5, 90] deg.'
+      end if
+      if (cfg%surface_current%field_line_side /= -1_i32 .and. cfg%surface_current%field_line_side /= 1_i32) then
+        error stop 'sheath.fixed_reservoir.field_line_side must be -1 or 1.'
+      end if
+      if (.not. ieee_is_finite(cfg%surface_current%field_line_radius_m) .or. &
+          cfg%surface_current%field_line_radius_m <= 0.0_dp) then
+        error stop 'sheath.fixed_reservoir.field_line_radius_m must be finite and > 0.'
+      end if
+      select case (trim(cfg%surface_current%field_line_transition))
+      case ('poisson', 'curvature')
+        continue
+      case default
+        error stop 'sheath.fixed_reservoir.field_line_transition must be "poisson" or "curvature".'
+      end select
+      if (cfg%surface_current%has_field_line_x_r) then
+        if (.not. ieee_is_finite(cfg%surface_current%field_line_x_r) .or. &
+            abs(cfg%surface_current%field_line_x_r) >= 1.0_dp) then
+          error stop 'sheath.fixed_reservoir.field_line_x_r must be finite and strictly within (-1, 1).'
+        end if
+      end if
+      if (cfg%sun%model == 'diurnal') then
+        if (.not. cfg%sun%couple_sheath) error stop 'A moving field_line sheath needs particles.sun.couple_sheath.'
+        if (photoelectron_active .and. .not. any(cfg%sun%photo_species == cfg%surface_current%photoelectron_species)) &
+          error stop 'Include the sheath photoelectron species in particles.sun.photo_species.'
+        if (.not. any(cfg%sun%wind_species == cfg%surface_current%ion_species)) &
+          error stop 'Include the sheath ion species in particles.sun.wind_species.'
+      else if (cfg%surface_current%has_field_line_x_r) then
+        cone_rad = cfg%surface_current%imf_cone_angle_deg*pi/180.0_dp
+        s = sqrt((1.0_dp - cfg%surface_current%field_line_x_r)*(1.0_dp + cfg%surface_current%field_line_x_r))
+        sin_alpha = -(cfg%surface_current%field_line_x_r*sin(cone_rad) + &
+                      real(cfg%surface_current%field_line_side, dp)*s*cos(cone_rad))
+        if (photoelectron_active .and. sin_alpha <= 0.0_dp) then
+          error stop 'sheath.fixed_reservoir.closure="field_line" contact is on the dark side; '// &
+            'set sheath.photoelectrons.source_scale=0.'
+        end if
+        if (photoelectron_active) then
+          contact_elev_deg = asin(max(-1.0_dp, min(1.0_dp, sin_alpha)))*180.0_dp/pi
+          if (abs(contact_elev_deg - cfg%surface_current%solar_elevation_deg) > 1.0_dp) then
+            write (error_unit, '(a,f6.1,a,f6.1,a)') &
+              'WARNING: field_line contact solar elevation ', contact_elev_deg, &
+              ' deg differs from sheath.photoelectrons.solar_elevation_deg ', cfg%surface_current%solar_elevation_deg, &
+              ' deg; field_line uses the contact geometry illumination.'
+            flush (error_unit)
+          end if
+        end if
+      else if (.not. photoelectron_active) then
+        error stop 'sheath.fixed_reservoir.closure="field_line" with source_scale=0 requires '// &
+          'sheath.fixed_reservoir.field_line_x_r (or particles.sun.model="diurnal").'
+      else if (cfg%surface_current%field_line_side == 1_i32 .and. &
+               cfg%surface_current%solar_elevation_deg >= cfg%surface_current%imf_cone_angle_deg) then
+        error stop 'sheath.fixed_reservoir.field_line_side=1 requires solar_elevation_deg < imf_cone_angle_deg; '// &
+          'use field_line_side=-1 or specify field_line_x_r.'
+      else if (cfg%surface_current%field_line_side == -1_i32 .and. &
+               cfg%surface_current%solar_elevation_deg + cfg%surface_current%imf_cone_angle_deg >= 180.0_dp) then
+        error stop 'sheath.fixed_reservoir.closure="field_line" requires |field_line_x_r| < 1 '// &
+          '(avoid the subsolar tangent at imf_cone_angle_deg=90, solar_elevation_deg=90).'
+      end if
     case ('crossflow')
       ! 横流れモデルの面の条件は内層だけで決まり、高さも幾何も入力に取らない。
       if (cfg%surface_current%fixed_reservoir_height_m /= 0.0_dp) then
@@ -161,12 +241,23 @@ contains
       end select
     case ('')
       error stop 'sheath.closure="fixed_reservoir" requires sheath.fixed_reservoir.closure '// &
-        '("crossflow", "crossflow_linear", "rarefaction", "diurnal", "presheath" or "finite_column").'
+        '("crossflow", "crossflow_linear", "rarefaction", "diurnal", "field_line", "presheath" or "finite_column").'
     case default
       error stop 'sheath.fixed_reservoir.closure must be "crossflow", "crossflow_linear", "rarefaction", '// &
-        '"diurnal", "presheath" or "finite_column".'
+        '"diurnal", "field_line", "presheath" or "finite_column".'
     end select
   end subroutine validate_fixed_reservoir_inputs
+
+  pure logical function has_field_line_settings(cfg) result(present)
+    type(app_config), intent(in) :: cfg
+
+    present = cfg%surface_current%has_imf_cone_angle_deg .or. &
+              cfg%surface_current%has_field_line_x_r .or. &
+              cfg%surface_current%has_field_line_side .or. &
+              cfg%surface_current%has_field_line_radius_m .or. &
+              cfg%surface_current%has_field_line_transition .or. &
+              cfg%surface_current%has_field_line_gyro_escape
+  end function has_field_line_settings
 
   !> モデルによらない表面電流設定の値域を検査する。
   subroutine validate_surface_current_ranges(cfg)
@@ -344,7 +435,8 @@ contains
     logical :: signed_wind
 
     signed_wind = fixed_reservoir .and. (cfg%surface_current%fixed_reservoir_closure == 'rarefaction' .or. &
-                                         cfg%surface_current%fixed_reservoir_closure == 'diurnal')
+                                         cfg%surface_current%fixed_reservoir_closure == 'diurnal' .or. &
+                                         cfg%surface_current%fixed_reservoir_closure == 'field_line')
     if (.not. signed_wind .and. (-cfg%particle_species(electron_idx)%drift_velocity(3) < 0.0_dp .or. &
                                  -cfg%particle_species(ion_idx)%drift_velocity(3) <= 0.0_dp)) then
       error stop 'sheath ambient species require nonnegative electron and positive ion inward drift at z-high.'
@@ -370,6 +462,8 @@ contains
       select case (trim(cfg%surface_current%fixed_reservoir_closure))
       case ('crossflow', 'crossflow_linear', 'diurnal')
         call validate_crossflow_wind(cfg, electron_idx, ion_idx)
+      case ('field_line')
+        call validate_field_line_wind(cfg, electron_idx, ion_idx)
       end select
     else if (abs(cfg%particle_species(electron_idx)%number_density_m3 - &
                  cfg%particle_species(ion_idx)%number_density_m3) > &
@@ -440,6 +534,43 @@ contains
       end if
     end associate
   end subroutine validate_crossflow_wind
+
+  !> 磁力線移流モデルの遠方の風は中性・無電流で、IMF に垂直な風速 U sin(theta_B) が音速 c_s を超える必要がある。
+  subroutine validate_field_line_wind(cfg, electron_idx, ion_idx)
+    type(app_config), intent(in) :: cfg
+    integer, intent(in) :: electron_idx, ion_idx
+    real(dp), parameter :: tolerance = 1.0e-12_dp
+    real(dp) :: electron_speed, ion_speed, c_perp, cs
+    logical :: electron_driven, ion_driven
+
+    associate (electron => cfg%particle_species(electron_idx), ion => cfg%particle_species(ion_idx))
+      if (abs(electron%number_density_m3 - ion%number_density_m3) > tolerance*ion%number_density_m3) then
+        error stop 'sheath.fixed_reservoir.closure="field_line" requires equal electron and ion '// &
+          'number densities (a neutral wind).'
+      end if
+      electron_driven = sun_drives_species(cfg%sun, cfg%sun%wind_species_idx, electron_idx)
+      ion_driven = sun_drives_species(cfg%sun, cfg%sun%wind_species_idx, ion_idx)
+      if (electron_driven .neqv. ion_driven) then
+        error stop 'sheath.fixed_reservoir.closure="field_line" with particles.sun.model="diurnal" '// &
+          'requires both the electron and the ion species in particles.sun.wind_species, or neither.'
+      end if
+      electron_speed = norm2(electron%drift_velocity)
+      ion_speed = norm2(ion%drift_velocity)
+      if (.not. ieee_is_finite(ion_speed) .or. ion_speed <= 0.0_dp) then
+        error stop 'sheath.fixed_reservoir.closure="field_line" requires a positive solar-wind speed.'
+      end if
+      if (abs(electron_speed - ion_speed) > tolerance*ion_speed) then
+        error stop 'sheath.fixed_reservoir.closure="field_line" requires equal electron and ion '// &
+          'solar-wind speeds (a wind without current).'
+      end if
+      c_perp = ion_speed*sin(cfg%surface_current%imf_cone_angle_deg*pi/180.0_dp)
+      cs = sqrt(k_boltzmann*electron%temperature_k/ion%m_particle)
+      if (.not. (c_perp > cs)) then
+        error stop 'sheath.fixed_reservoir.closure="field_line" requires supersonic perpendicular wind '// &
+          '(U sin(imf_cone_angle_deg) > sqrt(e T_e / m_i)).'
+      end if
+    end associate
+  end subroutine validate_field_line_wind
 
   !> 表面放出の生の束と照射幾何が、外部シースへ渡す放出源 $e\,s\,n_{ref}\sin\alpha\,v_{th}/(2\sqrt\pi)$ と
   !! 一致しないときに警告する。固定電流の倍率が差を吸収するので停止はしない。
