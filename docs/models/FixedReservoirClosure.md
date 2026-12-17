@@ -40,9 +40,9 @@ title: 外部シースとの接続（固定入射モデル）
 | `crossflow` | 横流れモデル。内層の端に入る電子を、磁化された準中性の外側を通して未擾乱の風までたどる | `A`（内層に谷）、`B`（壁が最高で端へ単調に下がる）、`C`（壁が最低） |
 | `crossflow_linear` | 横流れモデルで、外側の応答を風のまわりで線形化したもの | `A`、`C` |
 
-枝と仮定の詳細は sheath-model の[固定入射モデル](https://github.com/Nkzono99/sheath-model/blob/v0.11.0/docs/model/fixed/index.md)、
-[横流れモデル](https://github.com/Nkzono99/sheath-model/blob/v0.11.0/docs/model/steady/index.md)、
-[希薄波モデル](https://github.com/Nkzono99/sheath-model/blob/v0.11.0/docs/model/rarefaction/index.md)にあります。
+枝と仮定の詳細は sheath-model の[固定入射モデル](https://github.com/Nkzono99/sheath-model/blob/v0.12.0/docs/model/fixed/index.md)、
+[横流れモデル](https://github.com/Nkzono99/sheath-model/blob/v0.12.0/docs/model/steady/index.md)、
+[希薄波モデル](https://github.com/Nkzono99/sheath-model/blob/v0.12.0/docs/model/rarefaction/index.md)にあります。
 `sheath.fixed_reservoir.branch="auto"` では、`finite_column` は単調解を先に試し、`presheath` は sheath-model の
 分岐判定の順に試します。`a`・`b` などを書くとその枝だけを、初期根でも外部根の更新でも解きます。横流れモデルは
 放出源ごとに根を 1 つ解き、枝を書いた場合は根がその枝のときだけ受け取ります。
@@ -161,8 +161,8 @@ PE 2.2 eV・36 µA/m² の例では、風の電子温度 3 eV は `B` で解け�
 それ以外は希薄波を使います。ここで温度は K です。太陽が地平線以下では光電子を放出しません。
 二つの解の電位は切り替え時に跳ぶことがあります。
 
-希薄波では、上端面での流入束を外部解から受け取ります。照射時の半 Maxwell 放出で単調解が得られないとき、
-`auto` は上端面の外に電位の谷を持つ解も試します。谷で反射する光電子は面に戻ります。
+希薄波では、上端面での流入束を外部解から受け取ります。初期の半 Maxwell 放出と観測した流出スペクトルのどちらでも、単調解が得られないとき
+`auto` は上端面の外に電位の谷を持つ空間電荷制限解（`A`）も試します。谷で反射する流出電子は面に戻ります。
 太陽風電子は谷を越えた熱流束から標本を取り、谷から上端面までの電位上昇分を法線エネルギーに加えます。
 イオンの法線速度は音速の入口から上端面までの電位差で決めます。接線方向の風は保ちます。
 `target_macro_particles_per_batch` が正の種は重みを変えて流入束を合わせます。`-1` は先頭の種の重みを共有します。
@@ -170,7 +170,7 @@ PE 2.2 eV・36 µA/m² の例では、風の電子温度 3 eV は `B` で解け�
 
 太陽を動かすときは、粒子を作る前にその batch の太陽で外部根を求めます。前の観測窓で上端面を抜けた電子のうち、
 光電子の成分だけを日射量に比例させます。日の出・日没・モデル変更で観測窓を区切り、表面放出から解き直します。
-希薄波で観測流出をビンに分けて使えるのは単調解に限ります。前の流出分布で根が得られないときも、警告を出して今の表面放出を使います。
+前の流出分布で根が得られないときも、警告を出して今の表面放出を使います。
 再開時は経過時間と表面電荷を引き継ぎます。保存した流出分布は成分を区別できないため、
 移動する `diurnal`・`rarefaction` の外部根は表面放出から作り直します。連続計算と一致する保証はありません。
 

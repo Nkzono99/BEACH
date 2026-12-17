@@ -5,6 +5,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [4.9.0] - 2026-12-17
+
+### Changed
+
+- sheath-model を v0.12.0 に更新した。`sheath.fixed_reservoir.closure` の `rarefaction` と `diurnal`（`branch="auto"`）で、
+  上端面で観測した 80 bin 流出電子スペクトル（`observed_outflow_source`）による外部根の更新と太陽移動時の引き継ぎでも、
+  単調解 `C` だけでなく電位の谷を持つ空間電荷制限解 `A` を解けるようになった。薄明帯で強い光電子・反射電子流出がある窓でも、
+  観測スペクトルのまま `crossflow`（A/B/C）と `rarefaction`（A/C）の双方向更新がつながる。入力と再開形式は従来どおり。
+
 ## [4.8.2] - 2026-12-15
 
 ### Fixed
