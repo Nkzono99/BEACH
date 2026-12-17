@@ -45,7 +45,7 @@ program test_crossflow_closure
   type(surface_current_model_result_type) :: reference_model
   type(fixed_reservoir_matching_iteration) :: reference_outer
 
-  call test_init(11)
+  call test_init(12)
   call configure_fixture(reference_plate, reference_app, 'crossflow', 1_i32)
   call evaluate_surface_current_model(reference_app, reference_model, fixed_outer=reference_outer, &
                                       plane_height_m=plane_height(reference_app, reference_plate))
@@ -88,6 +88,9 @@ program test_crossflow_closure
   call test_end()
   call test_begin('twilight_valley_filters_wind_and_returns_photoelectrons')
   call check_twilight()
+  call test_end()
+  call test_begin('twilight_binned_outflow_refresh_keeps_valley_and_sun_scaling')
+  call check_twilight_binned_refresh()
   call test_end()
   call test_begin('diurnal_targets_follow_the_current_batch')
   call check_diurnal_targets()
@@ -213,6 +216,105 @@ contains
       call assert_true(entered .and. v(3) < 0 .and. 0.5_dp*m*v(3)**2/qe >= barrier, 'wind energy at H')
     end do
   end subroutine check_twilight
+
+  !> 薄暮（M_n < 1 の rarefaction 閉じ方）で観測した H 面の bin 流出スペクトルから Type A（谷解）を更新し、
+  !! prepare_sun でも壁の半 Maxwell 源へ戻らず観測スペクトルの太陽高度比例で Type A を保ち、C <-> A 遷移と
+  !! 昼側の枝 B からの引き継ぎも通ることを確かめる。
+  subroutine check_twilight_binned_refresh()
+    type(app_config) :: cfg
+    type(mesh_type) :: mesh
+    type(sim_stats) :: receipts
+    type(surface_closure_contract_type) :: closure
+    type(zhao_outflow_refresh_type) :: refresh
+    type(surface_current_model_result_type) :: direct
+    type(fixed_reservoir_matching_iteration) :: direct_outer
+    type(irradiation_cell_contract_type) :: cell
+    type(mpi_context) :: mpi
+    real(dp) :: moments(4 + outflow_spectrum_bins, 3, 1), emission_charge(3), closed(3), unclosed(3)
+    real(dp) :: edges(outflow_spectrum_bins + 1), bins(outflow_spectrum_bins), scaled_spectrum(outflow_spectrum_bins)
+    real(dp) :: mu25, mu20, raw_out, mean_e, scale
+    integer(i32) :: status
+    integer :: k
+    character(len=512) :: message
+    logical :: refreshed, changed, success
+
+    call configure_fixture(mesh, cfg, 'diurnal', 1_i32)
+    cfg%sim%box_max(3) = 2.0e-6_dp + 148.492424e-6_dp
+    cfg%sun%model = 'diurnal'
+    mu25 = sin(2.5_dp*pi/180.0_dp)
+    cfg%surface_current%solar_elevation_deg = 2.5_dp
+    cfg%surface_current%photoelectron_ref_density_m3 = 4.5e-6_dp/qe/sqrt(qe*2.2_dp/(2.0_dp*pi*electron_mass))
+    cfg%particle_species(1:2)%number_density_m3 = 5.0e6_dp
+    cfg%particle_species(1:2)%temperature_k = 10.0_dp*kelvin_per_ev
+    cfg%particle_species(1:2)%drift_velocity(3) = -400000.0_dp*mu25
+
+    receipts = sim_stats()
+    call refresh%initialize(cfg, mesh, receipts%matching_plane, closure)
+    call assert_true(trim(receipts%matching_plane%outer_branch) == 'A', 'twilight refresh starts in Type A')
+    call refresh%prepare_sun(cfg, mesh, closure, changed)
+    call assert_true(changed, 'prepare_sun records initial twilight projection')
+
+    edges = outflow_spectrum_edges_ev()
+    do k = 1, outflow_spectrum_bins
+      bins(k) = 0.85_dp*(exp(-edges(k)/2.0_dp) - exp(-edges(k + 1)/2.0_dp)) + &
+                0.15_dp*(exp(-edges(k)/4.5_dp) - exp(-edges(k + 1)/4.5_dp))
+    end do
+    bins = bins/sum(bins)
+    mean_e = 0.85_dp*2.0_dp + 0.15_dp*4.5_dp
+    raw_out = 100.0_dp
+    moments = 0.0_dp
+    moments(1, 3, 1) = raw_out
+    moments(2, 3, 1) = raw_out*mean_e*qe
+    moments(5:, 3, 1) = raw_out*bins
+    emission_charge = 0.0_dp
+    emission_charge(3) = raw_out*qe/0.92_dp
+    closed = 0.0_dp
+    unclosed = 0.0_dp
+
+    call refresh%commit_batch(cfg, mesh, mpi, moments, emission_charge, closed, unclosed, 1_i32, &
+                              receipts%matching_plane, closure, refreshed)
+    call assert_true(refreshed, 'binned twilight Type A refresh must succeed')
+    call assert_true(trim(receipts%matching_plane%outer_branch) == 'A', 'binned twilight refresh stays Type A')
+    call assert_true(receipts%matching_plane%photoelectron_return_flux_m2_s > 0.0_dp, &
+                     'Type A valley returns slower binned photoelectrons')
+    call assert_close_dp(receipts%matching_plane%electron_inward_flux_m2_s, &
+                         receipts%matching_plane%ion_inward_flux_m2_s + &
+                         receipts%matching_plane%photoelectron_escape_flux_m2_s, &
+                         1.0e-7_dp*receipts%matching_plane%electron_inward_flux_m2_s, &
+                         'binned twilight Type A root maintains zero current')
+
+    ! 太陽高度を 2.5 deg -> 2.0 deg へ下げた prepare_sun が、壁の半 Maxwell 源へ fallback せず観測スペクトルを比例縮小した根と一致する。
+    mu20 = sin(2.0_dp*pi/180.0_dp)
+    scale = mu20/mu25
+    scaled_spectrum = scale*receipts%matching_plane%photoelectron_spectrum_m2_s
+    cfg%surface_current%solar_elevation_deg = 2.0_dp
+    cfg%particle_species(1:2)%drift_velocity(3) = -400000.0_dp*mu20
+    call refresh%prepare_sun(cfg, mesh, closure, changed)
+    call assert_true(changed, 'prepare_sun updates twilight inlet at 2.0 deg')
+
+    call resolve_irradiation_cell_contract(cfg, cell, status, message)
+    call assert_equal_i32(status, 0_i32, 'twilight cell contract')
+    call solve_fixed_outflow_closure(cfg, sum(scaled_spectrum), mean_e, 'B', direct, success, message, &
+                                     scaled_spectrum, cell, direct_outer)
+    call assert_true(success, 'direct twilight binned solve after a daytime B branch: '//trim(message))
+    call assert_true(trim(direct%outer_branch) == 'A', 'direct twilight binned solve at 2.0 deg stays Type A')
+    call assert_close_dp(closure%species(3)%escaped_particle_current_a, &
+                         direct%species(3)%escaped_particle_current_a, &
+                         1.0e-8_dp*abs(direct%species(3)%escaped_particle_current_a), &
+                         'prepare_sun uses scaled observed binned spectrum without wall fallback')
+
+    ! 弱い流出では Type C へ移り、再び強い流出で Type A へ戻る。
+    emission_charge(3) = raw_out*qe/0.05_dp
+    call refresh%commit_batch(cfg, mesh, mpi, moments, emission_charge, closed, unclosed, 2_i32, &
+                              receipts%matching_plane, closure, refreshed)
+    call assert_true(refreshed .and. trim(receipts%matching_plane%outer_branch) == 'C', &
+                     'weak binned twilight outflow switches to Type C')
+    emission_charge(3) = raw_out*qe/0.95_dp
+    call refresh%commit_batch(cfg, mesh, mpi, moments, emission_charge, closed, unclosed, 3_i32, &
+                              receipts%matching_plane, closure, refreshed)
+    call assert_true(refreshed .and. trim(receipts%matching_plane%outer_branch) == 'A', &
+                     'strong binned twilight outflow switches back to Type A')
+  end subroutine check_twilight_binned_refresh
 
   !> crossflow の初期根。sheath-model の公開値（面電位 3.912 V、面電場 8.07 V/m、経路の最低電位 -4.324 V、Type A）に
   !! 一致し、写像が横流れモデルのもの（端の分布の表で入れる、置き換えなし、外部障壁 = 経路の最低電位）で

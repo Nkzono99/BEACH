@@ -550,8 +550,9 @@ contains
     solver%search%upstream_field_floor_v_m = app%surface_current%zhao_upstream_field_floor_v_m
   end function zhao_solver
 
-  !> 設定の枝で固定入射モデルの外部根を解く。明示した枝ではそれだけを解く（更新でも同じ）。auto では first_branch を
-  !! 先頭に閉じ方の残りの枝を試す。横流れモデルは放出源ごとに根を 1 つ解き、その枝が並べた枝にあれば受け取る。
+  !> 設定の枝で固定入射モデルの外部根を解く。明示した枝ではそれだけを解く（更新でも同じ）。auto では first_branch が
+  !! 閉じ方の枝に含まれれば先頭に置き、残りの枝を順に試す。横流れモデルと希薄波モデルは放出源ごとに根を 1 つ解き、その枝が
+  !! 並べた枝にあれば受け取る。
   subroutine start_fixed_outer(app, cell, emission, first_branch, outer, status, message)
     type(app_config), intent(in) :: app
     type(irradiation_cell_contract_type), intent(in) :: cell
@@ -565,34 +566,40 @@ contains
     character(len=5), parameter :: presheath_branches(4) = [character(len=5) :: 'A', 'B_out', 'B_nw', 'C']
     character(len=5) :: branch
     character(len=32) :: order
-    integer :: i
 
     branch = fixed_branch_name(app%surface_current%fixed_reservoir_branch)
     if (branch /= 'auto') then
       call outer%initialize(fixed_outer_reservoir(app, cell, emission), fixed_solver(app, cell), status, message, branch=branch)
     else
-      order = first_branch
       select case (resolved_fixed_closure(app, cell))
-      case ('rarefaction')
-        ! Observed, binned outflow supports the monotone root only.
-        order = 'C'
+      case ('rarefaction', 'crossflow_linear')
+        order = ordered_branches(first_branch, linear_branches)
       case ('finite_column', 'crossflow')
-        do i = 1, size(column_branches)
-          if (column_branches(i) /= first_branch) order = trim(order)//' '//column_branches(i)
-        end do
-      case ('crossflow_linear')
-        do i = 1, size(linear_branches)
-          if (linear_branches(i) /= first_branch) order = trim(order)//' '//linear_branches(i)
-        end do
+        order = ordered_branches(first_branch, column_branches)
       case default
-        do i = 1, size(presheath_branches)
-          if (presheath_branches(i) /= first_branch) order = trim(order)//' '//presheath_branches(i)
-        end do
+        order = ordered_branches(first_branch, presheath_branches)
       end select
       call outer%initialize(fixed_outer_reservoir(app, cell, emission), fixed_solver(app, cell), status, message, &
                             initial_order=order)
     end if
   end subroutine start_fixed_outer
+
+  pure character(len=32) function ordered_branches(first_branch, branches) result(order)
+    character(len=*), intent(in) :: first_branch
+    character(len=5), intent(in) :: branches(:)
+    integer :: i
+
+    order = ''
+    if (len_trim(first_branch) > 0 .and. any(branches == first_branch)) order = trim(first_branch)
+    do i = 1, size(branches)
+      if (len_trim(first_branch) > 0 .and. branches(i) == first_branch) cycle
+      if (len_trim(order) == 0) then
+        order = trim(branches(i))
+      else
+        order = trim(order)//' '//trim(branches(i))
+      end if
+    end do
+  end function ordered_branches
 
   !> 設定の枝名（小文字）を sheath-model の枝名へ写す。auto はそのまま。
   pure character(len=5) function fixed_branch_name(config_branch) result(branch)
