@@ -45,7 +45,7 @@ program test_crossflow_closure
   type(surface_current_model_result_type) :: reference_model
   type(fixed_reservoir_matching_iteration) :: reference_outer
 
-  call test_init(12)
+  call test_init(14)
   call configure_fixture(reference_plate, reference_app, 'crossflow', 1_i32)
   call evaluate_surface_current_model(reference_app, reference_model, fixed_outer=reference_outer, &
                                       plane_height_m=plane_height(reference_app, reference_plate))
@@ -94,6 +94,12 @@ program test_crossflow_closure
   call test_end()
   call test_begin('diurnal_targets_follow_the_current_batch')
   call check_diurnal_targets()
+  call test_end()
+  call test_begin('crossflow_kappa_daytime_root_and_injection')
+  call check_crossflow_kappa()
+  call test_end()
+  call test_begin('night_kappa_see_diurnal_initial_and_outflow_refresh')
+  call check_night_kappa_see_refresh()
   call test_end()
   call test_summary()
 
@@ -924,5 +930,165 @@ contains
     fixture_cfg%particle_species(3)%inject_face = 'z_high'
     fixture_cfg%particle_species(3)%deposit_opposite_charge_on_emit = .true.
   end subroutine configure_fixture
+
+  !> 昼側の横流れモデルで kappa=4.5 電子が解け、端の表から条件付き接線速度付きで粒子注入できることを検証する。
+  subroutine check_crossflow_kappa()
+    type(app_config) :: app
+    type(mesh_type) :: plate
+    type(surface_current_model_result_type) :: model
+    type(fixed_reservoir_matching_iteration) :: outer
+    type(particle_source_plan_type) :: plan
+    type(batch_injection_layout_type) :: layout
+    type(electrostatic_snapshot_type) :: snapshot
+    type(injection_state) :: state
+    real(dp) :: pos(3), vel(3), q_p, m_p, w_p, mean_et_ev
+    integer(i32) :: s_idx, slot, n_elec, source_element, collision_status, bounce_count
+    logical :: ok
+
+    app = reference_app
+    plate = reference_plate
+    plate%elem_vacuum_sign = 1_i32
+    app%particle_species(1)%has_kappa = .true.
+    app%particle_species(1)%kappa = 4.5_dp
+    app%particle_species(1)%has_target_macro_particles_per_batch = .true.
+    app%particle_species(1)%target_macro_particles_per_batch = 400_i32
+    call evaluate_surface_current_model(app, model, fixed_outer=outer, &
+                                        plane_height_m=plane_height(app, plate))
+    call assert_true(model%active, 'daytime kappa crossflow must solve')
+    call assert_true(size(model%exterior_inflow_flux_m2_s) > 0, 'kappa crossflow must provide an edge inflow table')
+    call assert_true(abs(model%phi0_v - reference_model%phi0_v) > 0.05_dp, &
+                     'kappa tail must shift daytime crossflow potential relative to Maxwellian')
+    app%n_particle_species = 1_i32
+    app%sim%field_bc_mode = 'free'
+    app%sim%solver%method = 'direct'
+    app%particle_species(1)%w_particle = sum(model%exterior_inflow_flux_m2_s)*cell_width**2*app%sim%batch_duration/400.0_dp
+    call snapshot%init(plate, app%sim, app%periodic2)
+    call snapshot%refresh(plate)
+    allocate (state%macro_residual(1), state%boundary_macro_residual(6, 1))
+    state%macro_residual = 0.0_dp
+    state%boundary_macro_residual = 0.0_dp
+    call build_particle_source_plan(app, plan, closure=model%surface_closure_contract_type)
+    call build_batch_injection_layout(app, 1_i32, layout, state=state, mesh=plate, snapshot=snapshot, &
+                                      source_plan=plan)
+    n_elec = 0_i32
+    mean_et_ev = 0.0_dp
+    do slot = 1_i32, layout%total_slots
+      call generate_batch_slot(app, layout, slot, plate, pos, vel, w_p, q_p, m_p, s_idx, source_element, ok, &
+                               collision_status, bounce_count)
+      if (.not. ok) cycle
+      n_elec = n_elec + 1_i32
+      mean_et_ev = mean_et_ev + 0.5_dp*electron_mass*(vel(1)**2 + vel(2)**2)/qe
+    end do
+    call assert_true(n_elec > 100_i32, 'kappa crossflow must inject electrons from edge table')
+    mean_et_ev = mean_et_ev/real(n_elec, dp)
+    call assert_true(mean_et_ev > 10.0_dp .and. mean_et_ev < 60.0_dp, &
+                     'kappa crossflow conditional tangential energy must be physically scaled')
+  end subroutine check_crossflow_kappa
+
+  !> 夜側 diurnal (rarefaction, pe_active=.false., kappa=4.5) + Whipple SEE で、初期根が Type A (-488.5 V) に立ち、
+  !! secondary_electron の観測流出からの更新後も Type A に留まることを検証する。
+  subroutine check_night_kappa_see_refresh()
+    type(mesh_type) :: plate
+    type(app_config) :: app
+    type(sim_stats) :: receipts
+    type(surface_closure_contract_type) :: closure
+    type(zhao_outflow_refresh_type) :: refresh
+    type(mpi_context) :: mpi
+    real(dp) :: v0(3, 2), v1(3, 2), v2(3, 2)
+    real(dp) :: moments(4 + outflow_spectrum_bins, 3, 1), emission_charge(3), closed(3), unclosed(3)
+    real(dp) :: edges(outflow_spectrum_bins + 1), bins(outflow_spectrum_bins), flux_obs, raw_out, phi_init
+    integer :: s, k
+    logical :: refreshed
+
+    v0(:, 1) = [0.0_dp, 0.0_dp, 2.0e-6_dp]
+    v1(:, 1) = [cell_width, 0.0_dp, 2.0e-6_dp]
+    v2(:, 1) = [0.0_dp, cell_width, 2.0e-6_dp]
+    v0(:, 2) = [cell_width, 0.0_dp, 2.0e-6_dp]
+    v1(:, 2) = [cell_width, cell_width, 2.0e-6_dp]
+    v2(:, 2) = [0.0_dp, cell_width, 2.0e-6_dp]
+    call init_mesh(plate, v0, v1, v2, q0=[0.0_dp, 0.0_dp])
+    call default_app_config(app)
+    app%sim%batch_count = 4_i32
+    app%sim%batch_duration = 1.0e-3_dp
+    app%sim%field_bc_mode = 'periodic2'
+    app%sim%use_box = .true.
+    app%sim%box_min = [0.0_dp, 0.0_dp, 0.0_dp]
+    app%sim%box_max = [cell_width, cell_width, box_height]
+    app%sim%bc_low = [bc_periodic, bc_periodic, bc_open]
+    app%sim%bc_high = [bc_periodic, bc_periodic, bc_open]
+    app%surface_current%model = 'fixed_reservoir'
+    app%surface_current%fixed_reservoir_closure = 'diurnal'
+    app%surface_current%fixed_reservoir_branch = 'auto'
+    app%surface_current%electron_species = 'electron'
+    app%surface_current%ion_species = 'ion'
+    app%surface_current%photoelectron_species = ''
+    app%surface_current%secondary_electron_species = 'secondary'
+    app%surface_current%solar_elevation_deg = -90.0_dp
+    app%surface_current%photoelectron_source_scale = 0.0_dp
+    app%surface_current%outflow_refresh_batches = 1_i32
+    app%surface_current%include_reflected_electrons = .false.
+    app%n_particle_species = 3_i32
+    do s = 1, 3
+      app%particle_species(s) = species_from_defaults()
+      app%particle_species(s)%drift_velocity = 0.0_dp
+    end do
+    app%particle_species(1)%species_key = 'electron'
+    app%particle_species(1)%q_particle = -qe
+    app%particle_species(1)%m_particle = electron_mass
+    app%particle_species(1)%temperature_k = 12.0_dp*kelvin_per_ev
+    app%particle_species(1)%has_kappa = .true.
+    app%particle_species(1)%kappa = 4.5_dp
+    app%particle_species(1)%number_density_m3 = 8.7e6_dp
+    app%particle_species(1)%drift_velocity(3) = 4.68e5_dp
+    app%particle_species(1)%boundary_inflow_high(3) = particle_inflow_reservoir
+    app%particle_species(1)%surface_charge_closure = 'fixed_current'
+    app%particle_species(1)%secondary_emission_enabled = .true.
+    app%particle_species(1)%secondary_emission_model = 'whipple'
+    app%particle_species(1)%secondary_emission_yield_max = 1.2_dp
+    app%particle_species(1)%secondary_emission_energy_max_ev = 350.0_dp
+    app%particle_species(1)%secondary_emission_target_idx = 3_i32
+    app%particle_species(2)%species_key = 'ion'
+    app%particle_species(2)%q_particle = qe
+    app%particle_species(2)%m_particle = 1.67262192369e-27_dp
+    app%particle_species(2)%temperature_k = 0.0_dp
+    app%particle_species(2)%number_density_m3 = 8.7e6_dp
+    app%particle_species(2)%drift_velocity(3) = 4.68e5_dp
+    app%particle_species(2)%boundary_inflow_high(3) = particle_inflow_reservoir
+    app%particle_species(2)%surface_charge_closure = 'fixed_current'
+    app%particle_species(3)%species_key = 'secondary'
+    app%particle_species(3)%source_mode = 'secondary_emission'
+    app%particle_species(3)%q_particle = -qe
+    app%particle_species(3)%m_particle = electron_mass
+    app%particle_species(3)%temperature_k = 3.0_dp*kelvin_per_ev
+
+    receipts = sim_stats()
+    call refresh%initialize(app, plate, receipts%matching_plane, closure)
+    call assert_true(trim(receipts%matching_plane%outer_branch) == 'A', 'diurnal night kappa SEE must initialize on Type A')
+    call assert_close_dp(receipts%matching_plane%phi_v, -488.4567_dp, 0.05_dp, 'diurnal night SEE initial plane potential')
+    call assert_true(closure%species(3)%has_escape_target, 'secondary electron must hold the escape target')
+    phi_init = receipts%matching_plane%phi_v
+
+    ! 観測流出（SEE による 3 eV 半 Maxwell 流出）を与えて更新しても、Type A を維持する。
+    flux_obs = receipts%matching_plane%photoelectron_outward_flux_m2_s
+    edges = outflow_spectrum_edges_ev()
+    do k = 1, outflow_spectrum_bins
+      bins(k) = exp(-edges(k)/3.0_dp) - exp(-edges(k + 1)/3.0_dp)
+    end do
+    raw_out = flux_obs*cell_width**2*app%sim%batch_duration
+    moments = 0.0_dp
+    moments(1, 3, 1) = raw_out
+    moments(2, 3, 1) = raw_out*3.0_dp*qe
+    moments(5:, 3, 1) = raw_out*bins/sum(bins)
+    emission_charge = 0.0_dp
+    emission_charge(3) = raw_out*qe
+    closed = 0.0_dp
+    unclosed = 0.0_dp
+    call refresh%commit_batch(app, plate, mpi, moments, emission_charge, closed, unclosed, 1_i32, &
+                              receipts%matching_plane, closure, refreshed)
+    call assert_true(refreshed, 'night kappa SEE outflow refresh must accept')
+    call assert_true(trim(receipts%matching_plane%outer_branch) == 'A', 'refreshed night kappa SEE must remain Type A')
+    call assert_close_dp(receipts%matching_plane%phi_v, phi_init, 0.25_dp, &
+                         'refreshed night kappa SEE potential must stay near initial root')
+  end subroutine check_night_kappa_see_refresh
 
 end program test_crossflow_closure

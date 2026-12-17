@@ -20,7 +20,7 @@ module bem_app_config_parser
                              get_toml_string, get_toml_string_array, get_toml_real_array, &
                              get_toml_real_scalar_or_array3, get_toml_particle_boundary_mode, &
                              get_toml_boundary_inflow_mode, stop_config_error
-  use bem_injection_flux, only: compute_inflow_flux_from_drifting_maxwellian
+  use bem_injection_flux, only: compute_inflow_flux_from_drifting_maxwellian, compute_inflow_flux_from_kappa
   use bem_injection_geometry, only: compute_face_area_from_bounds
   ! Intel 2023 で同名の TOML constructor と host association が衝突しないよう型名を分ける。
   use tomlf, only: config_toml_array => toml_array, config_toml_table => toml_table, &
