@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below, and state the version you used."
+type: software
+title: "BEACH: BEM + Accumulated CHarge"
+abstract: >-
+  A surface-charging simulator that evaluates the electric field of charged
+  triangle meshes with the boundary element method and tracks test particles
+  in that field, with Python post-processing tools.
+authors:
+  - family-names: "Nakazono"
+    given-names: "Jin"
+    affiliation: "Graduate School of Law, Kobe University"
+    orcid: "https://orcid.org/0000-0003-3995-1682"
+# Zenodo concept DOI: it covers every release and resolves to the latest one.
+# version and date-released are left out so that they cannot go stale.
+doi: 10.5281/zenodo.25047839
+license: Apache-2.0
+repository-code: "https://github.com/Nkzono99/BEACH"
+url: "https://nkzono99.github.io/BEACH/"
