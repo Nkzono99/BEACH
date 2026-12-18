@@ -12,8 +12,9 @@ module bem_surface_current_model
                           emission_source, maxwellian_emission, observed_outflow_source, emitted_fluxes, SHEATH_OK, &
                           SHEATH_NUMERICAL_FAILURE, &
                           fixed_reservoir_input, fixed_reservoir_solver, fixed_reservoir_matching_conditions, &
-                          fixed_reservoir_matching_iteration, maxwellian_electrons, &
-                          field_line_input, field_line_boundary_conditions, evaluate_field_line_boundary
+                          fixed_reservoir_matching_iteration, maxwellian_electrons, kappa_electrons, &
+                          rarefaction_secondaries, field_line_input, field_line_boundary_conditions, &
+                          evaluate_field_line_boundary
   use bem_outflow_spectrum, only: outflow_spectrum_bins, outflow_spectrum_edges_ev
   use bem_string_utils, only: lower_ascii
   implicit none
@@ -218,12 +219,13 @@ contains
       return
     end if
     call surface_photoelectron_source(app, source_density_m3, source_temperature_ev)
-    reservoir = fixed_outer_reservoir(app, cell, maxwellian_emission(source_density_m3, source_temperature_ev))
+    reservoir = fixed_outer_reservoir(app, cell, maxwellian_emission(source_density_m3, source_temperature_ev), &
+                                      include_surface_secondaries=.true.)
     branch = fixed_branch_name(app%surface_current%fixed_reservoir_branch)
     if (resolved_fixed_closure(app, cell) == 'rarefaction') then
       if (branch == 'auto') branch = 'C A'
-      if (source_density_m3 <= 0.0_dp) then
-        ! No wall photoelectrons. A reflected ambient population enters only via observed crossings.
+      if (source_density_m3 <= 0.0_dp .and. reservoir%secondaries%peak_yield <= 0.0_dp) then
+        ! No wall photoelectrons or surface secondaries. Reflected wind enters only via observed crossings.
         call outer%initialize(reservoir, fixed_solver(app, cell), status, message, branch='C')
       else
         call outer%initialize_from_wall(reservoir, fixed_solver(app, cell), plane_height_m, status, message, initial_order=branch)
@@ -241,6 +243,7 @@ contains
       ! initialize_from_wall は枝の方針を auto にするので、面の外部源で設定の枝だけを解き直し、更新でもその枝に限る。
       if (status == SHEATH_OK) then
         reservoir%emission = outer%source()
+        reservoir%secondaries%peak_yield = 0.0_dp
         call outer%initialize(reservoir, fixed_solver(app, cell), status, message, branch=branch)
       end if
     end if
@@ -653,29 +656,60 @@ contains
     end select
   end function fixed_branch_name
 
-  !> 固定入射モデルの遠方リザーバー。電子は設定の電子種の密度・温度・内向き drift の Maxwell 分布 1 成分で、
-  !! 密度を外部根で調整しない。イオンは Zhao モデルと同じ上流接続の流体ビーム（圧力係数は sheath-model の既定 1）。
-  !! 横流れモデルでは同じ値が遠方の風で、中性・電流 0（電子とイオンの密度と法線 drift が等しい）を preflight が確かめる。
-  function fixed_outer_reservoir(app, cell, emission) result(reservoir)
+  !> 固定入射モデルの遠方リザーバー。電子は設定の電子種の密度・温度・内向き drift の Maxwell 分布または
+  !! 3 次元 kappa 分布（コア温度 T_kin*(1 - 3/(2 kappa))）1 成分で、密度を外部根で調整しない。
+  !! include_surface_secondaries=.true. のとき（壁からの初期根 initialize_from_wall）のみ、電子種が
+  !! Whipple SEE で二次電子種を放出する設定なら表面 SEE パラメータを渡す。観測流出スペクトルからの更新時は
+  !! ボックス内で生成された物理 SEE が流出ビンに含まれるため渡さない（二重計上しない）。
+  function fixed_outer_reservoir(app, cell, emission, include_surface_secondaries) result(reservoir)
     type(app_config), intent(in) :: app
     type(irradiation_cell_contract_type), intent(in) :: cell
     type(emission_source), intent(in) :: emission
+    logical, intent(in), optional :: include_surface_secondaries
     type(fixed_reservoir_input) :: reservoir
-    integer(i32) :: electron_idx, ion_idx
+    integer(i32) :: electron_idx, ion_idx, secondary_idx
+    real(dp) :: electron_temp_ev, electron_drift_mps, secondary_temp_ev
+    logical :: pass_secondaries
 
     electron_idx = species_index(app, app%surface_current%electron_species)
     ion_idx = species_index(app, app%surface_current%ion_species)
+    pass_secondaries = .false.
+    if (present(include_surface_secondaries)) pass_secondaries = include_surface_secondaries
     associate (electron => app%particle_species(electron_idx), ion => app%particle_species(ion_idx))
-      reservoir%electrons = [maxwellian_electrons(electron%number_density_m3, electron%temperature_k*k_boltzmann/qe, &
-                                                  -cell%outward_normal_velocity(electron%drift_velocity))]
-      if (resolved_fixed_closure(app, cell) == 'rarefaction') then
-        reservoir%electrons = [maxwellian_electrons(electron%number_density_m3, electron%temperature_k*k_boltzmann/qe, 0.0_dp)]
+      electron_temp_ev = electron%temperature_k*k_boltzmann/qe
+      electron_drift_mps = -cell%outward_normal_velocity(electron%drift_velocity)
+      if (resolved_fixed_closure(app, cell) == 'rarefaction') electron_drift_mps = 0.0_dp
+      if (electron%has_kappa) then
+        reservoir%electrons = [kappa_electrons(electron%number_density_m3, &
+                                               electron_temp_ev*(1.0_dp - 1.5_dp/electron%kappa), &
+                                               electron%kappa, electron_drift_mps)]
+      else
+        reservoir%electrons = [maxwellian_electrons(electron%number_density_m3, electron_temp_ev, electron_drift_mps)]
       end if
       reservoir%electron_mass_kg = electron%m_particle
       reservoir%ion_density_m3 = ion%number_density_m3
       reservoir%ion_entry_speed_mps = -cell%outward_normal_velocity(ion%drift_velocity)
       reservoir%ion_temperature_ev = ion%temperature_k*k_boltzmann/qe
       reservoir%ion_mass_kg = ion%m_particle
+      if (pass_secondaries .and. len_trim(app%surface_current%secondary_electron_species) > 0 .and. &
+          (resolved_fixed_closure(app, cell) == 'rarefaction' .or. &
+           resolved_fixed_closure(app, cell) == 'crossflow' .or. &
+           resolved_fixed_closure(app, cell) == 'crossflow_linear')) then
+        secondary_idx = species_index(app, app%surface_current%secondary_electron_species)
+        if (electron%secondary_emission_enabled .and. &
+            electron%secondary_emission_target_idx == secondary_idx .and. &
+            trim(lower_ascii(electron%secondary_emission_model)) == 'whipple') then
+          secondary_temp_ev = app%particle_species(secondary_idx)%temperature_k*k_boltzmann/qe
+          if (secondary_temp_ev > 0.0_dp .and. electron%secondary_emission_yield_max > 0.0_dp .and. &
+              electron%secondary_emission_energy_max_ev > 0.0_dp) then
+            reservoir%secondaries = rarefaction_secondaries( &
+                                    peak_yield=electron%secondary_emission_yield_max, &
+                                    peak_energy_ev=electron%secondary_emission_energy_max_ev, &
+                                    temperature_ev=secondary_temp_ev &
+                                    )
+          end if
+        end if
+      end if
     end associate
     reservoir%emission = emission
   end function fixed_outer_reservoir

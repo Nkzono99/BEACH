@@ -154,6 +154,9 @@ contains
     case ('temperature_ev')
       call get_toml_real(table, keys(ikey), temperature_ev, species_path//'.distribution.temperature_ev')
       has_temperature_ev = .true.
+    case ('kappa')
+      call get_toml_real(table, keys(ikey), spec%kappa, species_path//'.distribution.kappa')
+      spec%has_kappa = .true.
     case ('emit_current_density_a_m2')
       call get_toml_real(table, keys(ikey), spec%emit_current_density_a_m2, species_path//'.source.emit_current_density_a_m2')
     case ('rays_per_batch')

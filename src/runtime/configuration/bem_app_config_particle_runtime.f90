@@ -363,12 +363,13 @@ contains
       call compute_macro_particles_for_batch( &
         number_density_m3, temperature_k_local, spec%m_particle, drift_velocity_local, sim%box_min, sim%box_max, &
         spec%inject_face, spec%pos_low, spec%pos_high, effective_batch_duration, w_particle, residual, count, &
-        vmin_normal=vmin_normal &
+        vmin_normal=vmin_normal, kappa=spec%kappa &
         )
     else
       call compute_macro_particles_for_batch( &
         number_density_m3, temperature_k_local, spec%m_particle, drift_velocity_local, sim%box_min, sim%box_max, &
-        spec%inject_face, spec%pos_low, spec%pos_high, effective_batch_duration, w_particle, residual, count &
+        spec%inject_face, spec%pos_low, spec%pos_high, effective_batch_duration, w_particle, residual, count, &
+        kappa=spec%kappa &
         )
     end if
   end subroutine compute_macro_particles_for_species

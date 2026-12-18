@@ -182,7 +182,7 @@ contains
 contains
   ! The rarefaction solution supplies fluxes at H directly, even when the far wind points outward.
   subroutine plan_sonic_inflow()
-    real(dp) :: particles, expected, drop_v
+    real(dp) :: particles, expected, drop_v, access_v
     particles = source_plan%closure%species(s)%rarefaction_flux_m2_s*cfg%sim%batch_duration* &
                 compute_face_area_from_bounds(face_spec%inject_face, face_spec%pos_low, face_spec%pos_high)
     layout%sonic_face = face
@@ -190,12 +190,20 @@ contains
     layout%sonic_speed(s) = source_plan%closure%species(s)%rarefaction_speed_m_s
     layout%sonic_has_tangential(s) = source_plan%closure%species(s)%has_inflow_tangential_velocity
     layout%sonic_tangential(:, s) = source_plan%closure%species(s)%inflow_tangential_velocity_m_s
-    ! The flux at H is already conditioned on crossing the minimum. At the
-    ! minimum the incoming Maxwellian flux has exponential normal energy.
-    ! Its kinetic energy increases by e*(phi_H - phi_min) on the way to H.
+    ! The flux at H is already conditioned on crossing the minimum. For a Maxwellian
+    ! the incoming flux at the minimum has exponential normal energy; for a kappa tail
+    ! the local energy scale depends on the bottleneck depth -min(phi_H, phi_min, 0).
     if (face_spec%q_particle < 0.0_dp) then
-      drop_v = source_plan%closure%plane_gauge_potential_v - source_plan%closure%species(s)%kinetic_path_potential_v
-      layout%boundary_barrier(face, s) = 2.0_dp*face_spec%q_particle/face_spec%m_particle*max(0.0_dp, drop_v)
+      if (face_spec%has_kappa) then
+        access_v = min(source_plan%closure%plane_gauge_potential_v, &
+                       source_plan%closure%species(s)%kinetic_path_potential_v, 0.0_dp)
+        layout%boundary_vmin(face, s) = sqrt(2.0_dp*abs(face_spec%q_particle)*max(0.0_dp, -access_v)/face_spec%m_particle)
+        layout%boundary_barrier(face, s) = 2.0_dp*face_spec%q_particle*source_plan%closure%plane_gauge_potential_v/ &
+                                           face_spec%m_particle
+      else
+        drop_v = source_plan%closure%plane_gauge_potential_v - source_plan%closure%species(s)%kinetic_path_potential_v
+        layout%boundary_barrier(face, s) = 2.0_dp*face_spec%q_particle/face_spec%m_particle*max(0.0_dp, drop_v)
+      end if
     end if
     layout%sonic_weight(s) = cfg%particle_species(s)%w_particle
     if (cfg%particle_species(s)%target_macro_particles_per_batch == -1_i32 .and. layout%sonic_weight(1) > 0.0_dp) &
@@ -422,7 +430,8 @@ contains
       call sample_reservoir_face_particle_counter( &
         cfg%sim%box_min, cfg%sim%box_max, face_spec%inject_face, face_spec%pos_low, face_spec%pos_high, &
         face_spec%drift_velocity, spec%m_particle, spec%temperature_k, &
-        layout%boundary_barrier(face, s), layout%boundary_vmin(face, s), cfg%sim%rng_seed, counter, x, v &
+        layout%boundary_barrier(face, s), layout%boundary_vmin(face, s), cfg%sim%rng_seed, counter, x, v, &
+        kappa=spec%kappa &
         )
       w = spec%w_particle
       if (sonic) then
@@ -446,7 +455,7 @@ contains
       call sample_tabulated_face_particle_counter( &
         cfg%sim%box_min, cfg%sim%box_max, face_spec%inject_face, face_spec%pos_low, face_spec%pos_high, &
         spec%drift_velocity, spec%m_particle, spec%temperature_k, layout%exterior_edges_j, layout%exterior_cumulative, &
-        layout%boundary_barrier(face, s), cfg%sim%rng_seed, counter, x, v &
+        layout%boundary_barrier(face, s), cfg%sim%rng_seed, counter, x, v, kappa=spec%kappa &
         )
       w = layout%exterior_weight
       emitted = .true.

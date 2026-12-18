@@ -47,7 +47,7 @@ program test_app_config_parser
     error stop 'invalid config probe unexpectedly completed'
   end if
 
-  call test_init(57)
+  call test_init(58)
 
   call test_begin('volume_batch_count_integer_boundary')
   call default_app_config(cfg)
@@ -877,6 +877,10 @@ program test_app_config_parser
   call delete_file_if_exists(input_contract_path)
   call test_end()
 
+  call test_begin('kappa_distribution_parsing_and_preflight')
+  call check_kappa_distribution_config()
+  call test_end()
+
   call test_summary()
 
 contains
@@ -1487,4 +1491,46 @@ contains
                      'config failure message mismatch: '//trim(expected_fragment))
     call delete_file_if_exists(config_failure_path)
   end subroutine assert_config_rejected
+
+  !> 3D kappa 分布の kappa 読み込みと preflight 制約（kappa > 1.5、境界流入電子専用、zhao_stationary 拒否）を検証する。
+  subroutine check_kappa_distribution_config()
+    character(len=*), parameter :: crossflow = 'examples/fixed_reservoir_crossflow.toml'
+    character(len=64) :: key(1)
+    character(len=128) :: line(1)
+    character(len=1) :: nl
+    type(app_config) :: maxwell_cfg, kappa_cfg
+
+    nl = new_line('a')
+    call default_app_config(maxwell_cfg)
+    call load_app_config(crossflow, maxwell_cfg)
+    call assert_true(.not. maxwell_cfg%particle_species(1)%has_kappa, 'default species must remain Maxwellian')
+
+    key = 'temperature_ev = 12.0'
+    line = 'temperature_ev = 12.0'//nl//'kappa = 4.5'
+    call write_lines_variant(crossflow, fixed_reservoir_variant_path, key, line)
+    call default_app_config(kappa_cfg)
+    call load_app_config(fixed_reservoir_variant_path, kappa_cfg)
+    call assert_true(kappa_cfg%particle_species(1)%has_kappa, 'kappa key must enable kappa distribution')
+    call assert_close_dp(kappa_cfg%particle_species(1)%kappa, 4.5_dp, 0.0_dp, 'parsed kappa value')
+    call assert_true(kappa_cfg%particle_species(1)%w_particle /= maxwell_cfg%particle_species(1)%w_particle, &
+                     'kappa inflow flux must alter resolved macro weight')
+    call delete_file_if_exists(fixed_reservoir_variant_path)
+
+    line = 'temperature_ev = 12.0'//nl//'kappa = 1.5'
+    call reject_fixed_variant(key, line, crossflow, 'distribution.kappa must be finite and > 1.5')
+
+    key = 'temperature_ev = 0.1'
+    line = 'temperature_ev = 0.1'//nl//'kappa = 4.5'
+    call reject_fixed_variant(key, line, crossflow, 'sheath ion species does not support distribution.kappa')
+
+    key = 'temperature_ev = 2.2'
+    line = 'temperature_ev = 2.2'//nl//'kappa = 4.5'
+    call reject_fixed_variant(key, line, crossflow, &
+                              'distribution.kappa applies only to volume_seed boundary-inflow species')
+
+    key = 'temperature_ev = 12.0'
+    line = 'temperature_ev = 12.0'//nl//'kappa = 4.5'
+    call reject_fixed_variant(key, line, 'examples/zero_current.toml', &
+                              'sheath.closure="zero_current" requires Maxwellian ambient electrons (omit distribution.kappa)')
+  end subroutine check_kappa_distribution_config
 end program test_app_config_parser

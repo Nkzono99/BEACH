@@ -112,6 +112,8 @@ module bem_app_config_types
     real(dp) :: pos_high(3) = [0.4d0, 0.4d0, 0.5d0]
     real(dp) :: drift_velocity(3) = [0.0d0, 0.0d0, -8.0d5]
     real(dp) :: temperature_k = 2.0d4
+    real(dp) :: kappa = 0.0_dp
+    logical :: has_kappa = .false.
     real(dp) :: emit_current_density_a_m2 = 0.0d0
     integer(i32) :: rays_per_batch = 0_i32
     logical :: deposit_opposite_charge_on_emit = .false.

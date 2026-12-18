@@ -2,7 +2,7 @@
 module bem_injection_flux
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   use bem_kinds, only: dp, i32, i64
-  use bem_constants, only: k_boltzmann
+  use bem_constants, only: k_boltzmann, pi
   use bem_injection_geometry, only: compute_face_area_from_bounds, resolve_face_axes, resolve_face_geometry
   use bem_injection_random, only: sample_standard_normal
   use bem_counter_rng, only: counter_uniforms
@@ -13,6 +13,7 @@ module bem_injection_flux
   real(dp), parameter :: inv_sqrt_2 = 7.07106781186547524d-1
 
   public :: compute_inflow_flux_from_drifting_maxwellian
+  public :: compute_inflow_flux_from_kappa
   public :: compute_macro_particles_for_batch
   public :: sample_reservoir_face_particle_counter
   public :: sample_tabulated_face_particle_counter
@@ -59,6 +60,28 @@ contains
     gamma_in = number_density_m3*flux_weighted_normal_tail(vmin, u_n, sigma)
   end function compute_inflow_flux_from_drifting_maxwellian
 
+  !> 中心 3 次元 kappa 分布（ドリフトなし、運動温度 temperature_k、指数 kappa > 1.5）の片側流入束 [#/m^2/s] を返す。
+  pure real(dp) function compute_inflow_flux_from_kappa( &
+    number_density_m3, temperature_k, m_particle, kappa, vmin_normal &
+    ) result(gamma_in)
+    real(dp), intent(in) :: number_density_m3, temperature_k, m_particle, kappa
+    real(dp), intent(in), optional :: vmin_normal
+    real(dp) :: vmin, s_j, e_cut_j, log_beta
+
+    if (number_density_m3 < 0.0_dp) error stop "number density [m^-3] must be >= 0"
+    if (temperature_k <= 0.0_dp) error stop "distribution.kappa temperature [K] must be > 0"
+    if (m_particle <= 0.0_dp) error stop "particle mass [kg] must be > 0"
+    if (kappa <= 1.5_dp) error stop "distribution.kappa must be > 1.5"
+
+    vmin = 0.0_dp
+    if (present(vmin_normal)) vmin = max(0.0_dp, vmin_normal)
+    s_j = (kappa - 1.5_dp)*k_boltzmann*temperature_k
+    e_cut_j = 0.5_dp*m_particle*vmin*vmin
+    log_beta = log_gamma(kappa - 0.5_dp) + log_gamma(0.5_dp) - log_gamma(kappa)
+    gamma_in = number_density_m3*sqrt(2.0_dp*s_j/m_particle)/(2.0_dp*(kappa - 1.0_dp)*exp(log_beta))* &
+               exp((1.0_dp - kappa)*log(1.0_dp + e_cut_j/s_j))
+  end function compute_inflow_flux_from_kappa
+
   !> 物理流量・重み・残差から今バッチのマクロ粒子数を決める。
   !! @param[in] number_density_m3 粒子数密度 [1/m^3]。
   !! @param[in] temperature_k 温度 [K]。
@@ -76,7 +99,7 @@ contains
   !! @param[in] vmin_normal 法線速度の下限 [m/s]（省略時は 0）。
   subroutine compute_macro_particles_for_batch( &
     number_density_m3, temperature_k, m_particle, drift_velocity, box_min, box_max, inject_face, pos_low, pos_high, &
-    batch_duration, w_particle, residual, n_macro, vmin_normal &
+    batch_duration, w_particle, residual, n_macro, vmin_normal, kappa &
     )
     real(dp), intent(in) :: number_density_m3
     real(dp), intent(in) :: temperature_k
@@ -90,15 +113,25 @@ contains
     real(dp), intent(inout) :: residual
     integer(i32), intent(out) :: n_macro
     real(dp), intent(in), optional :: vmin_normal
+    real(dp), intent(in), optional :: kappa
 
     real(dp) :: inward_normal(3), gamma_in
+    logical :: use_kappa
 
     if (w_particle <= 0.0_dp) error stop "macro-particle weight must be > 0"
 
     call resolve_face_geometry(box_min, box_max, inject_face, inward_normal=inward_normal)
-    gamma_in = compute_inflow_flux_from_drifting_maxwellian( &
-               number_density_m3, temperature_k, m_particle, drift_velocity, inward_normal, vmin_normal=vmin_normal &
-               )
+    use_kappa = .false.
+    if (present(kappa)) use_kappa = kappa > 1.5_dp
+    if (use_kappa) then
+      gamma_in = compute_inflow_flux_from_kappa( &
+                 number_density_m3, temperature_k, m_particle, kappa, vmin_normal=vmin_normal &
+                 )
+    else
+      gamma_in = compute_inflow_flux_from_drifting_maxwellian( &
+                 number_density_m3, temperature_k, m_particle, drift_velocity, inward_normal, vmin_normal=vmin_normal &
+                 )
+    end if
     call carry_macro_particle_budget( &
       gamma_in, compute_face_area_from_bounds(inject_face, pos_low, pos_high), batch_duration, w_particle, residual, &
       n_macro &
@@ -127,7 +160,7 @@ contains
   !! @param[in] vmin_normal 無限遠法線速度の下限 [m/s]。
   subroutine sample_reservoir_face_particle_counter( &
     box_min, box_max, inject_face, pos_low, pos_high, drift_velocity, m_particle, temperature_k, &
-    barrier_normal_energy, vmin_normal, rng_seed, rng_counter, x, v &
+    barrier_normal_energy, vmin_normal, rng_seed, rng_counter, x, v, kappa &
     )
     real(dp), intent(in) :: box_min(3), box_max(3)
     character(len=*), intent(in) :: inject_face
@@ -136,13 +169,44 @@ contains
     integer(i32), intent(in) :: rng_seed
     integer(i64), intent(in) :: rng_counter(:)
     real(dp), intent(out) :: x(3), v(3)
+    real(dp), intent(in), optional :: kappa
     integer :: axis_n, axis_t1, axis_t2
     real(dp) :: boundary_value, inward_normal(3), sigma, u_n, vn_floor, vn_inf, vn(1), z(3, 1), uniform(3)
+    real(dp) :: uniform_k(5), s_j, e_barrier_j, e_cut_j, e_gain_j, delta_en_j, en_inf_j, en_face_j, e_perp_j, v_perp, phi
+    logical :: use_kappa
 
     call resolve_face_geometry(box_min, box_max, inject_face, axis_n, boundary_value, inward_normal)
     call resolve_face_axes(inject_face, axis_t1, axis_t2)
     if (m_particle <= 0.0_dp) error stop "particle mass [kg] must be > 0"
     if (temperature_k < 0.0_dp) error stop "temperature [K] must be >= 0"
+    use_kappa = .false.
+    if (present(kappa)) use_kappa = kappa > 1.5_dp
+
+    if (use_kappa) then
+      if (temperature_k <= 0.0_dp) error stop "distribution.kappa temperature [K] must be > 0"
+      s_j = (kappa - 1.5_dp)*k_boltzmann*temperature_k
+      e_barrier_j = 0.5_dp*m_particle*barrier_normal_energy
+      e_cut_j = max(0.0_dp, e_barrier_j, 0.5_dp*m_particle*max(0.0_dp, vmin_normal)**2)
+      e_gain_j = max(0.0_dp, e_cut_j - e_barrier_j)
+      ! Draw 1: normal energy above bottleneck; draws 2-3: face position; draws 4-5: conditional 2D kappa tangential velocity.
+      call counter_uniforms(rng_seed, rng_counter, 1_i64, uniform_k)
+      delta_en_j = (s_j + e_cut_j)*expm1_dp(-log(max(1.0_dp - uniform_k(1), tiny(1.0_dp)))/(kappa - 1.0_dp))
+      en_inf_j = e_cut_j + delta_en_j
+      en_face_j = delta_en_j + e_gain_j
+      e_perp_j = (s_j + en_inf_j)*expm1_dp(-log(max(1.0_dp - uniform_k(4), tiny(1.0_dp)))/kappa)
+      v_perp = sqrt(max(0.0_dp, 2.0_dp*e_perp_j/m_particle))
+      phi = 2.0_dp*pi*uniform_k(5)
+      v = drift_velocity
+      v(axis_n) = inward_normal(axis_n)*sqrt(max(0.0_dp, 2.0_dp*en_face_j/m_particle))
+      v(axis_t1) = drift_velocity(axis_t1) + v_perp*cos(phi)
+      v(axis_t2) = drift_velocity(axis_t2) + v_perp*sin(phi)
+      x = 0.0_dp
+      x(axis_n) = nearest(boundary_value, inward_normal(axis_n))
+      x(axis_t1) = pos_low(axis_t1) + (pos_high(axis_t1) - pos_low(axis_t1))*uniform_k(2)
+      x(axis_t2) = pos_low(axis_t2) + (pos_high(axis_t2) - pos_low(axis_t2))*uniform_k(3)
+      return
+    end if
+
     sigma = sqrt(k_boltzmann*temperature_k/m_particle)
     u_n = dot_product(drift_velocity, inward_normal)
     vn_floor = 0.0_dp
@@ -169,14 +233,14 @@ contains
 
   !> 遠方エネルギーの bin 表で与えた流入を 1 粒子、counter-based 乱数で面注入としてサンプルする。
   !! draw 1 で bin を流束の累積から選び、draw 2 で bin 内のエネルギーを一様に、draw 3, 4 で面内位置を決める。
-  !! 面での法線運動エネルギーは遠方エネルギーから障壁 `2 q Δφ / m` を差し引いた分で、接線速度は温度と drift の
-  !! Maxwell 分布（draw 100 以降）とする。
+  !! 面での法線運動エネルギーは遠方エネルギーから障壁 `2 q Δφ / m` を差し引いた分で、接線速度は既定で Maxwell 分布
+  !! （draw 100 以降）、`kappa > 1.5` 指定時は 3 次元 kappa 分布の条件付き接線分布（draw 5, 6）とする。
   !! @param[in] energy_edges_j 遠方エネルギーの bin 境界 [J]（昇順）。
   !! @param[in] cumulative_fraction 各 bin 上端までの流束の累積割合（最後は 1）。
   !! @param[in] barrier_normal_energy 法線エネルギー障壁 `2 q Δφ / m` [`m^2/s^2`]。
   subroutine sample_tabulated_face_particle_counter( &
     box_min, box_max, inject_face, pos_low, pos_high, drift_velocity, m_particle, temperature_k, &
-    energy_edges_j, cumulative_fraction, barrier_normal_energy, rng_seed, rng_counter, x, v &
+    energy_edges_j, cumulative_fraction, barrier_normal_energy, rng_seed, rng_counter, x, v, kappa &
     )
     real(dp), intent(in) :: box_min(3), box_max(3)
     character(len=*), intent(in) :: inject_face
@@ -186,15 +250,25 @@ contains
     integer(i32), intent(in) :: rng_seed
     integer(i64), intent(in) :: rng_counter(:)
     real(dp), intent(out) :: x(3), v(3)
+    real(dp), intent(in), optional :: kappa
     integer :: axis_n, axis_t1, axis_t2, bin, low, high
-    real(dp) :: boundary_value, inward_normal(3), sigma, energy_j, z(3, 1), uniform(4)
+    real(dp) :: boundary_value, inward_normal(3), sigma, energy_j, z(3, 1), uniform(4), uniform_k(6)
+    real(dp) :: s_j, vn_inf, u_n, en_wind_j, e_perp_j, v_perp, phi
+    logical :: use_kappa
 
     call resolve_face_geometry(box_min, box_max, inject_face, axis_n, boundary_value, inward_normal)
     call resolve_face_axes(inject_face, axis_t1, axis_t2)
-    sigma = sqrt(k_boltzmann*temperature_k/m_particle)
-    call sample_standard_normal(z, sigma_cutoff=default_velocity_sigma_cutoff, rng_seed=rng_seed, rng_counter=rng_counter)
-    v = sigma*z(:, 1) + drift_velocity
-    call counter_uniforms(rng_seed, rng_counter, 1_i64, uniform)
+    use_kappa = .false.
+    if (present(kappa)) use_kappa = kappa > 1.5_dp
+    if (use_kappa) then
+      call counter_uniforms(rng_seed, rng_counter, 1_i64, uniform_k)
+      uniform = uniform_k(1:4)
+    else
+      sigma = sqrt(k_boltzmann*temperature_k/m_particle)
+      call sample_standard_normal(z, sigma_cutoff=default_velocity_sigma_cutoff, rng_seed=rng_seed, rng_counter=rng_counter)
+      v = sigma*z(:, 1) + drift_velocity
+      call counter_uniforms(rng_seed, rng_counter, 1_i64, uniform)
+    end if
     ! 累積割合が uniform(1) を超える最初の bin。
     low = 1
     high = size(cumulative_fraction)
@@ -208,6 +282,18 @@ contains
     end do
     bin = low
     energy_j = energy_edges_j(bin) + (energy_edges_j(bin + 1) - energy_edges_j(bin))*uniform(2)
+    if (use_kappa) then
+      s_j = (kappa - 1.5_dp)*k_boltzmann*temperature_k
+      vn_inf = sqrt(max(0.0_dp, 2.0_dp*energy_j/m_particle))
+      u_n = dot_product(drift_velocity, inward_normal)
+      en_wind_j = 0.5_dp*m_particle*(vn_inf - u_n)**2
+      e_perp_j = (s_j + en_wind_j)*expm1_dp(-log(max(1.0_dp - uniform_k(5), tiny(1.0_dp)))/kappa)
+      v_perp = sqrt(max(0.0_dp, 2.0_dp*e_perp_j/m_particle))
+      phi = 2.0_dp*pi*uniform_k(6)
+      v = drift_velocity
+      v(axis_t1) = drift_velocity(axis_t1) + v_perp*cos(phi)
+      v(axis_t2) = drift_velocity(axis_t2) + v_perp*sin(phi)
+    end if
     v(axis_n) = inward_normal(axis_n)*sqrt(max(0.0_dp, 2.0_dp*energy_j/m_particle - barrier_normal_energy))
 
     x = 0.0_dp
@@ -215,6 +301,17 @@ contains
     x(axis_t1) = pos_low(axis_t1) + (pos_high(axis_t1) - pos_low(axis_t1))*uniform(3)
     x(axis_t2) = pos_low(axis_t2) + (pos_high(axis_t2) - pos_low(axis_t2))*uniform(4)
   end subroutine sample_tabulated_face_particle_counter
+
+  !> 小さな y での桁落ちを避けて exp(y) - 1 を返す。
+  pure real(dp) function expm1_dp(y) result(val)
+    real(dp), intent(in) :: y
+
+    if (abs(y) < 1.0e-5_dp) then
+      val = y*(1.0_dp + y*(0.5_dp + y*(1.0_dp/6.0_dp + y/24.0_dp)))
+    else
+      val = exp(y) - 1.0_dp
+    end if
+  end function expm1_dp
 
   !> 標準正規分布の PDF を返す。
   !! @param[in] x 評価点。
