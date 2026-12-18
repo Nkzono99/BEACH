@@ -40,7 +40,7 @@ program test_field_line_closure
   call check_derived_x_r()
   call test_end()
 
-  call test_begin('field_line_oblique_gyro_escape_reduces_escape_and_closes_current')
+  call test_begin('field_line_oblique_gyro_escape_lifts_over_1d_cutoff_and_closes_current')
   call check_oblique_gyro_escape()
   call test_end()
 
@@ -153,23 +153,24 @@ contains
   end subroutine check_derived_x_r
 
   !> theta_B=45 deg・斜め昼側（psi=30 deg）で field_line_gyro_escape=true と false を比べ、
-  !! (1) w_geom < 0 の朝側（x_r=+0.5, side=-1）では 3D ジャイロ再吸収により有効放出と壁電位が下がり、
-  !! (2) w_geom > 0 の正午寄り（x_r=-0.5, side=-1）では 1D 追い越し制限より 3D ジャイロ脱出が大きく、
-  !! どちらも零電流に閉じること、さらに psi=0 では gyro_escape の有無で不変であることを確かめる。
+  !! 3D 有限ラーモア半径のジャイロ脱出（gyro_escape_fraction）が 1D 案内中心射影（geometric_escape_fraction）
+  !! を上回りつつ無磁場局所放出未満（geom < gyro < 1）に収まり、壁電位・脱出流束・零電流収支が整合すること、
+  !! さらに psi=0 では gyro_escape の有無で不変であることを確かめる。
   subroutine check_oblique_gyro_escape()
     type(mesh_type) :: mesh
-    type(app_config) :: cfg_off, cfg_on, cfg_lead_off, cfg_lead_on, cfg_norm_off, cfg_norm_on
-    type(surface_current_model_result_type) :: res_off, res_on, lead_off, lead_on, norm_off, norm_on
+    type(app_config) :: cfg_off, cfg_on, cfg_morn_off, cfg_morn_on, cfg_norm_off, cfg_norm_on
+    type(surface_current_model_result_type) :: res_off, res_on, morn_off, morn_on, norm_off, norm_on
     type(fixed_reservoir_matching_iteration) :: outer
     real(dp) :: scale_on
 
-    ! 1) x_r=+0.5, side=-1（alpha=15 deg, psi=30 deg, w_geom < 0）: 3D ジャイロ再吸収が 1D 幾何脱出より小さい。
+    ! 1) x_r=-0.5, side=-1（alpha=75 deg, psi=30 deg, w_geom > 0）:
+    !    1D 追い越し制限（geom ~ 0.611）に対し 3D ジャイロ脱出（gyro ~ 0.767 < 1）が有効放出と壁電位を引き上げる。
     call configure_fixture(mesh, cfg_off, 'field_line', .true.)
     cfg_off%surface_current%imf_cone_angle_deg = 45.0_dp
-    cfg_off%surface_current%field_line_x_r = 0.5_dp
+    cfg_off%surface_current%field_line_x_r = -0.5_dp
     cfg_off%surface_current%has_field_line_x_r = .true.
     cfg_off%surface_current%field_line_side = -1_i32
-    cfg_off%surface_current%solar_elevation_deg = 15.0_dp
+    cfg_off%surface_current%solar_elevation_deg = 75.0_dp
     cfg_off%surface_current%field_line_gyro_escape = .false.
 
     cfg_on = cfg_off
@@ -178,38 +179,43 @@ contains
     call evaluate_surface_current_model(cfg_off, res_off, fixed_outer=outer, plane_height_m=plane_height(cfg_off, mesh))
     call evaluate_surface_current_model(cfg_on, res_on, fixed_outer=outer, plane_height_m=plane_height(cfg_on, mesh))
 
-    call assert_true(res_on%outer_photoelectron_flux_m2_s < res_off%outer_photoelectron_flux_m2_s, &
-                     'gyro_escape=true at x_r=+0.5, psi=30 deg reduces effective photoelectron source')
-    call assert_true(res_on%photoelectron_escape_current_density_a_m2 < res_off%photoelectron_escape_current_density_a_m2, &
-                     'gyro_escape=true at x_r=+0.5, psi=30 deg reduces photoelectron escape flux')
-    call assert_true(abs(res_on%photoelectron_return_current_density_a_m2) > &
+    call assert_true(res_on%outer_photoelectron_flux_m2_s > res_off%outer_photoelectron_flux_m2_s, &
+                     'gyro_escape=true at x_r=-0.5, psi=30 deg raises effective source above 1D guiding-center cutoff')
+    call assert_true(qe*res_on%outer_photoelectron_flux_m2_s < res_on%photoelectron_emission_current_density_a_m2, &
+                     'gyro_escape=true effective source stays strictly below unmagnetized surface photoemission')
+    call assert_true(res_on%photoelectron_escape_current_density_a_m2 > res_off%photoelectron_escape_current_density_a_m2, &
+                     'gyro_escape=true at x_r=-0.5, psi=30 deg increases photoelectron escape flux')
+    call assert_true(abs(res_on%photoelectron_return_current_density_a_m2) < &
                      abs(res_off%photoelectron_return_current_density_a_m2), &
-                     'gyro_escape=true at x_r=+0.5, psi=30 deg increases surface return magnitude')
+                     'gyro_escape=true at x_r=-0.5, psi=30 deg reduces surface return magnitude')
     call assert_close_dp(res_on%photoelectron_emission_current_density_a_m2, &
                          res_off%photoelectron_emission_current_density_a_m2, &
                          1.0e-12_dp*res_off%photoelectron_emission_current_density_a_m2, &
                          'surface photoemission remains unchanged by gyro_escape')
-    call assert_true(res_on%phi0_v < res_off%phi0_v, 'gyro_escape=true lowers wall potential at x_r=+0.5, psi=30 deg')
+    call assert_true(res_on%phi0_v > res_off%phi0_v, 'gyro_escape=true raises wall potential at x_r=-0.5, psi=30 deg')
     scale_on = max(abs(res_on%electron_current_density_a_m2), res_on%ion_current_density_a_m2)
     call assert_close_dp(res_on%net_current_density_a_m2, 0.0_dp, 1.0e-8_dp*scale_on, &
-                         'gyro_escape=true at x_r=+0.5 closes zero net current')
-
-    ! 2) x_r=-0.5, side=-1（alpha=75 deg, psi=30 deg, w_geom > 0）: 3D ジャイロ脱出が 1D 追い越し制限を上回り零電流で閉じる。
-    cfg_lead_off = cfg_off
-    cfg_lead_off%surface_current%field_line_x_r = -0.5_dp
-    cfg_lead_off%surface_current%solar_elevation_deg = 75.0_dp
-    cfg_lead_on = cfg_lead_off
-    cfg_lead_on%surface_current%field_line_gyro_escape = .true.
-    call evaluate_surface_current_model(cfg_lead_off, lead_off, fixed_outer=outer, &
-                                        plane_height_m=plane_height(cfg_lead_off, mesh))
-    call evaluate_surface_current_model(cfg_lead_on, lead_on, fixed_outer=outer, &
-                                        plane_height_m=plane_height(cfg_lead_on, mesh))
-    call assert_true(lead_on%outer_photoelectron_flux_m2_s > lead_off%outer_photoelectron_flux_m2_s, &
-                     'gyro_escape=true at x_r=-0.5, w_geom>0 increases effective source above 1D overtaking cutoff')
-    call assert_true(lead_on%phi0_v > lead_off%phi0_v, 'gyro_escape=true raises wall potential at x_r=-0.5, w_geom>0')
-    scale_on = max(abs(lead_on%electron_current_density_a_m2), lead_on%ion_current_density_a_m2)
-    call assert_close_dp(lead_on%net_current_density_a_m2, 0.0_dp, 1.0e-8_dp*scale_on, &
                          'gyro_escape=true at x_r=-0.5 closes zero net current')
+
+    ! 2) x_r=+0.5, side=-1（alpha=15 deg, psi=30 deg, w_geom < 0）:
+    !    1D cos(psi)=0.866 に対し 3D ジャイロ脱出（gyro ~ 0.930 < 1）でも同様に geom < gyro < 1 で零電流に閉じる。
+    cfg_morn_off = cfg_off
+    cfg_morn_off%surface_current%field_line_x_r = 0.5_dp
+    cfg_morn_off%surface_current%solar_elevation_deg = 15.0_dp
+    cfg_morn_on = cfg_morn_off
+    cfg_morn_on%surface_current%field_line_gyro_escape = .true.
+    call evaluate_surface_current_model(cfg_morn_off, morn_off, fixed_outer=outer, &
+                                        plane_height_m=plane_height(cfg_morn_off, mesh))
+    call evaluate_surface_current_model(cfg_morn_on, morn_on, fixed_outer=outer, &
+                                        plane_height_m=plane_height(cfg_morn_on, mesh))
+    call assert_true(morn_on%outer_photoelectron_flux_m2_s > morn_off%outer_photoelectron_flux_m2_s, &
+                     'gyro_escape=true at x_r=+0.5, psi=30 deg raises effective source above cos(psi) projection')
+    call assert_true(qe*morn_on%outer_photoelectron_flux_m2_s < morn_on%photoelectron_emission_current_density_a_m2, &
+                     'gyro_escape=true at x_r=+0.5 stays below unmagnetized surface photoemission')
+    call assert_true(morn_on%phi0_v > morn_off%phi0_v, 'gyro_escape=true raises wall potential at x_r=+0.5, psi=30 deg')
+    scale_on = max(abs(morn_on%electron_current_density_a_m2), morn_on%ion_current_density_a_m2)
+    call assert_close_dp(morn_on%net_current_density_a_m2, 0.0_dp, 1.0e-8_dp*scale_on, &
+                         'gyro_escape=true at x_r=+0.5 closes zero net current')
 
     ! 3) 磁気傾角 psi=0（x_r=0, side=-1）では gyro_escape の有無で結果が変わらない。
     cfg_norm_off = cfg_off
