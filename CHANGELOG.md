@@ -5,6 +5,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [4.10.0] - 2026-12-18
+
+### Added
+
+- `particles.species.distribution.kappa`（`> 1.5`）と 3D 等方 $\kappa$ 境界サンプラーを追加し、`sheath.fixed_reservoir`
+  連成で遠方電子の 3D $\kappa$ 分布（`'rarefaction'` では厳密 `kappa_electrons`、`'crossflow'` / `'crossflow_linear'`
+  では 10 成分混合）と夜側二次電子放出（SEE）による空間電荷制限（Type A、`initialize_from_wall` のみ表面 SEE を渡し
+  `update()` では観測流出 bin スペクトルに一本化）に対応した（PR #145）。
+- `sheath.fixed_reservoir.closure` に斜め IMF 磁力線移流モデル `field_line` と関連パラメータ
+  （`imf_cone_angle_deg`、`field_line_x_r`、`field_line_side`、`field_line_radius_m`、`field_line_transition`、
+  `field_line_gyro_escape`）を追加し、斜め接線イオン注入、外縁電子流入表、昼側 outflow refresh、
+  `[particles.sun]` 時角マッピングに対応した（PR #146）。
+
+### Changed
+
+- `sheath-model` の依存を `v0.13.0` タグへ更新した。
+
 ## [4.9.0] - 2026-12-17
 
 ### Changed
