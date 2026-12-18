@@ -65,6 +65,11 @@ source-dir = "tests/fortran"
 main = "test_crossflow_closure.f90"
 
 [[test]]
+name = "test_field_line_closure"
+source-dir = "tests/fortran"
+main = "test_field_line_closure.f90"
+
+[[test]]
 name = "test_sun_schedule"
 source-dir = "tests/fortran"
 main = "test_sun_schedule.f90"

@@ -13,7 +13,8 @@ module bem_surface_current_model
                           SHEATH_NUMERICAL_FAILURE, &
                           fixed_reservoir_input, fixed_reservoir_solver, fixed_reservoir_matching_conditions, &
                           fixed_reservoir_matching_iteration, maxwellian_electrons, kappa_electrons, &
-                          rarefaction_secondaries
+                          rarefaction_secondaries, field_line_input, field_line_boundary_conditions, &
+                          evaluate_field_line_boundary
   use bem_outflow_spectrum, only: outflow_spectrum_bins, outflow_spectrum_edges_ev
   use bem_string_utils, only: lower_ascii
   implicit none
@@ -60,6 +61,10 @@ module bem_surface_current_model
   type :: outer_plane_type
     character(len=32) :: kinetic_contract = ''
     real(dp) :: ion_plane_speed_m_s = 0.0_dp
+    logical :: has_ion_tangential_velocity = .false.
+    real(dp) :: ion_tangential_velocity_m_s(3) = 0.0_dp
+    logical :: has_surface_emission_flux = .false.
+    real(dp) :: surface_emission_flux_m2_s = 0.0_dp
     character(len=5) :: branch = ''
     logical :: has_valley = .false.
     real(dp) :: plane_potential_v = 0.0_dp
@@ -79,6 +84,7 @@ module bem_surface_current_model
     real(dp), allocatable :: replaced_return_flux_m2_s(:)
     real(dp), allocatable :: exterior_inflow_energy_edges_ev(:)
     real(dp), allocatable :: exterior_inflow_flux_m2_s(:)
+    logical :: exterior_inflow_use_target_count = .false.
   end type outer_plane_type
 
   public :: evaluate_surface_current_model
@@ -161,6 +167,14 @@ contains
     integer(i32) :: status
     logical :: success
 
+    if (resolved_fixed_closure(app, cell) == 'field_line') then
+      call evaluate_field_line_boundary_closure(app, cell, result, success, message)
+      if (.not. success) then
+        write (error_unit, '(a)') trim(message)
+        error stop 'field_line surface-current root solve failed.'
+      end if
+      return
+    end if
     call surface_photoelectron_source(app, source_density_m3, source_temperature_ev)
     order = elevation_order(app%surface_current%solar_elevation_deg)
     if (app%surface_current%photoelectron_source_scale <= 0.0_dp) then
@@ -196,6 +210,14 @@ contains
     integer(i32) :: status
     logical :: success
 
+    if (resolved_fixed_closure(app, cell) == 'field_line') then
+      call evaluate_field_line_boundary_closure(app, cell, result, success, message)
+      if (.not. success) then
+        write (error_unit, '(a)') trim(message)
+        error stop 'field_line surface-current root solve failed.'
+      end if
+      return
+    end if
     call surface_photoelectron_source(app, source_density_m3, source_temperature_ev)
     reservoir = fixed_outer_reservoir(app, cell, maxwellian_emission(source_density_m3, source_temperature_ev), &
                                       include_surface_secondaries=.true.)
@@ -359,6 +381,11 @@ contains
     integer(i32) :: status
     character(len=512) :: root_message
 
+    if (trim(app%surface_current%fixed_reservoir_closure) == 'field_line') then
+      call solve_field_line_outflow_closure(app, outer_flux_m2_s, outer_mean_energy_ev, outer_spectrum_m2_s, cell, &
+                                            result, success, message)
+      return
+    end if
     call outer_emission(app, outer_flux_m2_s, outer_mean_energy_ev, source, success, message, outer_spectrum_m2_s)
     if (.not. success) return
     call start_fixed_outer(app, cell, source, branch, outer, status, root_message)
@@ -391,6 +418,11 @@ contains
     integer(i32) :: status
     character(len=512) :: root_message
 
+    if (trim(app%surface_current%fixed_reservoir_closure) == 'field_line') then
+      call solve_field_line_outflow_closure(app, outer_flux_m2_s, outer_mean_energy_ev, outer_spectrum_m2_s, cell, &
+                                            result, success, message)
+      return
+    end if
     call outer_emission(app, outer_flux_m2_s, outer_mean_energy_ev, source, success, message, outer_spectrum_m2_s)
     if (.not. success) return
     candidate = outer
@@ -784,6 +816,255 @@ contains
     end if
   end function fixed_plane
 
+  !> 斜め IMF 磁力線移流モデルの接点座標 (X_perp, side) を解決する。
+  !! field_line_x_r が未指定の固定太陽では、solar_elevation_deg と imf_cone_angle_deg と field_line_side から導出する。
+  subroutine resolve_field_line_contact(app, x_r, side, success, message)
+    type(app_config), intent(in) :: app
+    real(dp), intent(out) :: x_r
+    integer(i32), intent(out) :: side
+    logical, intent(out) :: success
+    character(len=*), intent(out) :: message
+    real(dp) :: theta_rad, alpha_rad
+
+    success = .false.
+    message = ''
+    side = app%surface_current%field_line_side
+    if (side /= -1_i32 .and. side /= 1_i32) then
+      message = 'field_line_side must be -1 or 1.'
+      return
+    end if
+    if (app%surface_current%has_field_line_x_r) then
+      x_r = app%surface_current%field_line_x_r
+    else if (app%surface_current%photoelectron_source_scale <= 0.0_dp) then
+      message = 'field_line closure with source_scale=0 requires field_line_x_r.'
+      return
+    else
+      theta_rad = app%surface_current%imf_cone_angle_deg*pi/180.0_dp
+      alpha_rad = app%surface_current%solar_elevation_deg*pi/180.0_dp
+      if (side == -1_i32) then
+        x_r = cos(theta_rad + alpha_rad)
+      else
+        x_r = -cos(theta_rad - alpha_rad)
+      end if
+    end if
+    if (.not. ieee_is_finite(x_r) .or. abs(x_r) >= 1.0_dp) then
+      message = 'Resolved field_line_x_r must be finite and strictly within (-1, 1).'
+      return
+    end if
+    success = .true.
+  end subroutine resolve_field_line_contact
+
+  !> 斜め IMF 磁力線移流モデル（sheath-model の evaluate_field_line_boundary）から closure と境界写像を作る。
+  !! field_line_gyro_escape が真かつ磁気傾角 psi > 0 のときは、maxwellian_gyro_escape で得た脱出率比で光電子源を
+  !! 減衰して自己無撞着に再解法し、ジャイロ帰還分を表面帰還 target へ組み込む（正味電流は 0 のまま）。
+  subroutine evaluate_field_line_boundary_closure(app, cell, result, success, message, emission_scale, &
+                                                  photo_temperature_override_ev)
+    type(app_config), intent(in) :: app
+    type(irradiation_cell_contract_type), intent(in) :: cell
+    type(surface_current_model_result_type), intent(inout) :: result
+    logical, intent(out) :: success
+    character(len=*), intent(out) :: message
+    real(dp), intent(in), optional :: emission_scale, photo_temperature_override_ev
+    type(field_line_input) :: fl_input, fl_input_gyro
+    type(field_line_boundary_conditions) :: boundary, boundary_gyro
+    integer(i32) :: electron_idx, ion_idx, photo_idx, side, status
+    real(dp) :: x_r, zenith_density, unscaled_zenith_flux, surface_local_flux, gyro_ratio, sin_alpha
+    character(len=5) :: requested_branch
+    character(len=512) :: root_message
+    logical :: photoelectron_active
+
+    success = .false.
+    message = ''
+    call resolve_field_line_contact(app, x_r, side, success, message)
+    if (.not. success) return
+    success = .false.
+
+    electron_idx = species_index(app, app%surface_current%electron_species)
+    ion_idx = species_index(app, app%surface_current%ion_species)
+    photoelectron_active = app%surface_current%photoelectron_source_scale > 0.0_dp
+    associate (electron => app%particle_species(electron_idx), ion => app%particle_species(ion_idx))
+      fl_input%radius_m = app%surface_current%field_line_radius_m
+      fl_input%density_m3 = ion%number_density_m3
+      fl_input%electron_temperature_ev = electron%temperature_k*k_boltzmann/qe
+      fl_input%speed_mps = norm2(ion%drift_velocity)
+      fl_input%ion_mass_kg = ion%m_particle
+      fl_input%electron_mass_kg = electron%m_particle
+    end associate
+    if (photoelectron_active) then
+      photo_idx = species_index(app, app%surface_current%photoelectron_species)
+      fl_input%photo_temperature_ev = app%particle_species(photo_idx)%temperature_k*k_boltzmann/qe
+      zenith_density = app%surface_current%photoelectron_source_scale*app%surface_current%photoelectron_ref_density_m3
+      unscaled_zenith_flux = maxwellian_outward_flux(app, zenith_density, fl_input%photo_temperature_ev)
+      fl_input%zenith_photo_flux_m2_s = unscaled_zenith_flux
+      if (present(emission_scale)) fl_input%zenith_photo_flux_m2_s = unscaled_zenith_flux*max(0.0_dp, emission_scale)
+      if (present(photo_temperature_override_ev)) then
+        if (ieee_is_finite(photo_temperature_override_ev) .and. photo_temperature_override_ev > 0.0_dp) then
+          fl_input%photo_temperature_ev = photo_temperature_override_ev
+        end if
+      end if
+    else
+      unscaled_zenith_flux = 0.0_dp
+      fl_input%zenith_photo_flux_m2_s = 0.0_dp
+      fl_input%photo_temperature_ev = 2.2_dp
+    end if
+
+    call evaluate_field_line_boundary( &
+      fl_input, x_r, boundary, status, root_message, &
+      transition=trim(app%surface_current%field_line_transition), &
+      cone_angle_deg=app%surface_current%imf_cone_angle_deg, &
+      side=side, &
+      with_gyro=app%surface_current%field_line_gyro_escape &
+      )
+    if (status /= SHEATH_OK) then
+      message = 'evaluate_field_line_boundary failed: '//trim(root_message)
+      return
+    end if
+
+    sin_alpha = max(0.0_dp, sin(boundary%solar_elevation_deg*pi/180.0_dp))
+    surface_local_flux = 0.0_dp
+    if (photoelectron_active) surface_local_flux = unscaled_zenith_flux*sin_alpha
+
+    if (app%surface_current%field_line_gyro_escape .and. boundary%gyro_escape_resolved .and. &
+        fl_input%zenith_photo_flux_m2_s > 0.0_dp .and. boundary%geometric_escape_fraction > 0.0_dp .and. &
+        boundary%magnetic_tilt_rad > 0.0_dp) then
+      gyro_ratio = boundary%gyro_escape_fraction/boundary%geometric_escape_fraction
+      if (abs(gyro_ratio - 1.0_dp) > 1.0e-12_dp) then
+        fl_input_gyro = fl_input
+        fl_input_gyro%zenith_photo_flux_m2_s = fl_input%zenith_photo_flux_m2_s*max(0.0_dp, gyro_ratio)
+        call evaluate_field_line_boundary( &
+          fl_input_gyro, x_r, boundary_gyro, status, root_message, &
+          transition=trim(app%surface_current%field_line_transition), &
+          cone_angle_deg=app%surface_current%imf_cone_angle_deg, &
+          side=side, &
+          with_gyro=.false. &
+          )
+        if (status /= SHEATH_OK) then
+          message = 'evaluate_field_line_boundary (gyro_escape re-solve) failed: '//trim(root_message)
+          return
+        end if
+        boundary_gyro%gyro_escape_resolved = .true.
+        boundary_gyro%gyro_escape_fraction = boundary%gyro_escape_fraction
+        boundary_gyro%geometric_escape_fraction = boundary%geometric_escape_fraction
+        boundary = boundary_gyro
+      end if
+    end if
+
+    requested_branch = fixed_branch_name(app%surface_current%fixed_reservoir_branch)
+    if (requested_branch /= 'auto' .and. trim(boundary%branch) /= trim(requested_branch)) then
+      message = 'field_line boundary resolved branch "'//trim(boundary%branch)//'" instead of requested "'// &
+                trim(requested_branch)//'".'
+      return
+    end if
+
+    if (.not. allocated(result%species)) call allocate_closure_channels(app, result)
+    result%model = 'fixed_reservoir'
+    call finish_outer_closure(app, field_line_plane(app, boundary, surface_local_flux), result, success, message, cell)
+    if (.not. success) return
+    if (photoelectron_active) then
+      result%outer_photoelectron_flux_m2_s = boundary%source_flux_m2_s
+      result%outer_photoelectron_mean_energy_ev = fl_input%photo_temperature_ev
+    else
+      result%outer_photoelectron_flux_m2_s = 0.0_dp
+      result%outer_photoelectron_mean_energy_ev = 0.0_dp
+    end if
+  end subroutine evaluate_field_line_boundary_closure
+
+  !> 観測した H 外向き流出（または暗面のゼロ流出）で磁力線移流モデルの境界条件を更新する。
+  !! 昼側では観測した透過率で zenith_photo_flux_m2_s をスケーリングして再解法し、夜側・暗面ではそのまま Type C を保つ。
+  subroutine solve_field_line_outflow_closure( &
+    app, outer_flux_m2_s, outer_mean_energy_ev, outer_spectrum_m2_s, cell, result, success, message &
+    )
+    type(app_config), intent(in) :: app
+    real(dp), intent(in) :: outer_flux_m2_s, outer_mean_energy_ev
+    real(dp), intent(in) :: outer_spectrum_m2_s(outflow_spectrum_bins)
+    type(irradiation_cell_contract_type), intent(in) :: cell
+    type(surface_current_model_result_type), intent(out) :: result
+    logical, intent(out) :: success
+    character(len=*), intent(out) :: message
+    integer(i32) :: photo_idx, side
+    real(dp) :: x_r, cone_rad, s, sin_alpha, photo_temp_ev, zenith_density, local_emission, scale
+
+    success = .false.
+    message = ''
+    call resolve_field_line_contact(app, x_r, side, success, message)
+    if (.not. success) return
+    success = .false.
+    scale = 0.0_dp
+    if (app%surface_current%photoelectron_source_scale > 0.0_dp) then
+      cone_rad = app%surface_current%imf_cone_angle_deg*pi/180.0_dp
+      s = sqrt((1.0_dp - x_r)*(1.0_dp + x_r))
+      sin_alpha = max(0.0_dp, -(x_r*sin(cone_rad) + real(side, dp)*s*cos(cone_rad)))
+      photo_idx = species_index(app, app%surface_current%photoelectron_species)
+      photo_temp_ev = app%particle_species(photo_idx)%temperature_k*k_boltzmann/qe
+      zenith_density = app%surface_current%photoelectron_source_scale*app%surface_current%photoelectron_ref_density_m3
+      local_emission = maxwellian_outward_flux(app, zenith_density, photo_temp_ev)*sin_alpha
+      if (local_emission > 0.0_dp .and. ieee_is_finite(outer_flux_m2_s) .and. outer_flux_m2_s >= 0.0_dp) then
+        scale = min(1.0_dp, outer_flux_m2_s/local_emission)
+      end if
+    end if
+    call evaluate_field_line_boundary_closure(app, cell, result, success, message, emission_scale=scale, &
+                                              photo_temperature_override_ev=outer_mean_energy_ev)
+    if (.not. success) return
+    result%outer_photoelectron_flux_m2_s = outer_flux_m2_s
+    result%outer_photoelectron_mean_energy_ev = outer_mean_energy_ev
+    result%outer_photoelectron_spectrum_m2_s = outer_spectrum_m2_s
+  end subroutine solve_field_line_outflow_closure
+
+  !> sheath-model の field_line_boundary_conditions を BEACH のモデル非依存 outer_plane_type へ写す。
+  !! 流入電子は exterior_inflow（端のエネルギー表）、イオンは ion_streams(1) の流束・面法線速度・斜め接線速度を渡す。
+  function field_line_plane(app, boundary, surface_local_flux_m2_s) result(plane)
+    type(app_config), intent(in) :: app
+    type(field_line_boundary_conditions), intent(in) :: boundary
+    real(dp), intent(in) :: surface_local_flux_m2_s
+    type(outer_plane_type) :: plane
+    integer(i32) :: ion_idx
+    real(dp) :: ion_mass, v_n_sq, target_e_flux, e_scale
+
+    ion_idx = species_index(app, app%surface_current%ion_species)
+    ion_mass = app%particle_species(ion_idx)%m_particle
+
+    plane%kinetic_contract = 'field_line_boundary_v1'
+    plane%branch = boundary%branch
+    plane%has_valley = trim(boundary%branch) == 'A'
+    plane%plane_potential_v = boundary%phi_wall_v
+    plane%plane_field_v_m = boundary%plane_field_v_m
+    plane%electron_path_minimum_v = boundary%phi_min_v
+    plane%ion_path_maximum_v = max(boundary%ion_streams(1)%entry_potential_v, boundary%phi_wall_v)
+    plane%electron_reflection_potential_v = boundary%phi_min_v
+    plane%electron_reservoir_density_m3 = boundary%ion_streams(1)%density_m3
+    plane%ion_reservoir_density_m3 = boundary%ion_streams(1)%density_m3
+    plane%electron_inward_flux_m2_s = boundary%electron_inward_flux_total_m2_s
+    plane%ion_inward_flux_m2_s = boundary%ion_streams(1)%flux_m2_s
+
+    v_n_sq = boundary%ion_streams(1)%normal_speed_mps**2 + &
+             2.0_dp*qe*(boundary%ion_streams(1)%entry_potential_v - boundary%phi_wall_v)/ion_mass
+    plane%ion_plane_speed_m_s = sqrt(max(0.0_dp, v_n_sq))
+    plane%has_ion_tangential_velocity = .true.
+    ! BEACH 局所系（x=東、y=北、z=上）では x = -(e_z x n) なので接線速度は -tangential_speed_mps。
+    plane%ion_tangential_velocity_m_s = [-boundary%ion_streams(1)%tangential_speed_mps, 0.0_dp, 0.0_dp]
+
+    plane%has_surface_emission_flux = .true.
+    plane%surface_emission_flux_m2_s = surface_local_flux_m2_s
+    plane%emitted_removed_flux_m2_s = boundary%escaping_flux_m2_s
+    plane%emitted_return_flux_m2_s = max(0.0_dp, surface_local_flux_m2_s - boundary%escaping_flux_m2_s)
+
+    allocate (plane%replaced_return_energy_edges_ev(0), plane%replaced_return_flux_m2_s(0))
+    plane%exterior_inflow_energy_edges_ev = boundary%electron_inward_energy_edges_ev
+    plane%exterior_inflow_flux_m2_s = boundary%electron_inward_flux_m2_s
+    plane%exterior_inflow_use_target_count = .true.
+
+    ! 深夜側 Poisson ファン等の離散 bin 表は root 収束残差・bin 離散化で ~5e-8 の電流差を持ち得る。
+    ! 1e-5 以内の微小残差のみ電子流入表を一様に再規格化して表面電荷収支を厳密に閉じ、それ以上は fail-closed に委ねる。
+    target_e_flux = plane%ion_inward_flux_m2_s + plane%emitted_removed_flux_m2_s
+    if (target_e_flux > 0.0_dp .and. plane%electron_inward_flux_m2_s > 0.0_dp) then
+      if (abs(plane%electron_inward_flux_m2_s - target_e_flux) <= 1.0e-5_dp*target_e_flux) then
+        e_scale = target_e_flux/plane%electron_inward_flux_m2_s
+        plane%exterior_inflow_flux_m2_s = plane%exterior_inflow_flux_m2_s*e_scale
+        plane%electron_inward_flux_m2_s = target_e_flux
+      end if
+    end if
+  end function field_line_plane
+
   !> 外部根と放出源の換算に使う電子質量 [kg]。ambient electron と PE の質量は同一（preflight が確認する）。
   real(dp) function surface_electron_mass(app) result(mass_kg)
     type(app_config), intent(in) :: app
@@ -863,8 +1144,12 @@ contains
     result%upstream_negative_band_v = plane%upstream_negative_band_v
     result%upstream_field_deficit_v_m = plane%upstream_field_deficit_v_m
     result%ambient_electron_density_m3 = plane%electron_reservoir_density_m3
-    call surface_photoelectron_source(app, surface_density_m3, surface_temperature_ev)
-    emission_current_density = qe*maxwellian_outward_flux(app, surface_density_m3, surface_temperature_ev)
+    if (plane%has_surface_emission_flux) then
+      emission_current_density = qe*plane%surface_emission_flux_m2_s
+    else
+      call surface_photoelectron_source(app, surface_density_m3, surface_temperature_ev)
+      emission_current_density = qe*maxwellian_outward_flux(app, surface_density_m3, surface_temperature_ev)
+    end if
     replaced_flux = sum(plane%replaced_return_flux_m2_s)
     result%outer_replaced_return_flux_m2_s = replaced_flux
     result%electron_current_density_a_m2 = -qe*(plane%electron_inward_flux_m2_s + replaced_flux)
@@ -1052,7 +1337,13 @@ contains
       if (plane%ion_plane_speed_m_s > 0.0_dp) then
         result%species(ion_idx)%rarefaction_flux_m2_s = plane%ion_inward_flux_m2_s
         result%species(ion_idx)%rarefaction_speed_m_s = plane%ion_plane_speed_m_s
-        result%species(electron_idx)%rarefaction_flux_m2_s = plane%electron_inward_flux_m2_s
+        if (plane%has_ion_tangential_velocity) then
+          result%species(ion_idx)%has_inflow_tangential_velocity = .true.
+          result%species(ion_idx)%inflow_tangential_velocity_m_s = plane%ion_tangential_velocity_m_s
+        end if
+        if (size(plane%exterior_inflow_flux_m2_s) == 0) then
+          result%species(electron_idx)%rarefaction_flux_m2_s = plane%electron_inward_flux_m2_s
+        end if
       end if
       ! 放出電子（PE・SEE）も上流電子と同じ外部障壁を通る。Zhao モデルでは障壁は経路の極値電位と同じで、
       ! 固定入射モデルの B_out・B_nw では無衝突シース内で折り返す最も低い電位（帯）になる。
@@ -1081,6 +1372,7 @@ contains
         result%exterior_inflow_species = electron_idx
         result%exterior_inflow_energy_edges_ev = plane%exterior_inflow_energy_edges_ev
         result%exterior_inflow_flux_m2_s = plane%exterior_inflow_flux_m2_s
+        result%exterior_inflow_use_target_count = plane%exterior_inflow_use_target_count
       end if
       ! 外部障壁と流入写像は上流0 Vからの電位差なので、z-high面の平均電位を壁電位phi0へ固定する。
       ! 外部での横移動はセル幅よりはるかに大きいので、x/y周期セルでは戻り位置を面内一様にする。

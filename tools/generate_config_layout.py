@@ -93,8 +93,9 @@ def generate_schema(schema):
         'type': 'string', 'maxLength': 64}
     surface = schema['$defs']['surfaceCurrentModel']['properties']
     surface['fixed_reservoir_closure'] = {
-        'type': 'string', 'enum': ['crossflow', 'crossflow_linear', 'rarefaction', 'diurnal', 'presheath', 'finite_column'],
-        'description': 'sheath.closure="fixed_reservoir" only. rarefaction uses a sonic inlet. diurnal selects crossflow for illuminated supersonic normal wind and rarefaction otherwise. crossflow and crossflow_linear are the crossflow model '
+        'type': 'string',
+        'enum': ['crossflow', 'crossflow_linear', 'rarefaction', 'diurnal', 'field_line', 'presheath', 'finite_column'],
+        'description': 'sheath.closure="fixed_reservoir" only. rarefaction uses a sonic inlet. diurnal selects crossflow for illuminated supersonic normal wind and rarefaction otherwise. field_line evaluates sheath-model oblique IMF field-line advection boundary conditions (branches a, c; sunlit or dark, optional gyro escape). crossflow and crossflow_linear are the crossflow model '
                        'of sheath-model (closures steady and steady_linear of the steady connected model up to '
                        'sheath-model v0.6.0; BEACH does not accept those names): '
                        'the plane conditions come from the inner layer between the surface and the sheath edge, the '
@@ -109,9 +110,35 @@ def generate_schema(schema):
                        'closure finite_column.'}
     surface['fixed_reservoir_branch'] = {
         'type': 'string', 'enum': ['auto', 'a', 'b', 'c', 'b_out', 'b_nw'], 'default': 'auto',
-        'description': 'auto or one branch of the closure (rarefaction and diurnal: c; crossflow: a, b, c; crossflow_linear: a, c; presheath: a, b_out, '
+        'description': 'auto or one branch of the closure (rarefaction and diurnal: c; field_line: a, c; crossflow: a, b, c; crossflow_linear: a, c; presheath: a, b_out, '
                        'b_nw, c; finite_column: a, b, c). An explicit branch is the only one accepted, also on outflow '
                        'refresh.'}
+    surface['imf_cone_angle_deg'] = {
+        'type': 'number', 'minimum': 5.0, 'maximum': 90.0, 'default': 90.0,
+        'description': 'closure="field_line" only. IMF cone angle theta_B between B and the solar wind [deg] in [5, 90].'}
+    surface['field_line_x_r'] = {
+        'type': 'number', 'exclusiveMinimum': -1.0, 'exclusiveMaximum': 1.0,
+        'description': 'closure="field_line" only. Normalized perpendicular advection coordinate X_perp in (-1, 1). '
+                       'If omitted with fixed sun and active photoelectrons, derived from solar_elevation_deg, '
+                       'imf_cone_angle_deg and field_line_side. Required when source_scale=0 with fixed sun.'}
+    surface['field_line_side'] = {
+        'type': 'integer', 'enum': [-1, 1], 'default': -1,
+        'description': 'closure="field_line" only. Half-line side (-1 or +1) in the (U, B) plane. For Parker '
+                       'theta_B=45 deg, side=-1 with X_perp=0 is 09:00 LT sunlit (B parallel to normal) and '
+                       'side=+1 with X_perp=0 is 21:00 LT night (B parallel to normal).'}
+    surface['field_line_radius_m'] = {
+        'type': 'number', 'exclusiveMinimum': 0.0, 'default': 1737400.0,
+        'description': 'closure="field_line" only. Body radius R [m] used for the field-line rarefaction fan '
+                       '(default 1737.4e3 m, lunar radius).'}
+    surface['field_line_transition'] = {
+        'type': 'string', 'enum': ['poisson', 'curvature'], 'default': 'poisson',
+        'description': 'closure="field_line" only. Outer-to-inner sheath transition model: "poisson" (stretched '
+                       'finite-Debye Poisson background, supports deep night) or "curvature" (sonic curvature field).'}
+    surface['field_line_gyro_escape'] = {
+        'type': 'boolean', 'default': False,
+        'description': 'closure="field_line" only. When true, attenuate the escaping photoelectron source by '
+                       'sheath-model maxwellian_gyro_escape when magnetic tilt psi > 0 and re-solve the sheath '
+                       'self-consistently, crediting gyro-returned photoelectrons to surface return.'}
     surface['outflow_refresh_batches']['description'] = (
         'Outer sheath closures only. Re-solve the outer zero-current root every N accepted batches from the '
         'electron outflow observed at the z-high matching plane. 0 keeps the initial root.')
@@ -139,7 +166,7 @@ def generate_schema(schema):
             'latitude_deg': {'type': 'number', 'minimum': -90, 'maximum': 90, 'default': 0.0},
             'declination_deg': {'type': 'number', 'minimum': -90, 'maximum': 90, 'default': 0.0},
             'min_elevation_deg': {'type': 'number', 'minimum': -90, 'exclusiveMaximum': 90, 'default': 1.0,
-                                  'description': 'A nonpositive minimum requires the diurnal or rarefaction fixed reservoir.'},
+                                  'description': 'A nonpositive minimum requires the diurnal, rarefaction or field_line fixed reservoir.'},
             'photo_species': {**species_names, 'description': 'photo_raycast species (inject_face z_high) whose ray follows the sun.'},
             'wind_species': {**species_names, 'description': 'Species whose drift direction follows the sun at the configured speed.'},
             'couple_sheath': {'type': 'boolean', 'default': True,

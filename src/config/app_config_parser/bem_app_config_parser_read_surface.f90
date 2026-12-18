@@ -32,6 +32,37 @@ contains
         table, keys(ikey), cfg%surface_current%fixed_reservoir_branch, 'sheath.fixed_reservoir.branch' &
         )
       cfg%surface_current%fixed_reservoir_branch = lower_ascii(trim(cfg%surface_current%fixed_reservoir_branch))
+    case ('imf_cone_angle_deg')
+      call get_toml_real( &
+        table, keys(ikey), cfg%surface_current%imf_cone_angle_deg, 'sheath.fixed_reservoir.imf_cone_angle_deg' &
+        )
+      cfg%surface_current%has_imf_cone_angle_deg = .true.
+    case ('field_line_x_r')
+      call get_toml_real( &
+        table, keys(ikey), cfg%surface_current%field_line_x_r, 'sheath.fixed_reservoir.field_line_x_r' &
+        )
+      cfg%surface_current%has_field_line_x_r = .true.
+    case ('field_line_side')
+      call get_toml_int( &
+        table, keys(ikey), cfg%surface_current%field_line_side, 'sheath.fixed_reservoir.field_line_side' &
+        )
+      cfg%surface_current%has_field_line_side = .true.
+    case ('field_line_radius_m')
+      call get_toml_real( &
+        table, keys(ikey), cfg%surface_current%field_line_radius_m, 'sheath.fixed_reservoir.field_line_radius_m' &
+        )
+      cfg%surface_current%has_field_line_radius_m = .true.
+    case ('field_line_transition')
+      call get_toml_string( &
+        table, keys(ikey), cfg%surface_current%field_line_transition, 'sheath.fixed_reservoir.field_line_transition' &
+        )
+      cfg%surface_current%field_line_transition = lower_ascii(trim(cfg%surface_current%field_line_transition))
+      cfg%surface_current%has_field_line_transition = .true.
+    case ('field_line_gyro_escape')
+      call get_toml_logical( &
+        table, keys(ikey), cfg%surface_current%field_line_gyro_escape, 'sheath.fixed_reservoir.field_line_gyro_escape' &
+        )
+      cfg%surface_current%has_field_line_gyro_escape = .true.
     case ('electron_species')
       call get_toml_string( &
         table, keys(ikey), cfg%surface_current%electron_species, 'sheath.species.electron' &

@@ -40,9 +40,12 @@ module bem_surface_closure_contract
     real(dp) :: outflow_barrier_potential_v = 0.0_dp
     !> 流入写像の0 V貯留部にあるMaxwellianの密度 [m^-3]。0以下ならspecies設定の密度を使う。
     real(dp) :: inflow_reservoir_density_m3 = 0.0_dp
-    ! 希薄波の面流束。正なら、法線は熱流束分布（速さ 0 を指定）または単色ビーム。
+    ! 希薄波・磁力線移流モデルの面流束。正なら、法線は熱流束分布（速さ 0 を指定）または単色ビーム。
     real(dp) :: rarefaction_flux_m2_s = 0.0_dp
     real(dp) :: rarefaction_speed_m_s = 0.0_dp
+    !> 磁力線移流モデルでイオン流束の接線ドリフト速度 [m/s] を上書きする。
+    logical :: has_inflow_tangential_velocity = .false.
+    real(dp) :: inflow_tangential_velocity_m_s(3) = 0.0_dp
   end type species_closure_channel_type
 
   type, public :: surface_closure_contract_type
@@ -69,6 +72,8 @@ module bem_surface_closure_contract
     integer(i32) :: exterior_inflow_species = 0_i32
     real(dp), allocatable :: exterior_inflow_energy_edges_ev(:)
     real(dp), allocatable :: exterior_inflow_flux_m2_s(:)
+    !> 磁力線移流モデルなどで流束が大きく減衰する条件では、target_macro_particles_per_batch から重みを再計算する。
+    logical :: exterior_inflow_use_target_count = .false.
   end type surface_closure_contract_type
 
 contains

@@ -248,6 +248,61 @@ def test_schema_checks_crossflow_closure_keys():
     assert schema_errors(no_photo, schema)
 
 
+def test_schema_checks_field_line_closure_keys():
+    schema, _ = load_schema()
+    base = _example('fixed_reservoir_crossflow.toml')
+    fl = copy.deepcopy(base)
+    fl['sheath']['fixed_reservoir'] = {
+        'closure': 'field_line',
+        'branch': 'auto',
+        'imf_cone_angle_deg': 45.0,
+        'field_line_x_r': -0.5,
+        'field_line_side': -1,
+        'field_line_radius_m': 1737.4e3,
+        'field_line_transition': 'poisson',
+        'field_line_gyro_escape': True,
+    }
+    assert schema_errors(fl, schema) == []
+
+    # Night-side field_line without photoelectrons is valid.
+    night = copy.deepcopy(fl)
+    night['sheath']['fixed_reservoir']['field_line_x_r'] = 0.0
+    night['sheath']['fixed_reservoir']['field_line_side'] = 1
+    night['sheath']['photoelectrons'] = {'source_scale': 0.0}
+    del night['sheath']['species']['photoelectron']
+    assert schema_errors(night, schema) == []
+
+    # Branch enum: auto, a, c allowed; b and b_out rejected.
+    for branch, valid in (('auto', True), ('a', True), ('c', True), ('b', False), ('b_out', False)):
+        variant = copy.deepcopy(fl)
+        variant['sheath']['fixed_reservoir']['branch'] = branch
+        assert (schema_errors(variant, schema) == []) is valid, (branch, valid)
+
+    # height_m is forbidden for field_line.
+    with_height = copy.deepcopy(fl)
+    with_height['sheath']['fixed_reservoir']['height_m'] = 50.0
+    assert schema_errors(with_height, schema)
+
+    # Invalid parameter ranges are rejected.
+    for key, bad_value in (
+        ('imf_cone_angle_deg', 4.0),
+        ('imf_cone_angle_deg', 95.0),
+        ('field_line_x_r', 1.0),
+        ('field_line_x_r', -1.0),
+        ('field_line_side', 0),
+        ('field_line_radius_m', 0.0),
+        ('field_line_transition', 'frozen'),
+    ):
+        bad = copy.deepcopy(fl)
+        bad['sheath']['fixed_reservoir'][key] = bad_value
+        assert schema_errors(bad, schema), (key, bad_value)
+
+    # Field-line-only keys are rejected on other closures.
+    wrong_closure = copy.deepcopy(base)
+    wrong_closure['sheath']['fixed_reservoir']['imf_cone_angle_deg'] = 45.0
+    assert schema_errors(wrong_closure, schema)
+
+
 def test_schema_requires_kind_and_describes_all_part_key_types():
     schema, _ = load_schema()
     config = _example('beach.toml')

@@ -17,6 +17,7 @@ module bem_sun_schedule
   public :: sun_hour_angle_deg
   public :: sun_unit_vector
   public :: sun_elevation_deg, night_capable
+  public :: field_line_contact_from_hour_angle
   public :: sun_min_elevation_deg
   public :: apply_sun_schedule
   public :: require_sun_above_minimum
@@ -111,14 +112,39 @@ contains
       speed = norm2(app%particle_species(idx)%drift_velocity)
       app%particle_species(idx)%drift_velocity = -speed*s
     end do
-    if (app%sun%couple_sheath) app%surface_current%solar_elevation_deg = sun_elevation_deg(app%sun, time_s)
+    if (app%sun%couple_sheath) then
+      app%surface_current%solar_elevation_deg = sun_elevation_deg(app%sun, time_s)
+      if (app%surface_current%model == 'fixed_reservoir' .and. &
+          app%surface_current%fixed_reservoir_closure == 'field_line') then
+        call field_line_contact_from_hour_angle(sun_hour_angle_deg(app%sun, time_s), &
+                                                app%surface_current%imf_cone_angle_deg, &
+                                                app%surface_current%field_line_x_r, &
+                                                app%surface_current%field_line_side)
+        app%surface_current%has_field_line_x_r = .true.
+      end if
+    end if
   end subroutine apply_sun_schedule
+
+  !> (U, B) 面の赤道時角 h [deg]（正午 0、朝 < 0、夕 > 0）と IMF 円錐角 theta_B [deg] から、
+  !! 磁力線移流モデルの接点座標 X_perp = -sin(h + theta_B) と半磁力線側 side = sgn(-cos(h + theta_B)) を返す。
+  pure subroutine field_line_contact_from_hour_angle(hour_angle_deg, cone_angle_deg, x_r, side)
+    real(dp), intent(in) :: hour_angle_deg, cone_angle_deg
+    real(dp), intent(out) :: x_r
+    integer(i32), intent(out) :: side
+    real(dp) :: angle, y_para
+
+    angle = (hour_angle_deg + cone_angle_deg)*deg2rad
+    x_r = -sin(angle)
+    y_para = -cos(angle)
+    side = merge(1_i32, -1_i32, y_para >= 0.0_dp)
+  end subroutine field_line_contact_from_hour_angle
 
   pure logical function night_capable(app)
     type(app_config), intent(in) :: app
     night_capable = app%surface_current%model == 'fixed_reservoir' .and. &
                     (app%surface_current%fixed_reservoir_closure == 'diurnal' .or. &
-                     app%surface_current%fixed_reservoir_closure == 'rarefaction')
+                     app%surface_current%fixed_reservoir_closure == 'rarefaction' .or. &
+                     app%surface_current%fixed_reservoir_closure == 'field_line')
   end function night_capable
 
   !> この process が進める [t0, t1] で太陽高度が min_elevation_deg を下回るなら停止する。

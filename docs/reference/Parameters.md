@@ -903,14 +903,14 @@ periodic2では`[domain]`、`periodic_axes=["x","y"]`、`fields.boundary="period
 | 項目 | 必要条件 |
 |---|---|
 | role species | enabled、相互に異なる。電子・イオン・PE は `charging.closure="fixed_current"`、SEE は `charging.closure` を省略 |
-| ambient electron / ion | z-high reservoir から流入。electron の `distribution.drift_velocity_m_s` の z 成分は 0 以下、ion は負。`rarefaction`・`diurnal` では両種とも符号は自由。electron にもイオンと同じ drift を与え、`sheath.zhao.upstream_field_floor_v_m=2.0e-3` とする（drift 0 なら不要。[理由](../models/ZhaoUpstreamBand.md)）。手動 `target_*_current_a` は指定不可 |
+| ambient electron / ion | z-high reservoir から流入。electron の `distribution.drift_velocity_m_s` の z 成分は 0 以下、ion は負。`rarefaction`・`diurnal`・`field_line` では両種とも符号は自由。electron にもイオンと同じ drift を与え、`sheath.zhao.upstream_field_floor_v_m=2.0e-3` とする（drift 0 なら不要。[理由](../models/ZhaoUpstreamBand.md)）。手動 `target_*_current_a` は指定不可 |
 | PE なし | `sheath.photoelectrons.source_scale=0.0`、PE 固有キーは省略、`sheath.zhao.branch="auto"` または `"c"` |
 | PE あり | 負電荷の `photo_raycast`、`source.inject_face="z_high"`、`source.deposit_opposite_charge_on_emit=true`、有効な z-high 境界は `open`。`source.emit_current_density_a_m2`（レイ垂直面基準）× ray 仰角の sin が外部源 $e\,s_{UV}\,n_{pe,ref}\sin\alpha\,v_{th}/(2\sqrt\pi)$ から 5% 以上、または ray の仰角が $\alpha$ から 1 度以上ずれると起動時に警告（停止しない） |
-| species 物性 | 単価電荷、ambient electron と PE の質量は同一、$T_e>0$、$T_{pe}>0$、$T_i\ge0$ かつ `rarefaction`・`diurnal` を除きイオンの入口が超音速 $m_i u_z^2/e >$ `sheath.zhao.ion_pressure_factor` $\cdot T_i$ |
+| species 物性 | 単価電荷、ambient electron と PE の質量は同一、$T_e>0$、$T_{pe}>0$、$T_i\ge0$ かつ `rarefaction`・`diurnal`・`field_line` を除きイオンの入口が超音速 $m_i u_z^2/e >$ `sheath.zhao.ion_pressure_factor` $\cdot T_i$（`field_line` は垂直風速 $U\sin\theta_B > \sqrt{e T_e / m_i}$ を要求） |
 | 外部場 | `fields.external.magnetic_t=[0,0,0]`、`particles.reservoir.inflow_model="infinity_barrier"` は使用不可 |
-| `fixed_reservoir` | `rarefaction`・`diurnal` は PE なし（`source_scale=0.0`）も可。ほかは PE が必須。`sheath.zhao` は書かない。`presheath`・`rarefaction` では電子とイオンの数密度が相対 $10^{-10}$ 以内で等しい。`finite_column` の電子密度は任意で、そのまま遠方の電子分布に使う。`crossflow`・`crossflow_linear`・`diurnal` では電子とイオンの数密度と、z-high へ向かう法線 drift（数密度との積）が相対 $10^{-12}$ 以内で等しい。`particles.sun.model="diurnal"` では電子とイオンの両方を `wind_species` に入れ（`crossflow`・`crossflow_linear` は両方省略も可）、速さ $\lvert\mathbf{v}\rvert$ で比べる |
+| `fixed_reservoir` | `rarefaction`・`diurnal`・`field_line` は PE なし（`source_scale=0.0`）も可。ほかは PE が必須。`sheath.zhao` は書かない。`presheath`・`rarefaction` では電子とイオンの数密度が相対 $10^{-10}$ 以内で等しい。`finite_column` の電子密度は任意で、そのまま遠方の電子分布に使う。`crossflow`・`crossflow_linear`・`diurnal` では電子とイオンの数密度と、z-high へ向かう法線 drift（数密度との積）が相対 $10^{-12}$ 以内で等しい。`field_line` では電子とイオンの数密度および風の速さ $\lvert\mathbf{v}\rvert$ が相対 $10^{-12}$ 以内で等しく、$U\sin\theta_B > \sqrt{e T_e/m_i}$ が必要。`particles.sun.model="diurnal"` では電子とイオンの両方を `wind_species` に入れ（`crossflow`・`crossflow_linear` は両方省略も可）、速さ $\lvert\mathbf{v}\rvert$ で比べる |
 | 場 | `fields.boundary="periodic2"`、x/y 周期、明示的な split `[fields.periodic]`（`fields.periodic.backend` が `cached_kneq0` または `panel_spectral_reference`）。上端面の平均電位を壁電位 $\phi_0$ に固定するため |
-| 外部根の更新 | `outflow_refresh_batches>0` では PE、SEE、反射電子（既定）のいずれかが外部源になる。`include_reflected_electrons=false` なら `rarefaction`・`diurnal` を除き PE または SEE が必要 |
+| 外部根の更新 | `outflow_refresh_batches>0` では PE、SEE、反射電子（既定）のいずれかが外部源になる。`include_reflected_electrons=false` なら `rarefaction`・`diurnal`・`field_line` を除き PE または SEE が必要 |
 
 PEなしType Cは$J_e+J_i=0$を満たすelectron/ion吸収targetとz-high kinetic barrier mapだけを生成し、
 PE emission / return / escape targetは生成しません。SEE があれば PE なしでも更新でき、初期根だけは源 0 の Type C です。
@@ -940,9 +940,15 @@ split `[fields.periodic]` では z-high 面の水平平均電位を外部シー�
 
 | キー | 型 | 既定値 | 説明・条件 |
 |---|---|---:|---|
-| `closure` | string | 必須 | `diurnal`（日照と法線風速で横流れと希薄波を選択）/ `rarefaction`（希薄波の音速入口）/ `crossflow`（横流れモデル。端に入る電子を未擾乱の風までたどる）/ `crossflow_linear`（横流れモデルで、外側の応答を線形化）/ `presheath`（電子置換のある準中性の外側領域）/ `finite_column`（上端 0 V の有限箱）。既定値はなく、省略すると設定エラー |
+| `closure` | string | 必須 | `diurnal`（日照と法線風速で横流れと希薄波を選択）/ `rarefaction`（希薄波の音速入口）/ `field_line`（斜め IMF の磁力線移流境界モデル。昼側・夜側・任意円錐角に対応）/ `crossflow`（横流れモデル。端に入る電子を未擾乱の風までたどる）/ `crossflow_linear`（横流れモデルで、外側の応答を線形化）/ `presheath`（電子置換のある準中性の外側領域）/ `finite_column`（上端 0 V の有限箱）。既定値はなく、省略すると設定エラー |
 | `height_m` | float | 未指定 | 0 V の上端の matching plane からの高さ [m]。`finite_column` では必須で有限かつ `>0`、ほかの閉じ方では指定不可 |
-| `branch` | string | `"auto"` | `auto` または閉じ方の枝。`diurnal`・`rarefaction` の明示指定は `c`（`auto` なら希薄波でも初期放出・観測流出スペクトルの両方で谷のある `a` を扱える）、`crossflow` は `a` / `b` / `c`、`crossflow_linear` は `a` / `c`、`presheath` は `a` / `b_out` / `b_nw` / `c`、`finite_column` は `a` / `b` / `c`（大文字小文字は区別しない）。明示した枝は初期根と外部根の更新でそれだけを受け取る |
+| `branch` | string | `"auto"` | `auto` または閉じ方の枝。`diurnal`・`rarefaction` の明示指定は `c`（`auto` なら希薄波でも初期放出・観測流出スペクトルの両方で谷のある `a` を扱える）、`field_line` は `a` / `c`、`crossflow` は `a` / `b` / `c`、`crossflow_linear` は `a` / `c`、`presheath` は `a` / `b_out` / `b_nw` / `c`、`finite_column` は `a` / `b` / `c`（大文字小文字は区別しない）。明示した枝は初期根と外部根の更新でそれだけを受け取る |
+| `imf_cone_angle_deg` | float | `90.0` | `closure="field_line"` 専用。太陽風速度 $\mathbf{U}$ と IMF $\mathbf{B}$ のなす円錐角 $\theta_B$ [deg]。`5.0 <= theta_B <= 90.0` |
+| `field_line_x_r` | float | 未指定 | `closure="field_line"` 専用。垂直移流座標 $X_\perp \in (-1, 1)$。固定太陽かつ PE 有効で省略時は `solar_elevation_deg`・`imf_cone_angle_deg`・`field_line_side` から導出。固定太陽かつ `source_scale=0` では必須。`particles.sun.model="diurnal"` では時角 $h$ から $X_\perp = -\sin(h + \theta_B)$、$\mathrm{side}=\mathrm{sgn}(-\cos(h+\theta_B))$ を自動更新 |
+| `field_line_side` | int | `-1` | `closure="field_line"` 専用。$(\mathbf{U},\mathbf{B})$ 面の半磁力線側（`-1` または `1`）。Parker 角 $\theta_B=45^\circ$ では `side=-1, X_perp=0` が 09:00 LT 昼側（$\mathbf{B}\parallel\mathbf{n}$）、`side=1, X_perp=0` が 21:00 LT 夜側（$\mathbf{B}\parallel\mathbf{n}$） |
+| `field_line_radius_m` | float | `1737400.0` | `closure="field_line"` 専用。天体半径 $R$ [m]（既定は月半径 `1737.4e3` m）。`>0` |
+| `field_line_transition` | string | `"poisson"` | `closure="field_line"` 専用。外側希薄波と内層の接続法。`"poisson"`（有限デバイ長 Poisson 背景。深夜にも対応）または `"curvature"`（曲率音速場） |
+| `field_line_gyro_escape` | bool | `false` | `closure="field_line"` 専用。`true` のとき磁気傾角 $\psi>0$ で `sheath-model` の `maxwellian_gyro_escape` 脱出率により光電子脱出源を減衰して自己無撞着に再解法し、ジャイロ帰還分を表面帰還 target へ組み込む |
 
 #### `[sheath.species]`
 
