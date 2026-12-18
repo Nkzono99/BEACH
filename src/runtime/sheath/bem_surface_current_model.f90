@@ -1018,7 +1018,7 @@ contains
     real(dp), intent(in) :: surface_local_flux_m2_s
     type(outer_plane_type) :: plane
     integer(i32) :: ion_idx
-    real(dp) :: ion_mass, v_n_sq
+    real(dp) :: ion_mass, v_n_sq, target_e_flux, e_scale
 
     ion_idx = species_index(app, app%surface_current%ion_species)
     ion_mass = app%particle_species(ion_idx)%m_particle
@@ -1052,6 +1052,17 @@ contains
     plane%exterior_inflow_energy_edges_ev = boundary%electron_inward_energy_edges_ev
     plane%exterior_inflow_flux_m2_s = boundary%electron_inward_flux_m2_s
     plane%exterior_inflow_use_target_count = .true.
+
+    ! 深夜側 Poisson ファン等の離散 bin 表は root 収束残差・bin 離散化で ~5e-8 の電流差を持ち得る。
+    ! 1e-5 以内の微小残差のみ電子流入表を一様に再規格化して表面電荷収支を厳密に閉じ、それ以上は fail-closed に委ねる。
+    target_e_flux = plane%ion_inward_flux_m2_s + plane%emitted_removed_flux_m2_s
+    if (target_e_flux > 0.0_dp .and. plane%electron_inward_flux_m2_s > 0.0_dp) then
+      if (abs(plane%electron_inward_flux_m2_s - target_e_flux) <= 1.0e-5_dp*target_e_flux) then
+        e_scale = target_e_flux/plane%electron_inward_flux_m2_s
+        plane%exterior_inflow_flux_m2_s = plane%exterior_inflow_flux_m2_s*e_scale
+        plane%electron_inward_flux_m2_s = target_e_flux
+      end if
+    end if
   end function field_line_plane
 
   !> 外部根と放出源の換算に使う電子質量 [kg]。ambient electron と PE の質量は同一（preflight が確認する）。
