@@ -115,9 +115,17 @@ contains
       call validate_volume_seed_species(cfg%particle_species(species_idx), species_idx, has_boundary_inflow)
       if (has_boundary_inflow) call resolve_boundary_inflow_weight(cfg, species_idx)
     case ('photo_raycast')
+      if (cfg%particle_species(species_idx)%has_kappa) then
+        call stop_config_error(species_config_path(species_idx)// &
+                               '.distribution.kappa applies only to volume_seed boundary-inflow species.')
+      end if
       call resolve_photo_raycast_direction(cfg, species_idx)
     case ('secondary_emission')
       associate (spec => cfg%particle_species(species_idx))
+        if (spec%has_kappa) then
+          call stop_config_error(species_config_path(species_idx)// &
+                                 '.distribution.kappa applies only to volume_seed boundary-inflow species.')
+        end if
         if (auth%has_secondary_forbidden_source_option) then
           call stop_config_error('secondary_emission species must omit sampling, inflow, and emission source options.')
         end if
@@ -190,6 +198,19 @@ contains
     temperature_k = spec%temperature_k
     if (.not. ieee_is_finite(temperature_k) .or. temperature_k < 0.0_dp) then
       call stop_config_error(species_config_path(species_idx)//'.distribution must resolve to a finite temperature >= 0.')
+    end if
+    if (spec%has_kappa) then
+      if (.not. ieee_is_finite(spec%kappa) .or. spec%kappa <= 1.5_dp) then
+        call stop_config_error(species_config_path(species_idx)//'.distribution.kappa must be finite and > 1.5.')
+      end if
+      if (temperature_k <= 0.0_dp) then
+        call stop_config_error(species_config_path(species_idx)//'.distribution.kappa requires a positive temperature.')
+      end if
+      if (.not. has_boundary_inflow .or. spec%npcls_per_step > 0_i32) then
+        call stop_config_error(species_config_path(species_idx)// &
+                               '.distribution.kappa supports boundary reservoir inflow only '// &
+                               '(volume_macro_particles_per_batch must be 0).')
+      end if
     end if
     if (any(spec%pos_high < spec%pos_low)) then
       call stop_config_error(species_config_path(species_idx)//'.source.pos_high must be >= '// &

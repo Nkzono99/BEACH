@@ -611,12 +611,13 @@ x/y 周期面の越境は光線の bounce に数えるので、低い太陽で�
 | キー | 型 | 既定値 | 説明・条件 |
 |---|---|---:|---|
 | `drift_velocity_m_s` | float[3] | `[0,0,-8e5]` | ドリフト速度 [m/s] |
-| `temperature_k` | float | `2.0e4` | 温度 [K]。`>=0` |
-| `temperature_ev` | float | 未指定 | 温度 [eV]。`>=0`、`distribution.temperature_k` と排他 |
-| `number_density_cm3` | float | 未指定 | Maxwell 分布の上流密度 [cm^-3]。`>0`、`distribution.number_density_m3` と排他 |
-| `number_density_m3` | float | 未指定 | Maxwell 分布の上流密度 [m^-3]。`>0`、`distribution.number_density_cm3` と排他 |
+| `temperature_k` | float | `2.0e4` | 温度 [K]。`>=0`（`kappa` 指定時は運動温度 $T_\mathrm{kin}$） |
+| `temperature_ev` | float | 未指定 | 温度 [eV]。`>=0`、`distribution.temperature_k` と排他（`kappa` 指定時は運動温度 $T_\mathrm{kin}$） |
+| `kappa` | float | 未指定 | 3 次元 $\kappa$ 分布の指数。省略時は Maxwell 分布。指定時は `> 1.5` かつ正の温度が必要で、`volume_seed` の境界流入種のみ対応（コア温度は $T_\mathrm{kin}(1 - 3/(2\kappa))$）。外部シースでは `sheath.closure="fixed_reservoir"` の電子種のみ対応 |
+| `number_density_cm3` | float | 未指定 | 上流密度 [cm^-3]。`>0`、`distribution.number_density_m3` と排他 |
+| `number_density_m3` | float | 未指定 | 上流密度 [m^-3]。`>0`、`distribution.number_density_cm3` と排他 |
 
-境界流入では、密度 2 形式のちょうど一方と温度を指定します。流入速度は drift Maxwell 分布です。
+境界流入では、密度 2 形式のちょうど一方と温度を指定します。流入速度は既定で drift Maxwell 分布、`kappa` 指定時は 3 次元 $\kappa$ 分布です。
 分布の意味は[境界から粒子を流入させる](../guide/ReservoirInjection.md#2-分布を選ぶ)を参照してください。
 
 #### `[particles.species.source]`

@@ -82,10 +82,16 @@ contains
         end do
       end if
     end if
-    gamma_in = compute_inflow_flux_from_drifting_maxwellian( &
-               spec%number_density_m3, spec%temperature_k, spec%m_particle, &
-               reference_velocity, inward_normal &
-               )
+    if (spec%has_kappa) then
+      gamma_in = compute_inflow_flux_from_kappa( &
+                 spec%number_density_m3, spec%temperature_k, spec%m_particle, spec%kappa &
+                 )
+    else
+      gamma_in = compute_inflow_flux_from_drifting_maxwellian( &
+                 spec%number_density_m3, spec%temperature_k, spec%m_particle, &
+                 reference_velocity, inward_normal &
+                 )
+    end if
     physical_rate = physical_rate + gamma_in*area
   end do
   call resolve_flux_driven_weight(cfg, spec, physical_rate, species_idx)

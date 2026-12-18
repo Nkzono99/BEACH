@@ -380,6 +380,20 @@ contains
     end if
     electron_temperature = cfg%particle_species(electron_idx)%temperature_k
     ion_temperature = cfg%particle_species(ion_idx)%temperature_k
+    if (cfg%particle_species(ion_idx)%has_kappa) then
+      error stop 'sheath ion species does not support distribution.kappa.'
+    end if
+    if (cfg%particle_species(electron_idx)%has_kappa) then
+      if (.not. fixed_reservoir) then
+        error stop 'sheath.closure="zero_current" requires Maxwellian ambient electrons (omit distribution.kappa).'
+      end if
+      if ((cfg%surface_current%fixed_reservoir_closure == 'finite_column' .or. &
+           cfg%surface_current%fixed_reservoir_closure == 'presheath') .and. &
+          cfg%particle_species(electron_idx)%drift_velocity(3) /= 0.0_dp) then
+        error stop 'sheath.fixed_reservoir '//trim(cfg%surface_current%fixed_reservoir_closure)// &
+          ' with distribution.kappa requires zero normal electron drift.'
+      end if
+    end if
     if (electron_temperature <= 0.0_dp) then
       error stop 'sheath electron temperature must be positive.'
     end if

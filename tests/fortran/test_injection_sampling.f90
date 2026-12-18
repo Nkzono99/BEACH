@@ -3,12 +3,13 @@
 !! `sample_photo_ray_slot`、`photo_ray_macro_weight`）で検査する。
 program test_injection_sampling
   use bem_kinds, only: dp, i32, i64
-  use bem_constants, only: k_boltzmann
+  use bem_constants, only: k_boltzmann, qe, kelvin_per_ev, pi
   use bem_types, only: mesh_type, sim_config, bc_open, bc_reflect, bc_periodic
   use bem_mesh, only: init_mesh, prepare_periodic2_collision_mesh
   use bem_injection, only: &
     seed_rng, sample_uniform_positions, sample_shifted_maxwell_velocities, &
-    compute_inflow_flux_from_drifting_maxwellian, compute_face_area_from_bounds, &
+    compute_inflow_flux_from_drifting_maxwellian, compute_inflow_flux_from_kappa, &
+    compute_face_area_from_bounds, &
     compute_macro_particles_for_batch, sample_reservoir_face_particle_counter, sample_photo_ray_slot, &
     photo_ray_macro_weight, sample_tabulated_face_particle_counter
   use bem_status_codes, only: collision_query_ok, collision_query_image_limit
@@ -33,7 +34,7 @@ program test_injection_sampling
                          7.550262411946499e-17_dp, 7.474560254589328e-25_dp, 1.4605201169845548e-34_dp &
                          ]
 
-  call test_init(21)
+  call test_init(23)
 
   call seed_rng()
 
@@ -325,6 +326,15 @@ program test_injection_sampling
   call assert_close_dp(residual, 0.0d0, 1.0d-12, 'macro residual clamp mismatch')
   call test_end()
 
+  call test_begin('kappa_3d_deep_negative_wall_flux_energy_and_see_yield')
+  call check_kappa_deep_negative_wall(-100.0_dp)
+  call check_kappa_deep_negative_wall(-400.0_dp)
+  call test_end()
+
+  call test_begin('kappa_tabulated_conditional_tangential_energy')
+  call check_kappa_tabulated_tangential()
+  call test_end()
+
   call test_summary()
 
 contains
@@ -492,4 +502,134 @@ contains
     failure_sim%bc_high = [bc_periodic, bc_periodic, bc_open]
     call prepare_periodic2_collision_mesh(failure_mesh, failure_sim)
   end subroutine configure_photo_collision_failure_fixture
+
+  !> 3D kappa 電子が深い負電位壁 (-100 V, -400 V) へ衝突するとき、数流束・法線/接線/全衝突エネルギー・
+  !! Sternglass 重み付き SEE 収率が解析解と一致することを検証する。
+  subroutine check_kappa_deep_negative_wall(wall_potential_v)
+    real(dp), intent(in) :: wall_potential_v
+    integer, parameter :: n_samples = 120000
+    real(dp), parameter :: m_e = 9.1093837015e-31_dp
+    real(dp), parameter :: n0 = 8.7e6_dp, t_kin_ev = 12.0_dp, kappa_val = 4.5_dp
+    real(dp), parameter :: delta_m = 1.2_dp, e_max_ev = 350.0_dp
+    real(dp) :: t_k, e_cut_ev, s_ev, barrier_v2, vmin, flux_num, flux_exact
+    real(dp) :: pos(3), vel(3), en_ev, et_ev, e_imp_ev
+    real(dp) :: sum_en, sum_et, sum_eimp, sum_see
+    real(dp) :: expected_mean_comp, expected_mean_imp, expected_see
+    integer :: k
+
+    t_k = t_kin_ev*qe/k_boltzmann
+    e_cut_ev = -wall_potential_v
+    s_ev = (kappa_val - 1.5_dp)*t_kin_ev
+    barrier_v2 = 2.0_dp*qe*e_cut_ev/m_e
+    vmin = sqrt(barrier_v2)
+
+    flux_num = compute_inflow_flux_from_kappa(n0, t_k, m_e, kappa_val, vmin_normal=vmin)
+    flux_exact = n0*sqrt(s_ev*qe/(2.0_dp*pi*m_e))* &
+                 exp(log_gamma(kappa_val) - log_gamma(kappa_val - 0.5_dp))/ &
+                 (kappa_val - 1.0_dp)*(1.0_dp + e_cut_ev/s_ev)**(1.0_dp - kappa_val)
+    call assert_close_dp(flux_num, flux_exact, 1.0e-12_dp*flux_exact, '3D kappa deep-wall inflow flux')
+
+    sum_en = 0.0_dp
+    sum_et = 0.0_dp
+    sum_eimp = 0.0_dp
+    sum_see = 0.0_dp
+    do k = 1, n_samples
+      call sample_reservoir_face_particle_counter( &
+        [0.0_dp, 0.0_dp, 0.0_dp], [1.0_dp, 1.0_dp, 1.0_dp], 'z_high', &
+        [0.0_dp, 0.0_dp, 1.0_dp], [1.0_dp, 1.0_dp, 1.0_dp], &
+        [0.0_dp, 0.0_dp, 0.0_dp], m_e, t_k, barrier_v2, vmin, &
+        rng_seed, [int(nint(e_cut_ev), i64), int(k, i64)], pos, vel, kappa=kappa_val &
+        )
+      call assert_true(vel(3) < 0.0_dp, 'kappa electron must enter inward')
+      en_ev = 0.5_dp*m_e*vel(3)**2/qe
+      et_ev = 0.5_dp*m_e*(vel(1)**2 + vel(2)**2)/qe
+      e_imp_ev = en_ev + et_ev
+      sum_en = sum_en + en_ev
+      sum_et = sum_et + et_ev
+      sum_eimp = sum_eimp + e_imp_ev
+      sum_see = sum_see + sternglass_yield(e_imp_ev, delta_m, e_max_ev)
+    end do
+
+    expected_mean_comp = (s_ev + e_cut_ev)/(kappa_val - 2.0_dp)
+    expected_mean_imp = 2.0_dp*expected_mean_comp
+    expected_see = analytic_kappa_sternglass_yield(s_ev + e_cut_ev, kappa_val, delta_m, e_max_ev)
+
+    call assert_close_dp(sum_en/real(n_samples, dp), expected_mean_comp, 0.025_dp*expected_mean_comp, &
+                         '3D kappa mean wall normal energy')
+    call assert_close_dp(sum_et/real(n_samples, dp), expected_mean_comp, 0.025_dp*expected_mean_comp, &
+                         '3D kappa mean wall tangential energy')
+    call assert_close_dp(sum_eimp/real(n_samples, dp), expected_mean_imp, 0.02_dp*expected_mean_imp, &
+                         '3D kappa mean wall total impact energy')
+    call assert_close_dp(sum_see/real(n_samples, dp), expected_see, 0.015_dp*expected_see, &
+                         '3D kappa Sternglass-weighted SEE yield')
+  end subroutine check_kappa_deep_negative_wall
+
+  !> 表から法線エネルギーを引くときも、kappa の条件付き接線エネルギー E_perp | E_{n,inf} が
+  !! (s + E_{n,inf}) / (kappa - 1) に従うことを検証する。
+  subroutine check_kappa_tabulated_tangential()
+    integer, parameter :: n_samples = 60000
+    real(dp), parameter :: m_e = 9.1093837015e-31_dp
+    real(dp), parameter :: t_kin_ev = 12.0_dp, kappa_val = 4.5_dp, e_far_ev = 200.0_dp
+    real(dp) :: t_k, s_ev, edges_j(2), cumulative(1), pos(3), vel(3), sum_et, expected_et
+    integer :: k
+
+    t_k = t_kin_ev*qe/k_boltzmann
+    s_ev = (kappa_val - 1.5_dp)*t_kin_ev
+    edges_j = [e_far_ev - 0.01_dp, e_far_ev + 0.01_dp]*qe
+    cumulative = [1.0_dp]
+    sum_et = 0.0_dp
+    do k = 1, n_samples
+      call sample_tabulated_face_particle_counter( &
+        [0.0_dp, 0.0_dp, 0.0_dp], [1.0_dp, 1.0_dp, 1.0_dp], 'z_high', &
+        [0.0_dp, 0.0_dp, 1.0_dp], [1.0_dp, 1.0_dp, 1.0_dp], &
+        [0.0_dp, 0.0_dp, 0.0_dp], m_e, t_k, edges_j, cumulative, 0.0_dp, &
+        rng_seed, [91_i64, int(k, i64)], pos, vel, kappa=kappa_val &
+        )
+      sum_et = sum_et + 0.5_dp*m_e*(vel(1)**2 + vel(2)**2)/qe
+    end do
+    expected_et = (s_ev + e_far_ev)/(kappa_val - 1.0_dp)
+    call assert_close_dp(sum_et/real(n_samples, dp), expected_et, 0.02_dp*expected_et, &
+                         'tabulated kappa conditional mean tangential energy')
+  end subroutine check_kappa_tabulated_tangential
+
+  pure real(dp) function sternglass_yield(energy_ev, delta_m, e_max_ev) result(yield)
+    real(dp), intent(in) :: energy_ev, delta_m, e_max_ev
+    real(dp) :: ratio
+
+    if (energy_ev <= 0.0_dp) then
+      yield = 0.0_dp
+      return
+    end if
+    ratio = energy_ev/e_max_ev
+    yield = 7.4_dp*delta_m*ratio*exp(-2.0_dp*sqrt(ratio))
+  end function sternglass_yield
+
+  pure real(dp) function analytic_kappa_sternglass_yield(scale_ev, kappa_val, delta_m, e_max_ev) result(mean_yield)
+    real(dp), intent(in) :: scale_ev, kappa_val, delta_m, e_max_ev
+    integer, parameter :: n_sub = 400
+    real(dp), parameter :: x_gl(4) = [-0.8611363115940526_dp, -0.3399810435848563_dp, &
+                                      0.3399810435848563_dp, 0.8611363115940526_dp]
+    real(dp), parameter :: w_gl(4) = [0.3478548451374538_dp, 0.6521451548625461_dp, &
+                                      0.6521451548625461_dp, 0.3478548451374538_dp]
+    real(dp) :: dt, t0, t1, t, jac, u, e_ev, pdf
+    integer :: i, q
+
+    ! E = scale_ev * t / (1 - t), t in (0, 1).
+    ! p(E) dE = kappa*(kappa-1) * u * (1 + u)^(-(kappa+1)) du, u = t/(1-t), du/dt = 1/(1-t)^2.
+    dt = 1.0_dp/real(n_sub, dp)
+    mean_yield = 0.0_dp
+    do i = 1, n_sub
+      t0 = real(i - 1, dp)*dt
+      t1 = real(i, dp)*dt
+      do q = 1, 4
+        t = 0.5_dp*(t0 + t1) + 0.5_dp*dt*x_gl(q)
+        if (t <= 0.0_dp .or. t >= 1.0_dp) cycle
+        u = t/(1.0_dp - t)
+        jac = 1.0_dp/(1.0_dp - t)**2
+        e_ev = scale_ev*u
+        pdf = kappa_val*(kappa_val - 1.0_dp)*u*(1.0_dp + u)**(-(kappa_val + 1.0_dp))
+        mean_yield = mean_yield + 0.5_dp*dt*w_gl(q)*sternglass_yield(e_ev, delta_m, e_max_ev)*pdf*jac
+      end do
+    end do
+  end function analytic_kappa_sternglass_yield
 end program test_injection_sampling

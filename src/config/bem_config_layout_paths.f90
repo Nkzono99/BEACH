@@ -215,6 +215,8 @@ contains
       reader_path = 'particles.species.temperature_ev'
     case ('particles.species.distribution.temperature_k')
       reader_path = 'particles.species.temperature_k'
+    case ('particles.species.distribution.kappa')
+      reader_path = 'particles.species.kappa'
     case ('particles.species.distribution.drift_velocity_m_s')
       reader_path = 'particles.species.drift_velocity'
     case ('particles.species.source.mode')

@@ -150,6 +150,13 @@ def generate_schema(schema):
                    'else': {'propertyNames': {'const': 'model'}}}],
     }
     properties = schema['$defs']['species']['properties']
+    properties['kappa'] = {
+        'type': 'number',
+        'exclusiveMinimum': 1.5,
+        'description': 'Optional 3D kappa index (> 1.5). Omit for a Maxwellian distribution. '
+                       'temperature_k / temperature_ev remains the kinetic temperature T_kin, '
+                       'so the core temperature is T_kin * (1 - 3 / (2 kappa)).',
+    }
     for key, rule in SECONDARY_EMISSION_RULES.items():
         properties[f'secondary_emission_{key}'] = copy.deepcopy(rule)
     if 'secondary_emission' not in properties['source_mode']['enum']:

@@ -9,11 +9,12 @@ program test_surface_current_model
   use bem_surface_closure_contract, only: surface_closure_contract_type
   use bem_surface_current_model, only: &
     surface_current_model_result_type, evaluate_surface_current_model, evaluate_surface_closure, &
-    solve_zhao_outflow_closure, refresh_zhao_outflow_closure
+    solve_zhao_outflow_closure, refresh_zhao_outflow_closure, solve_fixed_outflow_closure
   use bem_irradiation_cell_contract, only: &
     irradiation_cell_contract_type, resolve_irradiation_cell_contract, irradiation_cell_ok
   use bem_outflow_spectrum, only: outflow_spectrum_bins, outflow_spectrum_edges_ev, outflow_spectrum_bin
-  use sheath_model, only: log_energy_edges, sheath_matching_iteration, sheath_matching_conditions
+  use sheath_model, only: log_energy_edges, sheath_matching_iteration, sheath_matching_conditions, &
+                          fixed_reservoir_matching_iteration
   use test_support, only: test_init, test_begin, test_end, test_summary, assert_true, assert_close_dp, &
                           assert_equal_i32
   implicit none
@@ -32,7 +33,7 @@ program test_surface_current_model
   type(sheath_matching_iteration) :: outer
   type(sheath_matching_conditions) :: accepted_plane, current_plane
 
-  call test_init(19)
+  call test_init(20)
 
   call test_begin('none_dispatch')
   call default_app_config(cfg)
@@ -573,6 +574,10 @@ program test_surface_current_model
                        1.0e-9_dp*abs(refreshed%species(2)%absorbed_current_a), 'refreshed electron and ion targets close')
   call test_end()
 
+  call test_begin('fixed_reservoir_midnight_kappa_bare_and_see_roots')
+  call check_fixed_midnight_kappa_see()
+  call test_end()
+
   call test_summary()
 
 contains
@@ -710,5 +715,99 @@ contains
         )
     end if
   end subroutine assert_kinetic_contract
+
+  !> 夜側（-90 deg, pe_active=.false., kappa=4.5）の fixed_reservoir rarefaction で、SEE なしの深い Type C 根
+  !! (-940.51 V) と Whipple SEE (delta_M=1.2) ありの空間電荷制限 Type A 根 (-488.46 V / 最小 -488.81 V) を検証し、
+  !! 観測流出スペクトルからの更新で SEE が二重計上されないことを確認する。
+  subroutine check_fixed_midnight_kappa_see()
+    type(app_config) :: app
+    type(surface_current_model_result_type) :: bare, see_init, see_refresh
+    type(fixed_reservoir_matching_iteration) :: outer_bare, outer_see, outer_refresh
+    type(irradiation_cell_contract_type) :: local_cell
+    real(dp) :: see_spectrum(outflow_spectrum_bins), total_out_flux
+    integer(i32) :: cell_status
+    logical :: ok
+    character(len=256) :: msg
+
+    call default_app_config(app)
+    app%sim%field_bc_mode = 'periodic2'
+    app%sim%use_box = .true.
+    app%sim%box_min = [0.0_dp, 0.0_dp, 0.0_dp]
+    app%sim%box_max = [1.0_dp, 1.0_dp, 1.0e-3_dp]
+    app%sim%bc_low = [bc_periodic, bc_periodic, bc_open]
+    app%sim%bc_high = [bc_periodic, bc_periodic, bc_open]
+    app%n_particle_species = 2_i32
+    app%particle_species(1:2) = particle_species_spec()
+    app%particle_species(1:2)%enabled = .true.
+    app%particle_species(1)%species_key = 'electron'
+    app%particle_species(1)%q_particle = -qe
+    app%particle_species(1)%m_particle = 9.1093837015e-31_dp
+    app%particle_species(1)%number_density_m3 = 8.7e6_dp
+    app%particle_species(1)%temperature_k = 12.0_dp*kelvin_per_ev
+    app%particle_species(1)%has_kappa = .true.
+    app%particle_species(1)%kappa = 4.5_dp
+    app%particle_species(1)%drift_velocity = [0.0_dp, 0.0_dp, 4.68e5_dp]
+    app%particle_species(2)%species_key = 'ion'
+    app%particle_species(2)%q_particle = qe
+    app%particle_species(2)%m_particle = 1.67262192369e-27_dp
+    app%particle_species(2)%number_density_m3 = 8.7e6_dp
+    app%particle_species(2)%temperature_k = 0.0_dp
+    app%particle_species(2)%drift_velocity = [0.0_dp, 0.0_dp, 4.68e5_dp]
+    app%surface_current%model = 'fixed_reservoir'
+    app%surface_current%fixed_reservoir_closure = 'rarefaction'
+    app%surface_current%fixed_reservoir_branch = 'auto'
+    app%surface_current%electron_species = 'electron'
+    app%surface_current%ion_species = 'ion'
+    app%surface_current%photoelectron_species = ''
+    app%surface_current%solar_elevation_deg = -90.0_dp
+    app%surface_current%photoelectron_source_scale = 0.0_dp
+    app%surface_current%reference_area_m2 = 1.0_dp
+    app%surface_current%has_reference_area_m2 = .true.
+
+    call evaluate_surface_current_model(app, bare, fixed_outer=outer_bare, plane_height_m=1.0e-3_dp)
+    call assert_true(bare%active .and. .not. bare%photoelectron_active, 'midnight bare kappa must be active without PE')
+    call assert_true(trim(bare%outer_branch) == 'C', 'midnight bare kappa must select Type C')
+    call assert_close_dp(bare%phi0_v, -940.51345_dp, 0.02_dp, 'midnight bare kappa wall potential')
+
+    ! Whipple SEE 種を追加すると、初期根は空間電荷制限 Type A (-488.46 V / 最小 -488.81 V) になる。
+    app%n_particle_species = 3_i32
+    app%particle_species(3) = particle_species_spec()
+    app%particle_species(3)%enabled = .true.
+    app%particle_species(3)%species_key = 'secondary'
+    app%particle_species(3)%source_mode = 'secondary_emission'
+    app%particle_species(3)%q_particle = -qe
+    app%particle_species(3)%m_particle = 9.1093837015e-31_dp
+    app%particle_species(3)%temperature_k = 3.0_dp*kelvin_per_ev
+    app%particle_species(1)%secondary_emission_enabled = .true.
+    app%particle_species(1)%secondary_emission_model = 'whipple'
+    app%particle_species(1)%secondary_emission_yield_max = 1.2_dp
+    app%particle_species(1)%secondary_emission_energy_max_ev = 350.0_dp
+    app%particle_species(1)%secondary_emission_target_idx = 3_i32
+    app%surface_current%secondary_electron_species = 'secondary'
+
+    call evaluate_surface_current_model(app, see_init, fixed_outer=outer_see, plane_height_m=1.0e-3_dp)
+    call assert_true(see_init%active .and. .not. see_init%photoelectron_active, 'midnight SEE must stay pe_active=.false.')
+    call assert_true(trim(see_init%outer_branch) == 'A', 'midnight kappa SEE must select space-charge-limited Type A')
+    call assert_equal_i32(see_init%secondary_electron_species_idx, 3_i32, 'secondary species index')
+    call assert_close_dp(see_init%phi0_v, -488.4567_dp, 0.05_dp, 'midnight kappa SEE plane potential near wall')
+    call assert_close_dp(see_init%phi_m_v, -488.8128_dp, 0.05_dp, 'midnight kappa SEE potential minimum')
+    call assert_true(see_init%phi_m_v < see_init%phi0_v, 'Type A minimum must lie below matching plane potential')
+    call assert_close_dp(see_init%species(3)%outflow_barrier_potential_v, see_init%phi_m_v, 1.0e-12_dp, &
+                         'secondary electron outflow barrier must sit at phi_m')
+
+    ! 観測流出スペクトルからの更新では、表面 SEE を二重計上せず、観測された外向き束だけで解く。
+    total_out_flux = see_init%outer_photoelectron_flux_m2_s
+    call bin_shifted_half_maxwellian(total_out_flux, 3.0_dp, 0.0_dp, see_spectrum)
+    call resolve_irradiation_cell_contract(app, local_cell, cell_status, msg)
+    call assert_equal_i32(cell_status, irradiation_cell_ok, 'midnight cell contract: '//trim(msg))
+    call solve_fixed_outflow_closure(app, total_out_flux, 3.0_dp, 'A', see_refresh, ok, msg, &
+                                     outer_spectrum_m2_s=see_spectrum, cell=local_cell, outer=outer_refresh)
+    call assert_true(ok, 'midnight SEE outflow refresh must succeed: '//trim(msg))
+    call assert_true(trim(see_refresh%outer_branch) == 'A', 'refreshed midnight SEE root must stay Type A')
+    call assert_close_dp(see_refresh%phi0_v, see_init%phi0_v, 0.25_dp, &
+                         'outflow refresh must stay near initial Type A root without double-counting SEE')
+    call assert_close_dp(see_refresh%phi_m_v, see_init%phi_m_v, 0.25_dp, &
+                         'outflow refresh minimum must match initial Type A minimum')
+  end subroutine check_fixed_midnight_kappa_see
 
 end program test_surface_current_model
