@@ -232,7 +232,7 @@ contains
   end subroutine check_oblique_gyro_escape
 
   !> theta_B=45 deg の深夜 21:00 LT（x_r=0, side=+1, transition="poisson", PE なし）で
-  !! Type C（phi0 ~ -159.7 V）が解け、target_macro_particles_per_batch で電子・イオンの両方が正しく注入される。
+  !! Type C（5 cm^-3, 10 eV, 400 km/s で phi0 ~ -127.3 V）が解け、target_macro_particles_per_batch で電子・イオンの両方が正しく注入される。
   subroutine check_2100lt_night_and_injection()
     type(mesh_type) :: mesh
     type(app_config) :: cfg
@@ -262,7 +262,7 @@ contains
 
     call evaluate_surface_current_model(cfg, res, fixed_outer=outer, plane_height_m=plane_height(cfg, mesh))
     call assert_true(trim(res%outer_branch) == 'C', '21:00 LT deep night must be Type C')
-    call assert_close_dp(res%phi0_v, -159.7_dp, 1.5_dp, '21:00 LT deep night wall potential near -159.7 V')
+    call assert_close_dp(res%phi0_v, -127.303_dp, 1.0_dp, '21:00 LT deep night wall potential near -127.3 V')
     call assert_close_dp(res%phi_m_v, res%phi0_v, 1.0e-12_dp, 'Type C has no valley')
     call assert_true(.not. res%photoelectron_active, 'night has no active photoelectrons')
     budget_scale = max(abs(res%electron_current_density_a_m2), res%ion_current_density_a_m2)
