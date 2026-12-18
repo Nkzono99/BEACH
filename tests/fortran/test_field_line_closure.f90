@@ -269,6 +269,8 @@ contains
     call assert_close_dp(res%net_current_density_a_m2, 0.0_dp, 1.0e-8_dp*budget_scale, '21:00 LT zero net current')
 
     ! 面電位を phi0_v に合わせた一様電場 snapshot で注入 layout を検査する。
+    cfg%sim%field_bc_mode = 'free'
+    cfg%sim%solver%method = 'direct'
     cfg%sim%e0 = [0.0_dp, 0.0_dp, -res%phi0_v/box_height]
     call snapshot%init(mesh, cfg%sim, cfg%periodic2)
     call snapshot%refresh(mesh)
@@ -466,6 +468,7 @@ contains
     v1(:, 2) = [cell_width, cell_width, 2.0e-6_dp]
     v2(:, 2) = [0.0_dp, cell_width, 2.0e-6_dp]
     call init_mesh(fixture_mesh, v0, v1, v2, q0=[0.0_dp, 0.0_dp])
+    fixture_mesh%elem_vacuum_sign = 1_i32
     call default_app_config(fixture_cfg)
     fixture_cfg%sim%batch_count = 2_i32
     fixture_cfg%sim%batch_duration = 1.0e-3_dp
