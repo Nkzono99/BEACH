@@ -3,7 +3,7 @@ program test_field_line_closure
   use bem_kinds, only: dp, i32, i64
   use bem_constants, only: qe, kelvin_per_ev, pi
   use bem_types, only: mesh_type, sim_stats, injection_state, bc_open, bc_periodic
-  use bem_mesh, only: init_mesh
+  use bem_mesh, only: init_mesh, prepare_periodic2_collision_mesh
   use bem_app_config, only: app_config, default_app_config, species_from_defaults, particle_inflow_reservoir
   use bem_app_config_runtime, only: particle_source_plan_type, build_particle_source_plan, &
                                     batch_injection_layout_type, build_batch_injection_layout, &
@@ -417,6 +417,7 @@ contains
     allocate (state%macro_residual(2), state%boundary_macro_residual(6, 2))
     state%macro_residual = 0.0_dp
     state%boundary_macro_residual = 0.0_dp
+    call prepare_periodic2_collision_mesh(mesh, cfg%sim)
     call run_absorption_insulator(mesh, cfg, stats, inject_state=state)
     call assert_equal_i32(stats%batches, 5_i32, 'deep night mini simulation completed 5 batches')
     call assert_true(stats%absorbed > 0_i64, 'deep night mini simulation absorbed particles')
