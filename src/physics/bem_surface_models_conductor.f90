@@ -87,7 +87,7 @@ contains
 
     call snapshot%refresh(mesh)
     do row = 1, self%ncond
-      call snapshot%eval_local_phi(mesh, sim, mesh%centers(:, self%elems(row)), potential)
+      call eval_snapshot_local_phi(snapshot, mesh, sim, mesh%centers(:, self%elems(row)), potential)
       scaled_potential(row) = potential/k_coulomb
     end do
   end subroutine conductor_centroid_potentials

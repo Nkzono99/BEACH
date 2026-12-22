@@ -3,7 +3,7 @@ module bem_surface_models
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   use bem_kinds, only: dp, i32
   use bem_types, only: mesh_type, sim_config, surface_model_conductor
-  use bem_electrostatic_snapshot, only: electrostatic_snapshot_type
+  use bem_electrostatic_snapshot, only: electrostatic_snapshot_type, eval_snapshot_local_phi
   implicit none
   private
 

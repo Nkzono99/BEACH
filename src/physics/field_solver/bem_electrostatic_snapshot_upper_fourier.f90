@@ -115,10 +115,12 @@ contains
       target(2) = self%periodic_origin(2) + (real(iy, dp) - 0.5_dp)*self%periodic_length(2)/12.0_dp
       do ix = 1, 12
         target(1) = self%periodic_origin(1) + (real(ix, dp) - 0.5_dp)*self%periodic_length(1)/12.0_dp
-        call self%nonzero_solver%eval_potential(mesh, sim, target, phi_fmm)
-        call self%nonzero_solver%eval_e(mesh, target, e_fmm)
-        call self%upper_fourier_plan%eval(mesh%q_elem, target, phi_fourier, e_fourier, status, mode_layers=layers, &
-                                          use_cache=.true.)
+        call eval_potential_field_solver(self%nonzero_solver, mesh, sim, target, phi_fmm)
+        call eval_e_field_solver(self%nonzero_solver, mesh, target, e_fmm)
+        call eval_periodic_nonzero_upper_vacuum( &
+          self%upper_fourier_plan, mesh%q_elem, target, phi_fourier, e_fourier, status, mode_layers=layers, &
+          use_cache=.true. &
+          )
         phi_rms = phi_rms + (phi_fmm - phi_fourier)**2
         ez_rms = ez_rms + (e_fmm(3) - e_fourier(3))**2
       end do

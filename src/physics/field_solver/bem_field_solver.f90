@@ -48,13 +48,14 @@ module bem_field_solver
   contains
     procedure :: init => init_field_solver
     procedure :: refresh => refresh_field_solver
-    procedure :: eval_e => eval_e_field_solver
-    procedure :: eval_potential => eval_potential_field_solver
     procedure :: compute_mesh_potential => compute_mesh_potential_field_solver
     procedure :: compute_cached_kneq0_mesh_potential_step => compute_cached_kneq0_mesh_potential_step_field_solver
   end type field_solver_type
 
   public :: field_solver_type
+  ! Plain procedures, not bindings: see the note on the point evaluations of bem_electrostatic_snapshot.
+  public :: eval_e_field_solver
+  public :: eval_potential_field_solver
   public :: resolve_field_solver_mode
   public :: resolve_field_solver_tree_params
   public :: resolve_field_solver_near_field_precision
@@ -107,7 +108,7 @@ module bem_field_solver
 
     !> 観測点 `r` の電場を設定されたソルバで評価する。
     module subroutine eval_e_field_solver(self, mesh, r, e, skip_k0, leaf_hint)
-      class(field_solver_type), intent(inout) :: self
+      type(field_solver_type), intent(inout) :: self
       type(mesh_type), intent(in) :: mesh
       real(dp), intent(in) :: r(3)
       real(dp), intent(out) :: e(3)
@@ -117,7 +118,7 @@ module bem_field_solver
 
     !> 観測点 `r` の電位を設定されたソルバで評価する。
     module subroutine eval_potential_field_solver(self, mesh, sim, r, phi, skip_k0, leaf_hint)
-      class(field_solver_type), intent(inout) :: self
+      type(field_solver_type), intent(inout) :: self
       type(mesh_type), intent(in) :: mesh
       class(particle_domain_config), intent(in) :: sim
       real(dp), intent(in) :: r(3)
@@ -148,7 +149,7 @@ module bem_field_solver
 
     !> ノードを再帰走査し、葉では direct 総和、遠方は monopole 近似を適用する。
     recursive module subroutine traverse_node(self, mesh, node_idx, rx, ry, rz, ex, ey, ez)
-      class(field_solver_type), intent(in) :: self
+      type(field_solver_type), intent(in) :: self
       type(mesh_type), intent(in) :: mesh
       integer(i32), intent(in) :: node_idx
       real(dp), intent(in) :: rx, ry, rz
@@ -157,7 +158,7 @@ module bem_field_solver
 
     !> ノードを再帰走査し、葉では direct 総和、遠方は monopole 近似で電位を加算する。
     recursive module subroutine traverse_potential_node(self, mesh, node_idx, rx, ry, rz, phi_sum)
-      class(field_solver_type), intent(in) :: self
+      type(field_solver_type), intent(in) :: self
       type(mesh_type), intent(in) :: mesh
       integer(i32), intent(in) :: node_idx
       real(dp), intent(in) :: rx, ry, rz
@@ -166,7 +167,7 @@ module bem_field_solver
 
     !> ノード半径・距離と電荷符号の一貫性から遠方近似を判定する。
     module function accept_node(self, node_idx, rx, ry, rz) result(accept_it)
-      class(field_solver_type), intent(in) :: self
+      type(field_solver_type), intent(in) :: self
       integer(i32), intent(in) :: node_idx
       real(dp), intent(in) :: rx, ry, rz
       logical :: accept_it

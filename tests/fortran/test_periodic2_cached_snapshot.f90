@@ -9,10 +9,14 @@ program test_periodic2_cached_snapshot
                                 beach_kernel_get_periodic_cache_info, beach_kernel_invalid_argument, beach_kernel_ok, &
                                 beach_kernel_set_periodic_cache, beach_kernel_update_charges
   use bem_physics_config_types, only: periodic2_physics_config
-  use bem_electrostatic_snapshot, only: electrostatic_snapshot_type
+  use bem_field_solver, only: eval_e_field_solver, eval_potential_field_solver
+  use bem_electrostatic_snapshot, only: electrostatic_snapshot_type, &
+                                        eval_snapshot_local_e, eval_snapshot_local_phi, &
+                                        eval_snapshot_upper_panel_fourier_e, eval_snapshot_upper_panel_fourier_phi
   use bem_periodic_zero_mode_eval, only: eval_periodic_zero_mode, zero_mode_trace_plus
   use bem_coulomb_fmm_periodic_nonzero_reference, only: eval_periodic_nonzero_panel_reference
-  use bem_coulomb_fmm_periodic_nonzero_upper_vacuum, only: upper_vacuum_eval_ok
+  use bem_coulomb_fmm_periodic_nonzero_upper_vacuum, only: upper_vacuum_eval_ok, &
+                                                           eval_periodic_nonzero_upper_vacuum
   use test_periodic2_cached_fixture, only: configure_cached_periodic2_fixture
   use test_support, only: test_init, test_begin, test_end, test_summary, assert_true, assert_close_dp, &
                           assert_allclose_1d, assert_equal_i32, unique_test_path, &
@@ -92,8 +96,8 @@ program test_periodic2_cached_snapshot
     'snapshot diagnostics must expose the periodic cache fingerprint' &
     )
   call evaluate_components(expected_field, expected_potential, nonzero_field, nonzero_potential, zero_field, zero_potential)
-  call snapshot%eval_local_e(mesh, target, total_field)
-  call snapshot%eval_local_phi(mesh, sim, target, total_potential)
+  call eval_snapshot_local_e(snapshot, mesh, target, total_field)
+  call eval_snapshot_local_phi(snapshot, mesh, sim, target, total_potential)
   call assert_true(abs(zero_field) > 1.0e-12_dp, 'fixture must exercise a nonzero k=0 field')
   call assert_allclose_1d(total_field, expected_field, 1.0e-10_dp, 'snapshot field composition mismatch')
   call assert_close_dp(total_potential, expected_potential, 1.0e-10_dp, 'snapshot potential composition mismatch')
@@ -111,14 +115,16 @@ program test_periodic2_cached_snapshot
 
   call test_begin('upper_fourier_retry_composes_kneq0_k0_and_prescribed_once')
   target = [0.37_dp, 0.61_dp, 0.82_dp]
-  call snapshot%upper_fourier_plan%eval(mesh%q_elem, target, retry_potential, retry_nonzero_field, retry_status)
+  call eval_periodic_nonzero_upper_vacuum( &
+    snapshot%upper_fourier_plan, mesh%q_elem, target, retry_potential, retry_nonzero_field, retry_status &
+    )
   call assert_equal_i32(retry_status, upper_vacuum_eval_ok, 'retry reference target must be above the mesh')
   call eval_periodic_zero_mode( &
     snapshot%zero_plan, snapshot%zero_state, target(3), zero_mode_trace_plus, zero_potential, zero_field &
     )
   retry_expected_field = retry_nonzero_field + sim%e0
   retry_expected_field(3) = retry_expected_field(3) + zero_field
-  call snapshot%eval_upper_panel_fourier_e(mesh, target, retry_total_field, retry_available)
+  call eval_snapshot_upper_panel_fourier_e(snapshot, mesh, target, retry_total_field, retry_available)
   call assert_true(retry_available, 'upper Fourier retry field should be available above the mesh')
   call assert_allclose_1d( &
     retry_total_field, retry_expected_field, 1.0e-12_dp, &
@@ -126,17 +132,17 @@ program test_periodic2_cached_snapshot
     )
   retry_expected_potential = retry_potential + zero_potential - &
                              dot_product(sim%e0, target)
-  call snapshot%eval_upper_panel_fourier_phi(mesh, target, retry_total_potential, retry_available)
+  call eval_snapshot_upper_panel_fourier_phi(snapshot, mesh, target, retry_total_potential, retry_available)
   call assert_true(retry_available, 'upper Fourier retry potential should be available above the mesh')
   call assert_close_dp( &
     retry_total_potential, retry_expected_potential, 1.0e-12_dp, &
     'upper Fourier retry must compose kneq0, k0, and prescribed potential exactly once' &
     )
   target(3) = snapshot%upper_fourier_plan%source_z_max
-  call snapshot%eval_upper_panel_fourier_e(mesh, target, retry_total_field, retry_available)
+  call eval_snapshot_upper_panel_fourier_e(snapshot, mesh, target, retry_total_field, retry_available)
   call assert_true(.not. retry_available, 'upper Fourier retry must reject z at the highest mesh vertex')
   call assert_allclose_1d(retry_total_field, [0.0_dp, 0.0_dp, 0.0_dp], 0.0_dp, 'rejected retry field must be zero')
-  call snapshot%eval_upper_panel_fourier_phi(mesh, target, retry_total_potential, retry_available)
+  call eval_snapshot_upper_panel_fourier_phi(snapshot, mesh, target, retry_total_potential, retry_available)
   call assert_true(.not. retry_available, 'upper Fourier retry potential must reject z at the highest mesh vertex')
   call assert_close_dp(retry_total_potential, 0.0_dp, 0.0_dp, 'rejected retry potential must be zero')
   target = [0.37_dp, 0.61_dp, 0.42_dp]
@@ -150,12 +156,12 @@ program test_periodic2_cached_snapshot
   mesh%q_elem = [1.0e-12_dp, -1.0e-12_dp]
   call snapshot%refresh(mesh)
   call evaluate_components(expected_field, expected_potential, nonzero_field, nonzero_potential, zero_field, zero_potential)
-  call snapshot%eval_local_e(mesh, target, total_field)
-  call snapshot%eval_local_phi(mesh, sim, target, total_potential)
+  call eval_snapshot_local_e(snapshot, mesh, target, total_field)
+  call eval_snapshot_local_phi(snapshot, mesh, sim, target, total_potential)
   call refreshed_snapshot%init(mesh, sim, periodic_config)
   call refreshed_snapshot%refresh(mesh)
-  call refreshed_snapshot%eval_local_e(mesh, target, refreshed_field)
-  call refreshed_snapshot%eval_local_phi(mesh, sim, target, refreshed_potential)
+  call eval_snapshot_local_e(refreshed_snapshot, mesh, target, refreshed_field)
+  call eval_snapshot_local_phi(refreshed_snapshot, mesh, sim, target, refreshed_potential)
   call assert_allclose_1d( &
     total_field, refreshed_field, 1.0e-10_dp, &
     'refreshed snapshot field must match a snapshot rebuilt from the same charges' &
@@ -189,15 +195,15 @@ contains
     current_charge = mesh%q_elem
     candidate_charge = current_charge + [0.7e-12_dp, -0.9e-12_dp]
     call snapshot%nonzero_solver%compute_mesh_potential(mesh, sim, current_potential)
-    call snapshot%eval_local_e(mesh, target, field_before)
-    call snapshot%eval_local_phi(mesh, sim, target, potential_before)
+    call eval_snapshot_local_e(snapshot, mesh, target, field_before)
+    call eval_snapshot_local_phi(snapshot, mesh, sim, target, potential_before)
 
     call snapshot%measure_kneq0_potential_step( &
       mesh, candidate_charge, max_abs_delta_phi, measured_step &
       )
 
-    call snapshot%eval_local_e(mesh, target, field_after)
-    call snapshot%eval_local_phi(mesh, sim, target, potential_after)
+    call eval_snapshot_local_e(snapshot, mesh, target, field_after)
+    call eval_snapshot_local_phi(snapshot, mesh, sim, target, potential_after)
     call assert_true( &
       all(mesh%q_elem == current_charge), &
       'kneq0 potential-step measurement must preserve the current mesh charges' &
@@ -231,8 +237,8 @@ contains
 
   subroutine evaluate_components(expected_e, expected_phi, nonzero_e, nonzero_phi, zero_e, zero_phi)
     real(dp), intent(out) :: expected_e(3), expected_phi, nonzero_e(3), nonzero_phi, zero_e, zero_phi
-    call snapshot%nonzero_solver%eval_e(mesh, target, nonzero_e)
-    call snapshot%nonzero_solver%eval_potential(mesh, sim, target, nonzero_phi)
+    call eval_e_field_solver(snapshot%nonzero_solver, mesh, target, nonzero_e)
+    call eval_potential_field_solver(snapshot%nonzero_solver, mesh, sim, target, nonzero_phi)
     call eval_periodic_zero_mode(snapshot%zero_plan, snapshot%zero_state, target(3), zero_mode_trace_plus, zero_phi, zero_e)
     expected_e = nonzero_e + sim%e0
     expected_e(3) = expected_e(3) + zero_e
@@ -367,8 +373,8 @@ contains
     call assert_c_ok(status, 'zero-mode plus-trace evaluation status')
 
     do point = 1, ntarget
-      call snapshot%eval_local_e(mesh, real(target_points(:, point), dp), snapshot_e)
-      call snapshot%eval_local_phi(mesh, sim, real(target_points(:, point), dp), snapshot_phi)
+      call eval_snapshot_local_e(snapshot, mesh, real(target_points(:, point), dp), snapshot_e)
+      call eval_snapshot_local_phi(snapshot, mesh, sim, real(target_points(:, point), dp), snapshot_phi)
       expected_e = real(nonzero_e(:, point), dp) + sim%e0
       expected_e(3) = expected_e(3) + real(zero_e(point), dp)
       expected_phi = real(nonzero_phi(point) + zero_phi(point), dp) - &

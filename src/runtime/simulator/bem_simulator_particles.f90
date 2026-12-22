@@ -298,7 +298,7 @@ contains
     step_loop: do while (step <= app%sim%max_step)
       if (adaptive_substeps .and. .not. have_field_ref) then
         ! The first reference field is the field where the particle starts its track.
-        call snapshot%eval_local_e(mesh, x0, field_ref, leaf_hint=leaf_hint)
+        call eval_snapshot_local_e(snapshot, mesh, x0, field_ref, leaf_hint=leaf_hint)
         have_field_ref = .true.
       end if
       chunk_steps = 1_i32

@@ -4,7 +4,8 @@ module bem_app_config_potential_runtime
   use bem_kinds, only: dp, i32
   use bem_constants, only: k_boltzmann
   use bem_types, only: mesh_type, sim_config
-  use bem_electrostatic_snapshot, only: electrostatic_snapshot_type
+  use bem_electrostatic_snapshot, only: electrostatic_snapshot_type, &
+                                        eval_snapshot_local_phi
   use bem_app_config_types, only: particle_species_spec
   use bem_string_utils, only: lower_ascii
   use bem_config_helpers, only: resolve_inward_normal
@@ -102,7 +103,7 @@ contains
         pos(axis_t1) = pos_low(axis_t1) + (pos_high(axis_t1) - pos_low(axis_t1))*t1
         pos(axis_t2) = pos_low(axis_t2) + (pos_high(axis_t2) - pos_low(axis_t2))*t2
         pos = pos + inward_normal*1.0d-12
-        call snapshot%eval_local_phi(mesh, sim, pos, phi)
+        call eval_snapshot_local_phi(snapshot, mesh, sim, pos, phi)
         if (.not. ieee_is_finite(phi)) error stop 'face potential sample is non-finite.'
         sample_count = sample_count + 1_i32
         delta = phi - phi_mean

@@ -4,7 +4,8 @@ program test_dynamics_fmm
   use bem_kinds, only: dp, i32
   use bem_types, only: mesh_type, sim_config, bc_open, bc_periodic
   use bem_templates, only: make_sphere
-  use bem_field_solver, only: field_solver_type
+  use bem_field_solver, only: field_solver_type, &
+                              eval_e_field_solver, eval_potential_field_solver
   use bem_panel_geometry, only: panel_geometry_type, init_panel_geometry, panel_geometry_ok
   use bem_panel_kernel, only: panel_potential_field, panel_side_principal_value
   use test_panel_oracle, only: panel_sum_field
@@ -74,7 +75,7 @@ contains
       if (center_dist < 0.35d0) cycle
 
       e_direct = panel_sum_field(mesh_fmm, r)
-      call solver%eval_e(mesh_fmm, r, e_fmm)
+      call eval_e_field_solver(solver, mesh_fmm, r, e_fmm)
       call assert_true(all(ieee_is_finite(e_direct)), 'free-space direct field must be finite')
       call assert_true(all(ieee_is_finite(e_fmm)), 'free-space FMM field must be finite')
 
@@ -135,7 +136,7 @@ contains
       call electric_field_at_periodic2_images( &
         mesh_fmm, r, sim%box_min, sim%box_max, [1_i32, 2_i32], sim%periodic%image_layers, e_direct &
         )
-      call solver%eval_e(mesh_fmm, r, e_fmm)
+      call eval_e_field_solver(solver, mesh_fmm, r, e_fmm)
       call assert_true(all(ieee_is_finite(e_direct)), 'periodic image oracle field must be finite')
       call assert_true(all(ieee_is_finite(e_fmm)), 'periodic FMM field must be finite')
 
@@ -190,12 +191,12 @@ contains
     queries(:, 2) = [0.75d0, 0.75d0, 0.50d0]
     queries(:, 3) = [0.35d0, 0.60d0, 0.85d0]
     do i = 1_i32, int(size(queries, 2), i32)
-      call solver_auto%eval_e(mesh_fmm, queries(:, i), e_auto)
-      call solver_none%eval_e(mesh_fmm, queries(:, i), e_none)
+      call eval_e_field_solver(solver_auto, mesh_fmm, queries(:, i), e_auto)
+      call eval_e_field_solver(solver_none, mesh_fmm, queries(:, i), e_none)
       tolerance = 64.0_dp*epsilon(1.0_dp)*max(1.0_dp, maxval(abs(e_none)))
       call assert_allclose_1d(e_auto, e_none, tolerance, 'periodic2 auto must match explicit none')
-      call solver_auto%eval_potential(mesh_fmm, sim_auto, queries(:, i), phi_auto)
-      call solver_none%eval_potential(mesh_fmm, sim_none, queries(:, i), phi_none)
+      call eval_potential_field_solver(solver_auto, mesh_fmm, sim_auto, queries(:, i), phi_auto)
+      call eval_potential_field_solver(solver_none, mesh_fmm, sim_none, queries(:, i), phi_none)
       tolerance = 64.0_dp*epsilon(1.0_dp)*max(1.0_dp, abs(phi_none))
       call assert_close_dp(phi_auto, phi_none, tolerance, 'periodic2 auto potential must match explicit none')
     end do

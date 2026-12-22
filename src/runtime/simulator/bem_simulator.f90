@@ -11,7 +11,7 @@ module bem_simulator
   use bem_config_helpers, only: resolve_particle_boundaries
   use bem_app_config_runtime, only: particle_source_plan_type, build_particle_source_plan, &
                                     batch_injection_layout_type, build_batch_injection_layout, generate_batch_slot
-  use bem_electrostatic_snapshot, only: electrostatic_snapshot_type, electrostatic_diagnostics_type
+  use bem_electrostatic_snapshot, only: electrostatic_snapshot_type, electrostatic_diagnostics_type, eval_snapshot_local_e
   use bem_particle_stepper, only: build_particle_step_candidate, resolve_particle_boundary_candidate, &
                                   advance_particle_step_upper_panel_fourier, &
                                   particle_step_result

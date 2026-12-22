@@ -3,7 +3,9 @@ module bem_particle_stepper
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   use bem_kinds, only: dp, i32, i64
   use bem_types, only: mesh_type, particle_domain_config, hit_info, bc_open, bc_reflect, bc_periodic, bc_redistributed_reflect
-  use bem_electrostatic_snapshot, only: electrostatic_snapshot_type
+  use bem_electrostatic_snapshot, only: electrostatic_snapshot_type, &
+                                        eval_snapshot_local_e, eval_snapshot_local_phi, &
+                                        eval_snapshot_upper_panel_fourier_e, eval_snapshot_upper_panel_fourier_phi
   use bem_pusher, only: boris_push
   use bem_collision, only: find_first_hit
   use bem_status_codes, only: collision_query_ok, boundary_event_ok, boundary_event_invalid_geometry, particle_step_ok, &
@@ -107,9 +109,9 @@ contains
     if (present(use_upper_panel_fourier)) use_upper = use_upper_panel_fourier
     available = .true.
     if (use_upper) then
-      call snapshot%eval_upper_panel_fourier_e(mesh, x_mid, e_mid, available)
+      call eval_snapshot_upper_panel_fourier_e(snapshot, mesh, x_mid, e_mid, available)
     else
-      call snapshot%eval_local_e(mesh, x_mid, e_mid, leaf_hint=leaf_hint)
+      call eval_snapshot_local_e(snapshot, mesh, x_mid, e_mid, leaf_hint=leaf_hint)
     end if
     if (present(field_available)) field_available = available
     if (.not. available) then
@@ -324,7 +326,7 @@ contains
     else
       x_mid = x0 + 0.5_dp*v0*dt
       call project_field_sample_to_box(sim, x0, x_mid)
-      call snapshot%eval_local_e(mesh, x_mid, active_electric_field)
+      call eval_snapshot_local_e(snapshot, mesh, x_mid, active_electric_field)
     end if
     if (.not. all(ieee_is_finite(active_electric_field))) then
       result%status = particle_step_invalid_boundary
@@ -784,13 +786,13 @@ contains
 
       phi = 0.0_dp
       if (ctx%use_upper_panel_fourier) then
-        call snapshot%eval_upper_panel_fourier_phi(mesh, position, phi, field_available)
+        call eval_snapshot_upper_panel_fourier_phi(snapshot, mesh, position, phi, field_available)
         if (.not. field_available) then
           status = particle_step_invalid_boundary
           return
         end if
       else
-        call snapshot%eval_local_phi(mesh, sim, position, phi)
+        call eval_snapshot_local_phi(snapshot, mesh, sim, position, phi)
       end if
       if (.not. ieee_is_finite(phi)) status = particle_step_invalid_boundary
     end subroutine evaluate_face_potential

@@ -4,7 +4,8 @@ program test_electrostatic_snapshot
   use bem_types, only: mesh_type, sim_config, bc_open, bc_periodic
   use bem_mesh, only: init_mesh
   use bem_physics_config_types, only: periodic2_physics_config
-  use bem_electrostatic_snapshot, only: electrostatic_snapshot_type
+  use bem_electrostatic_snapshot, only: electrostatic_snapshot_type, &
+                                        eval_snapshot_local_e, eval_snapshot_local_phi
   use bem_coulomb_fmm_periodic_nonzero_reference, only: eval_periodic_nonzero_panel_reference
   use bem_panel_geometry, only: panel_geometry_type, init_panel_geometry, panel_geometry_ok
   use bem_panel_kernel, only: panel_potential_field, panel_side_principal_value
@@ -36,9 +37,9 @@ program test_electrostatic_snapshot
 
   call test_begin('free_snapshot_composes_prescribed_field_and_mesh_potential')
   target = [0.25_dp, -0.5_dp, 0.75_dp]
-  call snapshot%eval_local_e(mesh, target, electric_field)
+  call eval_snapshot_local_e(snapshot, mesh, target, electric_field)
   call assert_allclose_1d(electric_field, sim%e0, 1.0e-14_dp, 'snapshot electric field mismatch')
-  call snapshot%eval_local_phi(mesh, sim, target, potential)
+  call eval_snapshot_local_phi(snapshot, mesh, sim, target, potential)
   call assert_close_dp(potential, -dot_product(sim%e0, target), 1.0e-14_dp, 'snapshot potential mismatch')
   call snapshot%compute_mesh_potential(mesh, sim, mesh_potential)
   call assert_close_dp( &
@@ -76,8 +77,8 @@ program test_electrostatic_snapshot
   expected_field = nonzero_field
   expected_field(3) = expected_field(3) + zero_field
   expected_potential = nonzero_potential + zero_potential
-  call snapshot%eval_local_e(mesh, target, electric_field)
-  call snapshot%eval_local_phi(mesh, sim, target, potential)
+  call eval_snapshot_local_e(snapshot, mesh, target, electric_field)
+  call eval_snapshot_local_phi(snapshot, mesh, sim, target, potential)
   call assert_allclose_1d(electric_field, expected_field, 1.0e-12_dp, 'panel spectral field composition mismatch')
   call assert_close_dp( &
     potential, expected_potential, 1.0e-12_dp, 'panel spectral potential composition mismatch' &
@@ -90,14 +91,14 @@ program test_electrostatic_snapshot
   call eval_periodic_nonzero_panel_reference( &
     mesh, target, 1.0_dp, 1.0_dp, 4_i32, 16_i32, nonzero_potential, nonzero_field &
     )
-  call snapshot%eval_local_phi(mesh, sim, target, potential)
+  call eval_snapshot_local_phi(snapshot, mesh, sim, target, potential)
   call assert_close_dp(potential, nonzero_potential - 2.5_dp, 1.0e-12_dp, 'matching-plane gauge mismatch')
   mesh%q_elem = 3.0e-12_dp
   call snapshot%refresh(mesh)
   call eval_periodic_nonzero_panel_reference( &
     mesh, target, 1.0_dp, 1.0_dp, 4_i32, 16_i32, nonzero_potential, nonzero_field &
     )
-  call snapshot%eval_local_phi(mesh, sim, target, potential)
+  call eval_snapshot_local_phi(snapshot, mesh, sim, target, potential)
   call assert_close_dp(potential, nonzero_potential - 2.5_dp, 1.0e-12_dp, 'matching-plane gauge was not retained')
   call test_end()
 

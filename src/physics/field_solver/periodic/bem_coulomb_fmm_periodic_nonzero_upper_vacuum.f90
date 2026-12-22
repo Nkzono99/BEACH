@@ -39,8 +39,10 @@ module bem_coulomb_fmm_periodic_nonzero_upper_vacuum
   contains
     procedure :: build => build_periodic_nonzero_upper_vacuum_plan
     procedure :: refresh => refresh_periodic_nonzero_upper_vacuum
-    procedure :: eval => eval_periodic_nonzero_upper_vacuum
   end type periodic_nonzero_upper_vacuum_plan_type
+
+  ! Plain procedure, not a binding: see the note on the point evaluations of bem_electrostatic_snapshot.
+  public :: eval_periodic_nonzero_upper_vacuum
 
 contains
 
@@ -170,7 +172,7 @@ contains
   end subroutine refresh_periodic_nonzero_upper_vacuum
 
   subroutine eval_periodic_nonzero_upper_vacuum(self, charge, target, potential, field, status, mode_layers, use_cache)
-    class(periodic_nonzero_upper_vacuum_plan_type), intent(in) :: self
+    type(periodic_nonzero_upper_vacuum_plan_type), intent(in) :: self
     real(dp), intent(in) :: charge(:)
     real(dp), intent(in) :: target(3)
     real(dp), intent(out) :: potential, field(3)

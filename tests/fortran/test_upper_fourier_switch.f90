@@ -5,7 +5,8 @@ program test_upper_fourier_switch
   use bem_types, only: mesh_type, sim_config, bc_periodic, bc_open
   use bem_mesh, only: init_mesh
   use bem_physics_config_types, only: periodic2_physics_config
-  use bem_electrostatic_snapshot, only: electrostatic_snapshot_type
+  use bem_electrostatic_snapshot, only: electrostatic_snapshot_type, &
+                                        eval_snapshot_local_e, eval_snapshot_local_phi
   use bem_periodic_zero_mode_eval, only: eval_periodic_zero_mode, zero_mode_trace_plus
   use bem_coulomb_fmm_periodic_nonzero_reference, only: eval_periodic_nonzero_panel_reference
   use test_support, only: test_init, test_begin, test_end, test_summary, assert_true, assert_close_dp, assert_allclose_1d, &
@@ -63,22 +64,22 @@ program test_upper_fourier_switch
     expected_phi = expected_phi + phi0 - dot_product(sim%e0, target)
     expected_e = expected_e + sim%e0
     expected_e(3) = expected_e(3) + ez0
-    call switched%eval_local_phi(mesh, sim, target, phi)
-    call switched%eval_local_e(mesh, target, e)
+    call eval_snapshot_local_phi(switched, mesh, sim, target, phi)
+    call eval_snapshot_local_e(switched, mesh, target, e)
     ! Existing upper-vacuum plan uses seven-point panel quadrature; bound its independent quadrature error.
     call assert_close_dp(phi, expected_phi, 2.0e-6_dp, 'upper potential independent Fourier oracle')
     call assert_allclose_1d(e, expected_e, 3.0e-5_dp, 'upper field independent Fourier oracle')
     if (point == 1) then
-      call baseline%eval_local_phi(mesh, sim, target, phi)
+      call eval_snapshot_local_phi(baseline, mesh, sim, target, phi)
       fmm_error_at_switch = abs(phi - expected_phi)
     end if
   end do
   target(3) = 0.69_dp
-  call baseline%eval_local_phi(mesh, sim, target, expected_phi)
-  call switched%eval_local_phi(mesh, sim, target, phi)
+  call eval_snapshot_local_phi(baseline, mesh, sim, target, expected_phi)
+  call eval_snapshot_local_phi(switched, mesh, sim, target, phi)
   call assert_close_dp(phi, expected_phi, 0.0_dp, 'below switch legacy phi')
-  call baseline%eval_local_e(mesh, target, expected_e)
-  call switched%eval_local_e(mesh, target, e)
+  call eval_snapshot_local_e(baseline, mesh, target, expected_e)
+  call eval_snapshot_local_e(switched, mesh, target, e)
   call assert_allclose_1d(e, expected_e, 0.0_dp, 'below switch legacy E')
   ! The receipt is the plane RMS of FMM minus Fourier at the switch, so it must match the order of the FMM error
   ! that the independent oracle measures at that height (2.9e-6 V against 5.6e-6 V when written).
