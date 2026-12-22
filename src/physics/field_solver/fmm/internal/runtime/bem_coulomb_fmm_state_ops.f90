@@ -7,7 +7,9 @@ module bem_coulomb_fmm_state_ops
   use bem_periodic_zero_mode_plan, only: refresh_periodic_zero_mode_state
   use bem_periodic_shell_mean, only: refresh_periodic_shell_mean_state
   use bem_mpi, only: mpi_context, mpi_get_rank_size, mpi_allgatherv_inplace_real_dp, mpi_allgatherv_inplace_i32
-  use bem_coulomb_fmm_m2l_order4, only: m2l_lane_step_order4, m2l_lane_step_order4_sp
+  use bem_coulomb_fmm_m2l_order4, only: m2l_lane_step_order4, m2l_lane_step_order4_harmonic_sp, &
+                                        m2l_fold_multipole_order4, m2l_unfold_local_order4, &
+                                        m2l_harmonic_ncoef, m2l_harmonic_coef
   implicit none
   private
 
@@ -325,11 +327,9 @@ contains
 
     if (plan%m2l_single) then
       if (allocated(state%signed_multipole_sp)) then
-        if (size(state%signed_multipole_sp, 1) /= plan%ncoef .or. size(state%signed_multipole_sp, 2) /= nsnode) then
-          deallocate (state%signed_multipole_sp)
-        end if
+        if (size(state%signed_multipole_sp, 2) /= nsnode) deallocate (state%signed_multipole_sp)
       end if
-      if (.not. allocated(state%signed_multipole_sp)) allocate (state%signed_multipole_sp(plan%ncoef, nsnode))
+      if (.not. allocated(state%signed_multipole_sp)) allocate (state%signed_multipole_sp(m2l_harmonic_ncoef, nsnode))
     else
       if (allocated(state%signed_multipole_dp)) then
         if (size(state%signed_multipole_dp, 1) /= plan%ncoef .or. size(state%signed_multipole_dp, 2) /= nsnode) then
@@ -446,12 +446,13 @@ contains
     end do
   end subroutine m2m_upward_pass
 
-  !> Precompute signed (and for SP M2L, dimensionless normalized) source multipoles once per active source node.
+  !> Precompute signed source multipoles once per active source node. The SP M2L takes them normalized to be
+  !! dimensionless and folded to the coefficients of the harmonic kernel.
   subroutine prepare_signed_multipoles(plan, state)
     type(fmm_plan_type), intent(in) :: plan
     type(fmm_state_type), intent(inout) :: state
     integer(i32) :: s_node, beta_idx
-    real(dp) :: inv_q_scale, val
+    real(dp) :: inv_q_scale, val, folded(35)
 
     if (plan%source_tree%nnode <= 0_i32) return
     if (plan%m2l_single) then
@@ -463,8 +464,10 @@ contains
           state%signed_multipole_sp(:, s_node) = 0.0_sp
           cycle
         end if
-        do beta_idx = 1_i32, plan%ncoef
-          val = state%multipole(beta_idx, s_node)*plan%m2l_mul_scale(beta_idx)*inv_q_scale
+        folded = state%multipole(1:35, s_node)*plan%m2l_mul_scale(1:35)*inv_q_scale
+        call m2l_fold_multipole_order4(folded)
+        do beta_idx = 1_i32, m2l_harmonic_ncoef
+          val = folded(m2l_harmonic_coef(beta_idx))
           if (abs(val) <= tiny(1.0_dp)) then
             state%signed_multipole_sp(beta_idx, s_node) = 0.0_sp
           else
@@ -554,12 +557,12 @@ contains
     integer(i32), intent(in) :: g_begin, g_end
     logical, intent(in) :: direct_scatter
     integer(i32) :: group, step, lane, s_node, t_node, slot
-    real(sp) :: local_acc(m2l_lane_width_sp, 35), source_coeff(m2l_lane_width_sp, 35)
-    real(dp) :: loc_scale_q(35), local_dp(35)
+    real(sp) :: local_acc(m2l_lane_width_sp, m2l_harmonic_ncoef), source_coeff(m2l_lane_width_sp, m2l_harmonic_ncoef)
+    real(dp) :: loc_scale_q(m2l_harmonic_ncoef), local_dp(35)
     logical :: step_active
 
     if (plan%m2l_pair_count <= 0_i32) return
-    loc_scale_q = state%near_q_scale*plan%m2l_loc_scale(1:35)
+    loc_scale_q = state%near_q_scale*plan%m2l_loc_scale(m2l_harmonic_coef)
     !$omp do schedule(dynamic, 1)
     do group = g_begin, g_end
       local_acc = 0.0_sp
@@ -579,7 +582,7 @@ contains
           s_node = plan%m2l_step_source(lane, step)
           if (s_node > 0_i32) then
             if (state%multipole_active(s_node) /= 0_i32) then
-              source_coeff(lane, :) = state%signed_multipole_sp(1:35, s_node)
+              source_coeff(lane, :) = state%signed_multipole_sp(:, s_node)
             else
               source_coeff(lane, :) = 0.0_sp
             end if
@@ -587,18 +590,20 @@ contains
             source_coeff(lane, :) = 0.0_sp
           end if
         end do
-        call m2l_lane_step_order4_sp(source_coeff, plan%m2l_deriv_sp(:, :, step), local_acc)
+        call m2l_lane_step_order4_harmonic_sp(source_coeff, plan%m2l_deriv_sp(:, :, step), local_acc)
       end do
       do lane = 1_i32, m2l_lane_width_sp
         if (direct_scatter) then
           t_node = plan%m2l_group_target(lane, group)
           if (t_node <= 0_i32) cycle
-          local_dp = real(local_acc(lane, :), dp)*loc_scale_q
+          local_dp(m2l_harmonic_coef) = real(local_acc(lane, :), dp)*loc_scale_q
+          call m2l_unfold_local_order4(local_dp)
           state%local(1:35, t_node) = local_dp
           state%local_active(t_node) = merge(1_i32, 0_i32, coefficient_vector_is_active(local_dp))
         else
           slot = (group - 1_i32)*m2l_lane_width_sp + lane
-          local_dp = real(local_acc(lane, :), dp)*loc_scale_q
+          local_dp(m2l_harmonic_coef) = real(local_acc(lane, :), dp)*loc_scale_q
+          call m2l_unfold_local_order4(local_dp)
           state%m2l_slot_local(1:35, slot) = local_dp
           state%m2l_slot_active(slot) = merge(1_i32, 0_i32, coefficient_vector_is_active(local_dp))
         end if
