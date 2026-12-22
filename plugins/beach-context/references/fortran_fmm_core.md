@@ -456,6 +456,19 @@ lane が 1 node ずつ計算する場合と同じ順に足すので、通常精�
   組の列挙順に足す場合と同じで、組の数がそろうので空の step は少ない。展開次数 4 では添字を定数に展開した生成
   カーネル（`bem_coulomb_fmm_m2l_order4`、`tools/generate_m2l_order4_kernel.py` が作る）が、7 個の α の 4 lane 分を
   レジスタに置いたまま β を回す（足す順は汎用ループと同じ）
+- 単精度の M2L（`near_field_precision` が単精度で softening が 0 のとき）は 8 lane で、独立な成分だけを計算する。
+  $1/r$ の微分は Laplace 方程式 $D^{\gamma+2z}=-(D^{\gamma+2x}+D^{\gamma+2y})$ を満たすので、z の指数が 2 以上の
+  multipole 係数を残りの係数へ折り畳み（`m2l_fold_multipole_order4`）、local 係数も z の指数が 0 か 1 のものだけを求めて
+  残りを同じ式で埋める（`m2l_unfold_local_order4`）。係数は 35 個から 25 個、保存する微分は 165 個から 81 個、積和は
+  1225 回から 625 回になる。丸めを除いて全成分の計算と等しい
+- 単精度の M2L は、AVX-512 のある CPU では C の kernel `beach_m2l_group_order4_avx512`（同じ生成 script が作る）で計算する。
+  25 個の和を lane group の全 step にわたってレジスタに置いたまま、FMA で足し、2 step 先の微分表を先読みする。
+  CPU は実行時に調べ（`__builtin_cpu_supports`）、無ければ 0 を返して Fortran の `m2l_lane_step_order4_harmonic_sp` で計算する。
+  Fortran で書かないのは、ifx が `-fp-model precise` では FMA を出さず、倍精度側の丸めを変えずに一部の loop だけ
+  緩めることもできないためである。FMA の分だけ、2 つの経路の結果は丸めで違う
+- 単精度の近接場（panel の和と点電荷の和）も同じ形で、`beach_panel_field_sum_avx512` と `beach_point_field_sum_avx512`
+  （`src/physics/field_solver/panel/beach_near_field_avx512.c`）が平方根と除算を近似値と補正で置き換える。点がパネルに
+  近すぎて単精度では足りないものは、和に入れずに印を返し、`panel_field_sum_soa_sp` が印の付いたパネルだけを倍精度で加える
 - panel plan では各葉の近接 panel を像シフト込みの成分配列（`near_panels%vx` … `near_panels%area`）として build 時に保存し、
   点評価は葉の区間を 64 panel ずつ SIMD ループで評価して、リスト順に合算する（`panel_field_sum_translated`）
 - 近接 panel の成分表には、像と葉による重複を含む近接リストの 1 エントリにつき約 200 byte を各 rank で追加保持する
@@ -860,8 +873,9 @@ cold buildでは、再利用可能なoperator行列を初回だけ生成しま�
 - charge refresh:
   `update_state`, `p2m_leaf_moments`, `m2m_upward_pass`, `m2l_accumulate`, `l2l_downward_pass`
   （`src/physics/field_solver/fmm/internal/runtime/bem_coulomb_fmm_state_ops.f90`）、
-  展開次数 4 の M2L カーネル `m2l_lane_step_order4`
-  （生成ファイル `src/physics/field_solver/fmm/internal/runtime/bem_coulomb_fmm_m2l_order4.f90`）
+  展開次数 4 の M2L カーネル `m2l_lane_step_order4`（倍精度）と `m2l_lane_step_order4_harmonic_sp`（単精度）
+  （生成ファイル `src/physics/field_solver/fmm/internal/runtime/bem_coulomb_fmm_m2l_order4.f90`）、
+  単精度の AVX-512 版 `beach_m2l_group_order4_avx512`（生成ファイル `beach_m2l_order4_avx512.c`、同じ directory）
 - 評価:
   `eval_point`, `eval_points`
   （`src/physics/field_solver/fmm/internal/runtime/bem_coulomb_fmm_eval_ops.f90`）

@@ -1,5 +1,6 @@
 !> Coulomb FMM state 更新と upward/downward pass。
 module bem_coulomb_fmm_state_ops
+  use, intrinsic :: iso_c_binding, only: c_int
   use bem_kinds, only: dp, sp, i32, i64
   use bem_constants, only: eps0
   use bem_coulomb_fmm_types, only: fmm_plan_type, fmm_state_type, fmm_tree_type, initialize_fmm_state, reset_fmm_state, &
@@ -9,7 +10,7 @@ module bem_coulomb_fmm_state_ops
   use bem_mpi, only: mpi_context, mpi_get_rank_size, mpi_allgatherv_inplace_real_dp, mpi_allgatherv_inplace_i32
   use bem_coulomb_fmm_m2l_order4, only: m2l_lane_step_order4, m2l_lane_step_order4_harmonic_sp, &
                                         m2l_fold_multipole_order4, m2l_unfold_local_order4, &
-                                        m2l_harmonic_ncoef, m2l_harmonic_coef
+                                        m2l_group_order4_avx512, m2l_harmonic_ncoef, m2l_harmonic_coef
   implicit none
   private
 
@@ -556,42 +557,15 @@ contains
     type(fmm_state_type), intent(inout) :: state
     integer(i32), intent(in) :: g_begin, g_end
     logical, intent(in) :: direct_scatter
-    integer(i32) :: group, step, lane, s_node, t_node, slot
-    real(sp) :: local_acc(m2l_lane_width_sp, m2l_harmonic_ncoef), source_coeff(m2l_lane_width_sp, m2l_harmonic_ncoef)
+    integer(i32) :: group, lane, t_node, slot
+    real(sp) :: local_acc(m2l_lane_width_sp, m2l_harmonic_ncoef)
     real(dp) :: loc_scale_q(m2l_harmonic_ncoef), local_dp(35)
-    logical :: step_active
 
     if (plan%m2l_pair_count <= 0_i32) return
     loc_scale_q = state%near_q_scale*plan%m2l_loc_scale(m2l_harmonic_coef)
     !$omp do schedule(dynamic, 1)
     do group = g_begin, g_end
-      local_acc = 0.0_sp
-      do step = plan%m2l_group_start(group), plan%m2l_group_start(group + 1_i32) - 1_i32
-        step_active = .false.
-        do lane = 1_i32, m2l_lane_width_sp
-          s_node = plan%m2l_step_source(lane, step)
-          if (s_node > 0_i32) then
-            if (state%multipole_active(s_node) /= 0_i32) then
-              step_active = .true.
-              exit
-            end if
-          end if
-        end do
-        if (.not. step_active) cycle
-        do lane = 1_i32, m2l_lane_width_sp
-          s_node = plan%m2l_step_source(lane, step)
-          if (s_node > 0_i32) then
-            if (state%multipole_active(s_node) /= 0_i32) then
-              source_coeff(lane, :) = state%signed_multipole_sp(:, s_node)
-            else
-              source_coeff(lane, :) = 0.0_sp
-            end if
-          else
-            source_coeff(lane, :) = 0.0_sp
-          end if
-        end do
-        call m2l_lane_step_order4_harmonic_sp(source_coeff, plan%m2l_deriv_sp(:, :, step), local_acc)
-      end do
+      call accumulate_m2l_group_sp(plan, state, plan%m2l_group_start(group), plan%m2l_group_start(group + 1_i32) - 1_i32, local_acc)
       do lane = 1_i32, m2l_lane_width_sp
         if (direct_scatter) then
           t_node = plan%m2l_group_target(lane, group)
@@ -611,6 +585,50 @@ contains
     end do
     !$omp end do
   end subroutine m2l_accumulate_sp
+
+  !> step_begin から step_end までの M2L の寄与の和（無次元）を local_acc に返す。
+  subroutine accumulate_m2l_group_sp(plan, state, step_begin, step_end, local_acc)
+    type(fmm_plan_type), intent(in) :: plan
+    type(fmm_state_type), intent(in) :: state
+    integer(i32), intent(in) :: step_begin, step_end
+    real(sp), intent(out) :: local_acc(m2l_lane_width_sp, m2l_harmonic_ncoef)
+    real(sp) :: source_coeff(m2l_lane_width_sp, m2l_harmonic_ncoef)
+    integer(i32) :: step, lane, s_node
+    logical :: step_active
+
+    local_acc = 0.0_sp
+    if (step_end < step_begin) return
+    if (m2l_group_order4_avx512( &
+        step_end - step_begin + 1_i32, plan%m2l_step_source(1, step_begin), state%signed_multipole_sp, &
+        state%multipole_active, plan%m2l_deriv_sp(1, 1, step_begin), local_acc &
+        ) /= 0_c_int) return
+    do step = step_begin, step_end
+      step_active = .false.
+      do lane = 1_i32, m2l_lane_width_sp
+        s_node = plan%m2l_step_source(lane, step)
+        if (s_node > 0_i32) then
+          if (state%multipole_active(s_node) /= 0_i32) then
+            step_active = .true.
+            exit
+          end if
+        end if
+      end do
+      if (.not. step_active) cycle
+      do lane = 1_i32, m2l_lane_width_sp
+        s_node = plan%m2l_step_source(lane, step)
+        if (s_node > 0_i32) then
+          if (state%multipole_active(s_node) /= 0_i32) then
+            source_coeff(lane, :) = state%signed_multipole_sp(:, s_node)
+          else
+            source_coeff(lane, :) = 0.0_sp
+          end if
+        else
+          source_coeff(lane, :) = 0.0_sp
+        end if
+      end do
+      call m2l_lane_step_order4_harmonic_sp(source_coeff, plan%m2l_deriv_sp(:, :, step), local_acc)
+    end do
+  end subroutine accumulate_m2l_group_sp
 
   !> 4-lane double-precision M2L accumulation (order 4 uses generated kernel; general order uses index table).
   subroutine m2l_accumulate_dp(plan, state, g_begin, g_end, direct_scatter)

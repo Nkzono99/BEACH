@@ -3,12 +3,14 @@
 !! DP は係数 35・微分 165 をすべて使う。SP は softening のない 1/r が Laplace 方程式を満たすことを使い、
 !! z の指数が 0 か 1 の係数 25・微分 81 だけで計算する（残りは d_zz = -(d_xx + d_yy) で決まる）。
 module bem_coulomb_fmm_m2l_order4
+  use, intrinsic :: iso_c_binding, only: c_int
   use bem_kinds, only: dp, sp, i32
   implicit none
   private
 
   public :: m2l_lane_step_order4
   public :: m2l_lane_step_order4_harmonic_sp
+  public :: m2l_group_order4_avx512
   public :: m2l_fold_multipole_order4
   public :: m2l_unfold_local_order4
 
@@ -25,6 +27,19 @@ module bem_coulomb_fmm_m2l_order4
                                      84, 91, 92, 98, 99, 104, 105, 109, 110, 113, 114, 116, 117, 118, 119, 120, &
                                      128, 129, 136, 137, 143, 144, 149, 150, 154, 155, 158, 159, 161, 162, 163, 164, &
                                      165]
+
+  !> 8 個の target node の全 step を足す AVX-512 の SP カーネル（beach_m2l_order4_avx512.c）。source は step ごとの
+  !! source node（組がなければ 0）、multipole は折り畳んだ係数。CPU に AVX-512 がなければ何も書かずに 0 を返す。
+  interface
+    integer(c_int) function m2l_group_order4_avx512(nstep, source, multipole, active, deriv, acc) &
+      bind(C, name='beach_m2l_group_order4_avx512')
+      import :: c_int, sp, i32, m2l_harmonic_ncoef, m2l_harmonic_nderiv
+      integer(i32), intent(in), value :: nstep
+      integer(i32), intent(in) :: source(8, *), active(*)
+      real(sp), intent(in) :: multipole(m2l_harmonic_ncoef, *), deriv(8, m2l_harmonic_nderiv, *)
+      real(sp), intent(inout) :: acc(8, m2l_harmonic_ncoef)
+    end function m2l_group_order4_avx512
+  end interface
 
 contains
 
