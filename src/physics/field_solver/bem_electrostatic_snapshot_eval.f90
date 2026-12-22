@@ -2,6 +2,7 @@
 submodule(bem_electrostatic_snapshot) bem_electrostatic_snapshot_eval
   use bem_coulomb_fmm_periodic_nonzero_upper_vacuum, only: &
     upper_vacuum_eval_ok
+  use bem_finite, only: all_finite
   implicit none
 contains
 
@@ -205,7 +206,7 @@ contains
       error stop 'kneq0 potential-step output size mismatch.'
     end if
   end if
-  if (.not. all(ieee_is_finite(candidate_charge)) .or. .not. all(ieee_is_finite(mesh%q_elem))) then
+  if (.not. all_finite(candidate_charge) .or. .not. all_finite(mesh%q_elem)) then
     error stop 'kneq0 potential-step measurement requires finite charges.'
   end if
 
@@ -215,7 +216,7 @@ contains
 
   allocate (charge_step(mesh%nelem), potential_step(mesh%nelem))
   charge_step = candidate_charge - mesh%q_elem
-  if (.not. all(ieee_is_finite(charge_step))) then
+  if (.not. all_finite(charge_step)) then
     error stop 'kneq0 potential-step charge difference is not finite.'
   end if
   call self%nonzero_solver%compute_cached_kneq0_mesh_potential_step( &

@@ -85,6 +85,11 @@ source-dir = "tests/fortran"
 main = "test_panel_kernel.f90"
 
 [[test]]
+name = "test_finite"
+source-dir = "tests/fortran"
+main = "test_finite.f90"
+
+[[test]]
 name = "test_near_field_single_kernels"
 source-dir = "tests/fortran"
 main = "test_near_field_single_kernels.f90"

@@ -1,8 +1,8 @@
 !> 粒子軌道セグメントと三角形要素の交差判定を提供する衝突検出モジュール。
 module bem_collision
-  use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   use, intrinsic :: iso_fortran_env, only: error_unit
   use bem_kinds, only: dp, i32, i64
+  use bem_finite, only: is_finite, vectors_are_finite
   use bem_types, only: mesh_type, hit_info, particle_domain_config
   use bem_string_utils, only: lower_ascii
   use bem_status_codes, only: collision_query_ok, collision_query_image_limit, collision_query_index_range, &
@@ -30,7 +30,7 @@ contains
     logical :: use_periodic2
 
     use_periodic2 = .false.
-    if (any(.not. ieee_is_finite(p0)) .or. any(.not. ieee_is_finite(p1))) then
+    if (.not. vectors_are_finite(p0, p1)) then
       call initialize_hit(hit)
       status = collision_query_invalid_segment
       return
@@ -197,7 +197,13 @@ contains
   !> 事前計算済みの線分AABBと要素AABBの重なりを判定する。
   pure logical function segment_bbox_overlap_precomputed(seg_min, seg_max, bb_min, bb_max)
     real(dp), intent(in) :: seg_min(3), seg_max(3), bb_min(3), bb_max(3)
-    segment_bbox_overlap_precomputed = all(bb_max >= seg_min) .and. all(bb_min <= seg_max)
+    integer(i32) :: satisfied
+
+    ! 候補要素ごとに呼ぶ。`all(...)` と書くと ifx は 3 成分を数えるループにし、`.and.` でつなぐと予測できない分岐になる。
+    satisfied = merge(1_i32, 0_i32, bb_max(1) >= seg_min(1)) + merge(1_i32, 0_i32, bb_min(1) <= seg_max(1)) + &
+                merge(1_i32, 0_i32, bb_max(2) >= seg_min(2)) + merge(1_i32, 0_i32, bb_min(2) <= seg_max(2)) + &
+                merge(1_i32, 0_i32, bb_max(3) >= seg_min(3)) + merge(1_i32, 0_i32, bb_min(3) <= seg_max(3))
+    segment_bbox_overlap_precomputed = satisfied == 6_i32
   end function segment_bbox_overlap_precomputed
 
   !> 旧実装と同じ線形探索で最初の命中要素を探索する。
@@ -276,8 +282,8 @@ contains
 
     status = collision_query_ok
     if (any(mesh%grid_ncell <= 0_i32) .or. &
-        any(.not. (mesh%grid_inv_cell > 0.0d0)) .or. any(.not. ieee_is_finite(mesh%grid_inv_cell)) .or. &
-        any(.not. ieee_is_finite(mesh%grid_bb_min)) .or. any(.not. ieee_is_finite(mesh%grid_bb_max))) then
+        any(.not. (mesh%grid_inv_cell > 0.0d0)) .or. .not. vectors_are_finite(mesh%grid_inv_cell, mesh%grid_bb_min) .or. &
+        .not. vectors_are_finite(mesh%grid_bb_max, mesh%grid_bb_max)) then
       call report_collision_grid_stall('invalid_grid_geometry', mesh, p0, p1)
       status = collision_query_grid_stalled
       return
@@ -285,7 +291,7 @@ contains
 
     call segment_aabb_intersection_t(p0, d, mesh%grid_bb_min, mesh%grid_bb_max, hit_grid, t_entry, t_exit)
     if (.not. hit_grid) return
-    if (.not. ieee_is_finite(t_entry) .or. .not. ieee_is_finite(t_exit)) then
+    if (.not. is_finite(t_entry) .or. .not. is_finite(t_exit)) then
       call report_collision_grid_stall( &
         'nonfinite_aabb_interval', mesh, p0, p1, t_entry=t_entry, t_exit=t_exit &
         )
@@ -315,7 +321,7 @@ contains
         t_delta(axis) = huge(1.0d0)
       else
         cell_size = mesh%grid_cell_size(axis)
-        if (.not. ieee_is_finite(cell_size) .or. cell_size <= 0.0d0) then
+        if (.not. is_finite(cell_size) .or. cell_size <= 0.0d0) then
           call report_collision_grid_stall( &
             'invalid_cell_size', mesh, p0, p1, cell=cell, step=step, axis=axis, &
             t_entry=t_entry, t_exit=t_exit, t_cur=t_cur &
@@ -332,7 +338,7 @@ contains
           t_max(axis) = (mesh%grid_bb_min(axis) + real(cell(axis) - 1_i32, dp)*cell_size - p0(axis))/d(axis)
           t_delta(axis) = -cell_size/d(axis)
         end if
-        if (.not. ieee_is_finite(t_max(axis)) .or. .not. ieee_is_finite(t_delta(axis)) .or. &
+        if (.not. is_finite(t_max(axis)) .or. .not. is_finite(t_delta(axis)) .or. &
             t_delta(axis) <= 0.0d0) then
           call report_collision_grid_stall( &
             'invalid_axis_progress', mesh, p0, p1, cell=cell, step=step, axis=axis, &
@@ -354,7 +360,7 @@ contains
             return
           end if
           t_max(axis) = t_max(axis) + t_delta(axis)
-          if (.not. ieee_is_finite(t_max(axis))) then
+          if (.not. is_finite(t_max(axis))) then
             call report_collision_grid_stall( &
               'nonfinite_t_max_after_align', mesh, p0, p1, cell=cell, step=step, axis=axis, &
               iterations=align_iterations, t_entry=t_entry, t_exit=t_exit, t_cur=t_cur, &
@@ -384,7 +390,7 @@ contains
         status = collision_query_grid_stalled
         return
       end if
-      if (.not. ieee_is_finite(t_cur)) then
+      if (.not. is_finite(t_cur)) then
         call report_collision_grid_stall( &
           'nonfinite_t_cur', mesh, p0, p1, cell=cell, step=step, &
           iterations=traversal_iterations, t_entry=t_entry, t_exit=t_exit, t_cur=t_cur, &
@@ -396,7 +402,9 @@ contains
       if (t_cur > t_exit + t_eps) exit
       if (t_cur > best_t + t_eps) exit
 
-      if (any(cell < 1_i32) .or. any(cell > mesh%grid_ncell)) then
+      if (cell(1) < 1_i32 .or. cell(1) > mesh%grid_ncell(1) .or. &
+          cell(2) < 1_i32 .or. cell(2) > mesh%grid_ncell(2) .or. &
+          cell(3) < 1_i32 .or. cell(3) > mesh%grid_ncell(3)) then
         call report_collision_grid_stall( &
           'cell_out_of_range', mesh, p0, p1, cell=cell, step=step, &
           iterations=traversal_iterations, t_entry=t_entry, t_exit=t_exit, t_cur=t_cur, &
@@ -447,7 +455,7 @@ contains
       end do
 
       t_next = min(t_max(1), min(t_max(2), t_max(3)))
-      if (.not. ieee_is_finite(t_next) .or. t_next < t_cur - t_eps) then
+      if (.not. is_finite(t_next) .or. t_next < t_cur - t_eps) then
         call report_collision_grid_stall( &
           'invalid_t_next', mesh, p0, p1, cell=cell, step=step, &
           iterations=traversal_iterations, t_entry=t_entry, t_exit=t_exit, t_cur=t_cur, t_next=t_next, &
@@ -815,7 +823,7 @@ contains
 
     lower_bound = (seg_min - mesh_max - tol)/period_len
     upper_bound = (seg_max - mesh_min + tol)/period_len
-    if (.not. ieee_is_finite(lower_bound) .or. .not. ieee_is_finite(upper_bound)) then
+    if (.not. is_finite(lower_bound) .or. .not. is_finite(upper_bound)) then
       status = collision_query_index_range
       return
     end if

@@ -2,6 +2,7 @@
 module bem_particle_stepper
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   use bem_kinds, only: dp, i32, i64
+  use bem_finite, only: vectors_are_finite, vector_strictly_between
   use bem_types, only: mesh_type, particle_domain_config, hit_info, bc_open, bc_reflect, bc_periodic, bc_redistributed_reflect
   use bem_electrostatic_snapshot, only: electrostatic_snapshot_type, &
                                         eval_snapshot_local_e, eval_snapshot_local_phi, &
@@ -61,6 +62,7 @@ module bem_particle_stepper
   public :: advance_particle_step
   public :: advance_particle_step_upper_panel_fourier
   public :: resolve_particle_boundary_candidate
+  public :: point_strictly_inside_box
 
 contains
 
@@ -136,7 +138,7 @@ contains
 
     if (.not. sim%use_box) return
     ! Fast path: strictly inside the box on all 3 axes (no boundary crossing and no periodic wrap needed).
-    if (all(position > sim%box_min) .and. all(position < sim%box_max)) return
+    if (point_strictly_inside_box(sim, position)) return
     fraction = 1.0_dp
     crosses_boundary = .false.
     do axis = 1_i32, 3_i32
@@ -261,7 +263,7 @@ contains
       result%status = particle_step_invalid_boundary
       return
     end if
-    if (.not. all(ieee_is_finite(x_candidate)) .or. .not. all(ieee_is_finite(v_candidate))) then
+    if (.not. vectors_are_finite(x_candidate, v_candidate)) then
       result%status = particle_step_invalid_boundary
       return
     end if
@@ -317,7 +319,7 @@ contains
     result%x = x0
     result%v = v0
     if (.not. valid_particle_step_input(x0, v0, bfield, q, m, dt) .or. &
-        .not. all(ieee_is_finite(x_candidate)) .or. .not. all(ieee_is_finite(v_candidate))) then
+        .not. vectors_are_finite(x_candidate, v_candidate)) then
       result%status = particle_step_invalid_boundary
       return
     end if
@@ -501,7 +503,7 @@ contains
         result%status = particle_step_invalid_boundary
         return
       end if
-      if (.not. all(ieee_is_finite(x_trial)) .or. .not. all(ieee_is_finite(v_trial))) then
+      if (.not. vectors_are_finite(x_trial, v_trial)) then
         result%status = particle_step_invalid_boundary
         return
       end if
@@ -653,7 +655,7 @@ contains
     end if
     speed_scale = sqrt(event_speed2/chord_speed2)
     v_event = speed_scale*chord_velocity
-    if (.not. all(ieee_is_finite(x_event)) .or. .not. all(ieee_is_finite(v_event))) then
+    if (.not. vectors_are_finite(x_event, v_event)) then
       status = boundary_event_invalid_geometry
     end if
   end subroutine evaluate_boundary_state
@@ -896,14 +898,14 @@ contains
     class(particle_domain_config), intent(in) :: sim
     real(dp), intent(in) :: x(3)
 
-    inside = all(x > sim%box_min) .and. all(x < sim%box_max)
+    inside = vector_strictly_between(x, sim%box_min, sim%box_max)
   end function point_strictly_inside_box
 
   !> 粒子stepの有限値・質量・時間刻み入力を検証する。
   pure logical function valid_particle_step_input(x, v, b, q, m, dt) result(valid)
     real(dp), intent(in) :: x(3), v(3), b(3), q, m, dt
 
-    valid = all(ieee_is_finite(x)) .and. all(ieee_is_finite(v)) .and. all(ieee_is_finite(b)) .and. &
+    valid = vectors_are_finite(x, v) .and. all(ieee_is_finite(b)) .and. &
             ieee_is_finite(q) .and. ieee_is_finite(m) .and. m > 0.0_dp .and. &
             ieee_is_finite(dt) .and. dt >= 0.0_dp
   end function valid_particle_step_input

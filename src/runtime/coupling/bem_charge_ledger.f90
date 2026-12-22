@@ -2,6 +2,7 @@
 module bem_charge_ledger
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   use bem_kinds, only: dp, i32, i64
+  use bem_finite, only: all_finite
   implicit none
   private
 
@@ -279,7 +280,7 @@ contains
     real(dp) :: compensation, correction, scaled_sum, scaled_value, scale_value, updated_sum
     integer :: i
 
-    if (.not. all(ieee_is_finite(values))) error stop trim(context)//' contains a non-finite charge.'
+    if (.not. all_finite(values)) error stop trim(context)//' contains a non-finite charge.'
     if (size(values) == 0) then
       total = 0.0_dp
       return
