@@ -73,6 +73,7 @@ FORTRAN_L1_TARGETS ?= \
 	test_simulator_secondary_emission \
 	test_panel_moments \
 	test_panel_kernel \
+	test_near_field_single_kernels \
 	test_panel_geometry_near \
 	test_periodic2_cache_codec \
 	test_regularized_qr \

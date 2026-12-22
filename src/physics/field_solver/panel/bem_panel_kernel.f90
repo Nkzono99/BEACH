@@ -1,5 +1,6 @@
 !> Analytic free-space P0 triangle potential, field, principal value, and jump.
 module bem_panel_kernel
+  use, intrinsic :: iso_c_binding, only: c_int
   use bem_kinds, only: dp, sp, i32
   use bem_constants, only: eps0, k_coulomb
   use bem_panel_geometry, only: panel_geometry_type
@@ -20,8 +21,10 @@ module bem_panel_kernel
   public :: panel_field_sum_soa_dp
   public :: panel_potential_sum_soa_dp
   public :: panel_field_sum_soa_sp
+  public :: panel_field_sum_simd_sp
   public :: panel_potential_sum_soa_sp
   public :: point_field_sum_soa_sp
+  public :: point_field_sum_simd_sp
   public :: point_potential_sum_soa_sp
   public :: vector_log_sp, vector_atan2_sp
 
@@ -29,6 +32,35 @@ module bem_panel_kernel
   integer(i32), parameter :: panel_chunk = 64_i32
   !> Single-precision sums hand lanes whose edge ratio e/(ra+rb) reaches this value to the double kernel.
   real(sp), parameter :: near_edge_single_limit = 0.99_sp
+
+  !> AVX-512 の近接場和（beach_near_field_avx512.c）。CPU に AVX-512 がなければ何も書かずに 0 を返す。
+  interface
+    integer(c_int) function panel_field_sum_avx512( &
+      count, vx1, vy1, vz1, vx2, vy2, vz2, vx3, vy3, vz3, nx, ny, nz, two_area, plane_tol, &
+      edge1, edge2, edge3, ox1, oy1, oz1, ox2, oy2, oz2, ox3, oy3, oz3, sigma, edge_limit, &
+      target, field_sum, left_out, any_left_out &
+      ) bind(C, name='beach_panel_field_sum_avx512')
+      import :: c_int, sp, i32
+      integer(i32), intent(in), value :: count
+      real(sp), intent(in) :: vx1(*), vy1(*), vz1(*), vx2(*), vy2(*), vz2(*), vx3(*), vy3(*), vz3(*)
+      real(sp), intent(in) :: nx(*), ny(*), nz(*), two_area(*), plane_tol(*)
+      real(sp), intent(in) :: edge1(*), edge2(*), edge3(*)
+      real(sp), intent(in) :: ox1(*), oy1(*), oz1(*), ox2(*), oy2(*), oz2(*), ox3(*), oy3(*), oz3(*)
+      real(sp), intent(in) :: sigma(*)
+      real(sp), intent(in), value :: edge_limit
+      real(sp), intent(in) :: target(3)
+      real(sp), intent(inout) :: field_sum(3)
+      integer(i32), intent(inout) :: left_out(*), any_left_out
+    end function panel_field_sum_avx512
+
+    integer(c_int) function point_field_sum_avx512(count, px, py, pz, pq, target, field_sum) &
+      bind(C, name='beach_point_field_sum_avx512')
+      import :: c_int, sp, i32
+      integer(i32), intent(in), value :: count
+      real(sp), intent(in) :: px(*), py(*), pz(*), pq(*), target(3)
+      real(sp), intent(inout) :: field_sum(3)
+    end function point_field_sum_avx512
+  end interface
 
 contains
 
@@ -703,8 +735,8 @@ contains
     end if
   end subroutine panel_potential_sum_soa_dp
 
-  !> Unit-stride SoA single-precision analytic P0 near-field sum (8-wide AVX2 with inline transfer-free
-  !! atan2/log and direct SIMD reduction; rare on-plane/near-edge lanes fall back to DP).
+  !> Unit-stride SoA single-precision analytic P0 near-field sum. The SIMD kernel leaves out the rare panels whose plane or
+  !! edge is too close to the target; they are added here in double precision.
   subroutine panel_field_sum_soa_sp( &
     count, vx1, vy1, vz1, vx2, vy2, vz2, vx3, vy3, vz3, nx, ny, nz, two_area, plane_tol, &
     edge1, edge2, edge3, ox1, oy1, oz1, ox2, oy2, oz2, ox3, oy3, oz3, sigma, sigma_scale, &
@@ -719,22 +751,67 @@ contains
     real(dp), intent(in) :: sigma_scale, charge(:), shift1(*), shift2(*), target_local(3), target(3)
     type(panel_geometry_type), intent(in) :: geometry(:)
     real(dp), intent(inout) :: ex, ey, ez
-    real(sp) :: tx, ty, tz, sx, sy, sz, sig, ptol, height, ax, ay, az, bx, by, bz, cx, cy, cz
-    real(sp) :: ra, rb, rc, num, den, omega, l1, l2, l3, lmax, fb_sum, w_ok
-    real(sp) :: ay_a, ax_a, hi_a, lo_a, t_a, off_a, z_a, ang, u, e_l, f_l, z_l
+    real(sp) :: target_sp(3), field_sum(3)
     real(dp) :: potential, field(3), shift(3)
-    integer(i32) :: m, idx
+    integer(i32) :: m, idx, any_left_out, left_out(max(0_i32, count))
 
     if (count <= 0_i32) return
-    tx = real(target_local(1), sp)
-    ty = real(target_local(2), sp)
-    tz = real(target_local(3), sp)
+    target_sp = real(target_local, sp)
+    if (panel_field_sum_avx512( &
+        count, vx1, vy1, vz1, vx2, vy2, vz2, vx3, vy3, vz3, nx, ny, nz, two_area, plane_tol, &
+        edge1, edge2, edge3, ox1, oy1, oz1, ox2, oy2, oz2, ox3, oy3, oz3, sigma, near_edge_single_limit, &
+        target_sp, field_sum, left_out, any_left_out &
+        ) == 0_c_int) then
+      call panel_field_sum_simd_sp( &
+        count, vx1, vy1, vz1, vx2, vy2, vz2, vx3, vy3, vz3, nx, ny, nz, two_area, plane_tol, &
+        edge1, edge2, edge3, ox1, oy1, oz1, ox2, oy2, oz2, ox3, oy3, oz3, sigma, &
+        target_sp, field_sum, left_out, any_left_out &
+        )
+    end if
+    ex = ex + real(field_sum(1), dp)*sigma_scale
+    ey = ey + real(field_sum(2), dp)*sigma_scale
+    ez = ez + real(field_sum(3), dp)*sigma_scale
+    if (any_left_out == 0_i32) return
+    do m = 1_i32, count
+      if (left_out(m) == 0_i32) cycle
+      idx = src_idx(m)
+      shift = 0.0_dp
+      if (axes(1) > 0_i32) shift(axes(1)) = shift(axes(1)) + shift1(m)
+      if (axes(2) > 0_i32) shift(axes(2)) = shift(axes(2)) + shift2(m)
+      call panel_potential_field_translated(geometry(idx), shift, charge(idx), target, potential, field)
+      ex = ex + field(1)/k_coulomb
+      ey = ey + field(2)/k_coulomb
+      ez = ez + field(3)/k_coulomb
+    end do
+  end subroutine panel_field_sum_soa_sp
+
+  !> SIMD loop of `panel_field_sum_soa_sp` for CPUs without AVX-512 (inline transfer-free atan2/log). `left_out(m)` is 1
+  !! for the panels it leaves out of `field_sum`, 0 for the others; `any_left_out` tells whether there are any.
+  subroutine panel_field_sum_simd_sp( &
+    count, vx1, vy1, vz1, vx2, vy2, vz2, vx3, vy3, vz3, nx, ny, nz, two_area, plane_tol, &
+    edge1, edge2, edge3, ox1, oy1, oz1, ox2, oy2, oz2, ox3, oy3, oz3, sigma, &
+    target, field_sum, left_out, any_left_out &
+    )
+    integer(i32), intent(in) :: count
+    real(sp), intent(in) :: vx1(*), vy1(*), vz1(*), vx2(*), vy2(*), vz2(*), vx3(*), vy3(*), vz3(*)
+    real(sp), intent(in) :: nx(*), ny(*), nz(*), two_area(*), plane_tol(*)
+    real(sp), intent(in) :: edge1(*), edge2(*), edge3(*)
+    real(sp), intent(in) :: ox1(*), oy1(*), oz1(*), ox2(*), oy2(*), oz2(*), ox3(*), oy3(*), oz3(*)
+    real(sp), intent(in) :: sigma(*)
+    real(sp), intent(in) :: target(3)
+    real(sp), intent(out) :: field_sum(3)
+    integer(i32), intent(out) :: left_out(*), any_left_out
+    real(sp) :: tx, ty, tz, sx, sy, sz, sig, height, ax, ay, az, bx, by, bz, cx, cy, cz
+    real(sp) :: ra, rb, rc, num, den, omega, e1, e2, e3, s1, s2, s3, l1, l2, l3, w_ok
+    real(sp) :: ay_a, ax_a, hi_a, lo_a, t_a, off_a, z_a, ang, above, below, w, log2_e, f_l, z_l
+    integer(i32) :: m, out
+
+    tx = target(1); ty = target(2); tz = target(3)
     sx = 0.0_sp; sy = 0.0_sp; sz = 0.0_sp
-    fb_sum = 0.0_sp
-    !$omp simd reduction(+:sx, sy, sz, fb_sum)
+    any_left_out = 0_i32
+    !$omp simd reduction(+:sx, sy, sz) reduction(max:any_left_out)
     do m = 1_i32, count
       sig = sigma(m)
-      ptol = plane_tol(m)
       height = (tx - vx1(m))*nx(m) + (ty - vy1(m))*ny(m) + (tz - vz1(m))*nz(m)
       ax = vx1(m) - tx; ay = vy1(m) - ty; az = vz1(m) - tz
       bx = vx2(m) - tx; by = vy2(m) - ty; bz = vz2(m) - tz
@@ -745,22 +822,24 @@ contains
       num = -two_area(m)*height
       den = ra*rb*rc + (ax*bx + ay*by + az*bz)*rc + (bx*cx + by*cy + bz*cz)*ra + &
             (cx*ax + cy*ay + cz*az)*rb
-      l1 = edge1(m)/(ra + rb + tiny(1.0_sp))
-      l2 = edge2(m)/(rb + rc + tiny(1.0_sp))
-      l3 = edge3(m)/(rc + ra + tiny(1.0_sp))
-      lmax = l1
-      if (l2 > lmax) lmax = l2
-      if (l3 > lmax) lmax = l3
+      e1 = edge1(m); e2 = edge2(m); e3 = edge3(m)
+      s1 = ra + rb; s2 = rb + rc; s3 = rc + ra
       w_ok = 1.0_sp
-      if (abs(height) <= ptol) w_ok = 0.0_sp
-      if (lmax >= near_edge_single_limit) w_ok = 0.0_sp
-      fb_sum = fb_sum + (1.0_sp - w_ok)*abs(sig)
+      if (abs(height) <= plane_tol(m)) w_ok = 0.0_sp
+      if (e1 >= near_edge_single_limit*s1) w_ok = 0.0_sp
+      if (e2 >= near_edge_single_limit*s2) w_ok = 0.0_sp
+      if (e3 >= near_edge_single_limit*s3) w_ok = 0.0_sp
+      out = 0_i32
+      if ((1.0_sp - w_ok)*abs(sig) > 0.0_sp) out = 1_i32
+      left_out(m) = out
+      any_left_out = max(any_left_out, out)
       sig = w_ok*sig
       num = w_ok*num
       den = w_ok*den + (1.0_sp - w_ok)
-      l1 = w_ok*l1
-      l2 = w_ok*l2
-      l3 = w_ok*l3
+      e1 = w_ok*e1; e2 = w_ok*e2; e3 = w_ok*e3
+      s1 = w_ok*s1 + (1.0_sp - w_ok)
+      s2 = w_ok*s2 + (1.0_sp - w_ok)
+      s3 = w_ok*s3 + (1.0_sp - w_ok)
       ay_a = abs(num); ax_a = abs(den)
       if (ay_a > ax_a) then
         hi_a = ay_a; lo_a = ax_a
@@ -768,13 +847,15 @@ contains
         hi_a = ax_a; lo_a = ay_a
       end if
       if (hi_a < tiny(1.0_sp)) hi_a = tiny(1.0_sp)
-      t_a = lo_a/hi_a
-      if (t_a > 0.414213562_sp) then
+      off_a = 0.0_sp
+      t_a = lo_a
+      z_a = hi_a
+      if (lo_a > 0.414213562_sp*hi_a) then
         off_a = 0.785398163_sp
-        t_a = (t_a - 1.0_sp)/(t_a + 1.0_sp)
-      else
-        off_a = 0.0_sp
+        t_a = lo_a - hi_a
+        z_a = lo_a + hi_a
       end if
+      t_a = t_a/z_a
       z_a = t_a*t_a
       ang = (((8.05374449538e-2_sp*z_a - 1.38776856032e-1_sp)*z_a + 1.99777106478e-1_sp)*z_a - &
              3.33329491539e-1_sp)*z_a*t_a + t_a + off_a
@@ -782,60 +863,39 @@ contains
       if (den < 0.0_sp) ang = 3.141592654_sp - ang
       if (num < 0.0_sp) ang = -ang
       omega = -2.0_sp*ang
-      u = (1.0_sp + l1)/(1.0_sp - l1); e_l = 0.0_sp
-      if (u >= 16.0_sp) then; u = u*0.0625_sp; e_l = e_l + 4.0_sp; end if
-      if (u >= 4.0_sp) then; u = u*0.25_sp; e_l = e_l + 2.0_sp; end if
-      if (u >= 2.0_sp) then; u = u*0.5_sp; e_l = e_l + 1.0_sp; end if
-      if (u > 1.41421356_sp) then; u = u*0.5_sp; e_l = e_l + 1.0_sp; end if
-      f_l = (u - 1.0_sp)/(u + 1.0_sp); z_l = f_l*f_l
-      l1 = 2.0_sp*f_l*(1.0_sp + z_l*(0.33333334_sp + z_l*(0.20000000_sp + z_l*0.14285715_sp))) + 0.69314718_sp*e_l
-      u = (1.0_sp + l2)/(1.0_sp - l2); e_l = 0.0_sp
-      if (u >= 16.0_sp) then; u = u*0.0625_sp; e_l = e_l + 4.0_sp; end if
-      if (u >= 4.0_sp) then; u = u*0.25_sp; e_l = e_l + 2.0_sp; end if
-      if (u >= 2.0_sp) then; u = u*0.5_sp; e_l = e_l + 1.0_sp; end if
-      if (u > 1.41421356_sp) then; u = u*0.5_sp; e_l = e_l + 1.0_sp; end if
-      f_l = (u - 1.0_sp)/(u + 1.0_sp); z_l = f_l*f_l
-      l2 = 2.0_sp*f_l*(1.0_sp + z_l*(0.33333334_sp + z_l*(0.20000000_sp + z_l*0.14285715_sp))) + 0.69314718_sp*e_l
-      u = (1.0_sp + l3)/(1.0_sp - l3); e_l = 0.0_sp
-      if (u >= 16.0_sp) then; u = u*0.0625_sp; e_l = e_l + 4.0_sp; end if
-      if (u >= 4.0_sp) then; u = u*0.25_sp; e_l = e_l + 2.0_sp; end if
-      if (u >= 2.0_sp) then; u = u*0.5_sp; e_l = e_l + 1.0_sp; end if
-      if (u > 1.41421356_sp) then; u = u*0.5_sp; e_l = e_l + 1.0_sp; end if
-      f_l = (u - 1.0_sp)/(u + 1.0_sp); z_l = f_l*f_l
-      l3 = 2.0_sp*f_l*(1.0_sp + z_l*(0.33333334_sp + z_l*(0.20000000_sp + z_l*0.14285715_sp))) + 0.69314718_sp*e_l
+      ! log((s1 + e1)/(s1 - e1)) = 2 atanh(f) + log2_e*log(2): halve the ratio into [sqrt(1/2), sqrt(2)], then divide once.
+      above = s1 + e1; below = s1 - e1; w = 1.0_sp; log2_e = 0.0_sp
+      if (above >= 16.0_sp*below) then; above = above*0.0625_sp; w = w*0.0625_sp; log2_e = log2_e + 4.0_sp; end if
+      if (above >= 4.0_sp*below) then; above = above*0.25_sp; w = w*0.25_sp; log2_e = log2_e + 2.0_sp; end if
+      if (above >= 2.0_sp*below) then; above = above*0.5_sp; w = w*0.5_sp; log2_e = log2_e + 1.0_sp; end if
+      if (above > 1.41421356_sp*below) then; w = w*0.5_sp; log2_e = log2_e + 1.0_sp; end if
+      f_l = (e1*(1.0_sp + w) - s1*(1.0_sp - w))/(s1*(1.0_sp + w) - e1*(1.0_sp - w))
+      z_l = f_l*f_l
+      l1 = 2.0_sp*f_l*(1.0_sp + z_l*(0.33333334_sp + z_l*(0.20000000_sp + z_l*0.14285715_sp))) + 0.69314718_sp*log2_e
+      ! log((s2 + e2)/(s2 - e2)) = 2 atanh(f) + log2_e*log(2): halve the ratio into [sqrt(1/2), sqrt(2)], then divide once.
+      above = s2 + e2; below = s2 - e2; w = 1.0_sp; log2_e = 0.0_sp
+      if (above >= 16.0_sp*below) then; above = above*0.0625_sp; w = w*0.0625_sp; log2_e = log2_e + 4.0_sp; end if
+      if (above >= 4.0_sp*below) then; above = above*0.25_sp; w = w*0.25_sp; log2_e = log2_e + 2.0_sp; end if
+      if (above >= 2.0_sp*below) then; above = above*0.5_sp; w = w*0.5_sp; log2_e = log2_e + 1.0_sp; end if
+      if (above > 1.41421356_sp*below) then; w = w*0.5_sp; log2_e = log2_e + 1.0_sp; end if
+      f_l = (e2*(1.0_sp + w) - s2*(1.0_sp - w))/(s2*(1.0_sp + w) - e2*(1.0_sp - w))
+      z_l = f_l*f_l
+      l2 = 2.0_sp*f_l*(1.0_sp + z_l*(0.33333334_sp + z_l*(0.20000000_sp + z_l*0.14285715_sp))) + 0.69314718_sp*log2_e
+      ! log((s3 + e3)/(s3 - e3)) = 2 atanh(f) + log2_e*log(2): halve the ratio into [sqrt(1/2), sqrt(2)], then divide once.
+      above = s3 + e3; below = s3 - e3; w = 1.0_sp; log2_e = 0.0_sp
+      if (above >= 16.0_sp*below) then; above = above*0.0625_sp; w = w*0.0625_sp; log2_e = log2_e + 4.0_sp; end if
+      if (above >= 4.0_sp*below) then; above = above*0.25_sp; w = w*0.25_sp; log2_e = log2_e + 2.0_sp; end if
+      if (above >= 2.0_sp*below) then; above = above*0.5_sp; w = w*0.5_sp; log2_e = log2_e + 1.0_sp; end if
+      if (above > 1.41421356_sp*below) then; w = w*0.5_sp; log2_e = log2_e + 1.0_sp; end if
+      f_l = (e3*(1.0_sp + w) - s3*(1.0_sp - w))/(s3*(1.0_sp + w) - e3*(1.0_sp - w))
+      z_l = f_l*f_l
+      l3 = 2.0_sp*f_l*(1.0_sp + z_l*(0.33333334_sp + z_l*(0.20000000_sp + z_l*0.14285715_sp))) + 0.69314718_sp*log2_e
       sx = sx + sig*(nx(m)*omega + ox1(m)*l1 + ox2(m)*l2 + ox3(m)*l3)
       sy = sy + sig*(ny(m)*omega + oy1(m)*l1 + oy2(m)*l2 + oy3(m)*l3)
       sz = sz + sig*(nz(m)*omega + oz1(m)*l1 + oz2(m)*l2 + oz3(m)*l3)
     end do
-    ex = ex + real(sx, dp)*sigma_scale
-    ey = ey + real(sy, dp)*sigma_scale
-    ez = ez + real(sz, dp)*sigma_scale
-    if (fb_sum > 0.0_sp) then
-      do m = 1_i32, count
-        if (abs(sigma(m)) <= 0.0_sp) cycle
-        height = (tx - vx1(m))*nx(m) + (ty - vy1(m))*ny(m) + (tz - vz1(m))*nz(m)
-        ax = vx1(m) - tx; ay = vy1(m) - ty; az = vz1(m) - tz
-        bx = vx2(m) - tx; by = vy2(m) - ty; bz = vz2(m) - tz
-        cx = vx3(m) - tx; cy = vy3(m) - ty; cz = vz3(m) - tz
-        ra = sqrt(ax*ax + ay*ay + az*az)
-        rb = sqrt(bx*bx + by*by + bz*bz)
-        rc = sqrt(cx*cx + cy*cy + cz*cz)
-        l1 = edge1(m)/(ra + rb + tiny(1.0_sp))
-        l2 = edge2(m)/(rb + rc + tiny(1.0_sp))
-        l3 = edge3(m)/(rc + ra + tiny(1.0_sp))
-        if (abs(height) <= plane_tol(m) .or. max(l1, max(l2, l3)) >= near_edge_single_limit) then
-          idx = src_idx(m)
-          shift = 0.0_dp
-          if (axes(1) > 0_i32) shift(axes(1)) = shift(axes(1)) + shift1(m)
-          if (axes(2) > 0_i32) shift(axes(2)) = shift(axes(2)) + shift2(m)
-          call panel_potential_field_translated(geometry(idx), shift, charge(idx), target, potential, field)
-          ex = ex + field(1)/k_coulomb
-          ey = ey + field(2)/k_coulomb
-          ez = ez + field(3)/k_coulomb
-        end if
-      end do
-    end if
-  end subroutine panel_field_sum_soa_sp
+    field_sum = [sx, sy, sz]
+  end subroutine panel_field_sum_simd_sp
 
   !> Unit-stride SoA single-precision analytic P0 potential sum (8-wide AVX2).
   subroutine panel_potential_sum_soa_sp( &
@@ -973,13 +1033,27 @@ contains
     real(sp), intent(in) :: px(*), py(*), pz(*), pq(*)
     real(dp), intent(in) :: q_scale, target_local(3)
     real(dp), intent(inout) :: ex, ey, ez
+    real(sp) :: target_sp(3), field_sum(3)
+
+    if (count <= 0_i32) return
+    target_sp = real(target_local, sp)
+    if (point_field_sum_avx512(count, px, py, pz, pq, target_sp, field_sum) == 0_c_int) then
+      call point_field_sum_simd_sp(count, px, py, pz, pq, target_sp, field_sum)
+    end if
+    ex = ex + real(field_sum(1), dp)*q_scale
+    ey = ey + real(field_sum(2), dp)*q_scale
+    ez = ez + real(field_sum(3), dp)*q_scale
+  end subroutine point_field_sum_soa_sp
+
+  !> SIMD loop of `point_field_sum_soa_sp` for CPUs without AVX-512.
+  subroutine point_field_sum_simd_sp(count, px, py, pz, pq, target, field_sum)
+    integer(i32), intent(in) :: count
+    real(sp), intent(in) :: px(*), py(*), pz(*), pq(*), target(3)
+    real(sp), intent(out) :: field_sum(3)
     real(sp) :: tx, ty, tz, sx, sy, sz, dx, dy, dz, r2, inv_r, w
     integer(i32) :: m
 
-    if (count <= 0_i32) return
-    tx = real(target_local(1), sp)
-    ty = real(target_local(2), sp)
-    tz = real(target_local(3), sp)
+    tx = target(1); ty = target(2); tz = target(3)
     sx = 0.0_sp; sy = 0.0_sp; sz = 0.0_sp
     !$omp simd reduction(+:sx, sy, sz)
     do m = 1_i32, count
@@ -993,10 +1067,8 @@ contains
       sy = sy + w*dy
       sz = sz + w*dz
     end do
-    ex = ex + real(sx, dp)*q_scale
-    ey = ey + real(sy, dp)*q_scale
-    ez = ez + real(sz, dp)*q_scale
-  end subroutine point_field_sum_soa_sp
+    field_sum = [sx, sy, sz]
+  end subroutine point_field_sum_simd_sp
 
   !> Unit-stride SoA single-precision point-charge potential sum for well-separated near-field panel quadrature.
   subroutine point_potential_sum_soa_sp(count, px, py, pz, pq, q_scale, target_local, phi)
