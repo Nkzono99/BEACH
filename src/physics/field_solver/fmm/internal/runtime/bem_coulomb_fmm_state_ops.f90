@@ -359,6 +359,10 @@ contains
     end if
 
     if (plan%panel_source .and. plan%options%near_field_single) then
+      if (allocated(state%near_q_sp)) then
+        if (size(state%near_q_sp) /= plan%nsrc) deallocate (state%near_q_sp)
+      end if
+      if (.not. allocated(state%near_q_sp)) allocate (state%near_q_sp(plan%nsrc))
       n_p0 = 1_i32
       n_pt = 1_i32
       if (allocated(plan%near_panels_sp%p0_src_idx)) n_p0 = max(1_i32, int(size(plan%near_panels_sp%p0_src_idx), i32))
@@ -835,8 +839,9 @@ contains
   subroutine refresh_near_field_strengths(plan, state)
     type(fmm_plan_type), intent(in) :: plan
     type(fmm_state_type), intent(inout) :: state
-    integer(i32) :: leaf_idx, m, idx, b0, e0, b1, e1
+    integer(i32) :: leaf_idx, m, idx, b0, e0
     real(dp) :: q_scale, inv_q_scale, qv
+    real(sp) :: q_max
     logical :: active
 
     if (plan%nleaf <= 0_i32) return
@@ -853,33 +858,23 @@ contains
 
     if (plan%panel_source .and. plan%options%near_field_single) then
       !$omp do schedule(static)
+      do idx = 1_i32, plan%nsrc
+        qv = state%src_q(idx)
+        state%near_q_sp(idx) = merge(real(qv*inv_q_scale, sp), 0.0_sp, abs(qv) > tiny(1.0_dp))
+      end do
+      !$omp end do
+      !$omp do schedule(static)
       do leaf_idx = 1_i32, plan%nleaf
-        active = .false.
-        b0 = plan%near_panels_sp%p0_start(leaf_idx)
-        e0 = plan%near_panels_sp%p0_start(leaf_idx + 1_i32) - 1_i32
-        do m = b0, e0
-          idx = plan%near_panels_sp%p0_src_idx(m)
-          qv = state%src_q(idx)
-          if (abs(qv) > tiny(1.0_dp)) then
-            state%near_p0_sigma(m) = real(qv*inv_q_scale, sp)*plan%near_panels_sp%inv_area(m)
-            active = .true.
-          else
-            state%near_p0_sigma(m) = 0.0_sp
-          end if
-        end do
-        b1 = plan%near_panels_sp%pt_start(leaf_idx)
-        e1 = plan%near_panels_sp%pt_start(leaf_idx + 1_i32) - 1_i32
-        do m = b1, e1
-          idx = plan%near_panels_sp%pt_src_idx(m)
-          qv = state%src_q(idx)
-          if (abs(qv) > tiny(1.0_dp)) then
-            state%near_pt_q(m) = real(qv*inv_q_scale, sp)*plan%near_panels_sp%pt_w(m)
-            active = .true.
-          else
-            state%near_pt_q(m) = 0.0_sp
-          end if
-        end do
-        state%near_leaf_active(leaf_idx) = merge(1_i32, 0_i32, active)
+        q_max = 0.0_sp
+        call gather_near_strengths( &
+          plan%near_panels_sp%p0_start(leaf_idx), plan%near_panels_sp%p0_start(leaf_idx + 1_i32) - 1_i32, &
+          state%near_q_sp, plan%near_panels_sp%p0_src_idx, plan%near_panels_sp%inv_area, state%near_p0_sigma, q_max &
+          )
+        call gather_near_strengths( &
+          plan%near_panels_sp%pt_start(leaf_idx), plan%near_panels_sp%pt_start(leaf_idx + 1_i32) - 1_i32, &
+          state%near_q_sp, plan%near_panels_sp%pt_src_idx, plan%near_panels_sp%pt_w, state%near_pt_q, q_max &
+          )
+        state%near_leaf_active(leaf_idx) = merge(1_i32, 0_i32, q_max > 0.0_sp)
       end do
       !$omp end do
     else if (plan%panel_source) then
@@ -909,6 +904,24 @@ contains
       !$omp end do
     end if
   end subroutine refresh_near_field_strengths
+
+  !> 近接 source の表の first から last へ、電荷 q(src_idx) と重みの積を書く。q_max は渡した値と |q| の最大。
+  subroutine gather_near_strengths(first, last, q, src_idx, weight, strength, q_max)
+    integer(i32), intent(in) :: first, last
+    real(sp), contiguous, intent(in) :: q(:), weight(:)
+    integer(i32), contiguous, intent(in) :: src_idx(:)
+    real(sp), contiguous, intent(inout) :: strength(:)
+    real(sp), intent(inout) :: q_max
+    real(sp) :: q_m
+    integer(i32) :: m
+
+    !$omp simd private(q_m) reduction(max:q_max)
+    do m = first, last
+      q_m = q(src_idx(m))
+      strength(m) = q_m*weight(m)
+      q_max = max(q_max, abs(q_m))
+    end do
+  end subroutine gather_near_strengths
 
   !> 局所展開を評価用の木 target_tree（plan%target_tree か plan%source_tree）の根から葉へ L2L で下ろす。
   subroutine l2l_downward_pass(plan, target_tree, state)

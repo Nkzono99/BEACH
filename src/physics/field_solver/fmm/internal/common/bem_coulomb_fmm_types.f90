@@ -274,6 +274,8 @@ module bem_coulomb_fmm_types
     !> Per-batch pre-scaled near-field source strengths (refreshed in update_state) and pre-packed leaf local coeffs.
     real(dp) :: near_q_scale = 0.0_dp
     real(dp) :: near_p0_scale = 0.0_dp
+    !> 要素ごとの near_q_scale で割った電荷。葉ごとの近接 source の表へはここから集める。
+    real(sp), allocatable :: near_q_sp(:)
     real(sp), allocatable :: near_p0_sigma(:)
     real(sp), allocatable :: near_pt_q(:)
     real(dp), allocatable :: near_dp_sigma(:)
@@ -331,6 +333,7 @@ contains
     if (allocated(state%signed_multipole_sp)) deallocate (state%signed_multipole_sp)
     if (allocated(state%m2l_slot_local)) deallocate (state%m2l_slot_local)
     if (allocated(state%m2l_slot_active)) deallocate (state%m2l_slot_active)
+    if (allocated(state%near_q_sp)) deallocate (state%near_q_sp)
     if (allocated(state%near_p0_sigma)) deallocate (state%near_p0_sigma)
     if (allocated(state%near_pt_q)) deallocate (state%near_pt_q)
     if (allocated(state%near_dp_sigma)) deallocate (state%near_dp_sigma)
