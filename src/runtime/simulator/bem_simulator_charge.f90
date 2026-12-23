@@ -2,6 +2,7 @@
 submodule(bem_simulator) bem_simulator_charge
   use, intrinsic :: iso_fortran_env, only: error_unit
   use bem_charge_ledger, only: checked_accumulate_charge, finite_charge_sum
+  use bem_finite, only: all_finite
   use bem_runtime_modes, only: surface_charge_closure_id, surface_charge_closure_fixed_current, &
                                surface_charge_closure_neutral_return, closure_mode_none, closure_mode_target, &
                                closure_mode_tracked_source
@@ -17,7 +18,7 @@ contains
 
   module procedure commit_batch_charge
   real(dp) :: norm_dq, norm_q
-  if (.not. all(ieee_is_finite(mesh%q_elem))) then
+  if (.not. all_finite(mesh%q_elem)) then
     error stop 'committed surface charge is not finite before batch update.'
   end if
   workspace%q_before = mesh%q_elem
@@ -31,7 +32,7 @@ contains
       )
     mesh%q_elem = mesh%q_elem + workspace%dq
   end if
-  if (.not. all(ieee_is_finite(mesh%q_elem))) then
+  if (.not. all_finite(mesh%q_elem)) then
     error stop 'batch surface-charge update produced a non-finite charge.'
   end if
   ! adaptive candidate は prepare 側で既に等電位化済み。
@@ -42,7 +43,7 @@ contains
     mesh%q_elem, -workspace%q_before, 'batch surface-charge difference' &
     )
   workspace%dq = mesh%q_elem - workspace%q_before
-  if (.not. all(ieee_is_finite(workspace%dq))) then
+  if (.not. all_finite(workspace%dq)) then
     error stop 'batch surface-charge difference is not finite.'
   end if
   norm_dq = stable_l2_norm(workspace%dq)
@@ -59,7 +60,7 @@ contains
     mesh%q_elem, workspace%dq, 'adaptive candidate surface-charge update' &
     )
   workspace%candidate_charge = mesh%q_elem + workspace%dq
-  if (.not. all(ieee_is_finite(workspace%candidate_charge))) then
+  if (.not. all_finite(workspace%candidate_charge)) then
     error stop 'adaptive candidate charge is not finite.'
   end if
   if (conductor%active()) then
@@ -80,7 +81,7 @@ contains
     character(len=*), intent(in) :: operation
     integer :: i
 
-    if (.not. all(ieee_is_finite(base)) .or. .not. all(ieee_is_finite(increment))) then
+    if (.not. all_finite(base) .or. .not. all_finite(increment)) then
       error stop trim(operation)//' contains a non-finite operand.'
     end if
     do i = 1, size(base)
@@ -652,11 +653,11 @@ contains
                                    ledger%injected_from_remote, ledger%emitted_from_surface, ledger%absorbed_on_surface, &
                                    ledger%escaped_to_infinity, ledger%discarded_unresolved &
                                    ]
-  if (.not. all(ieee_is_finite(workspace%ledger_charge_values))) then
+  if (.not. all_finite(workspace%ledger_charge_values)) then
     error stop 'local batch charge ledger contains non-finite fluxes before MPI reduction.'
   end if
   call mpi_allreduce_sum_real_dp_array(mpi, workspace%ledger_charge_values)
-  if (.not. all(ieee_is_finite(workspace%ledger_charge_values))) then
+  if (.not. all_finite(workspace%ledger_charge_values)) then
     error stop 'global batch charge ledger overflowed during MPI reduction.'
   end if
   ledger%injected_from_remote = workspace%ledger_charge_values(1:n)

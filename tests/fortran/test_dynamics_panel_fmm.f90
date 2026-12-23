@@ -3,7 +3,8 @@ program test_dynamics_panel_fmm
   use bem_kinds, only: dp, i32
   use bem_types, only: mesh_type, sim_config
   use bem_templates, only: make_plane
-  use bem_field_solver, only: field_solver_type
+  use bem_field_solver, only: field_solver_type, &
+                              eval_e_field_solver, eval_potential_field_solver
   use bem_physics_config_types, only: periodic2_physics_config
   use bem_panel_surface_sides, only: resolve_panel_surface_sides, panel_surface_side_ok
   use test_support, only: test_init, test_begin, test_end, test_summary, assert_true, assert_equal_i32
@@ -48,10 +49,10 @@ program test_dynamics_panel_fmm
   call fmm_solver%init(mesh, fmm_sim)
 
   target = [0.17_dp, -0.21_dp, 0.42_dp]
-  call direct_solver%eval_e(mesh, target, direct_e)
-  call fmm_solver%eval_e(mesh, target, fmm_e)
-  call direct_solver%eval_potential(mesh, direct_sim, target, direct_phi)
-  call fmm_solver%eval_potential(mesh, fmm_sim, target, fmm_phi)
+  call eval_e_field_solver(direct_solver, mesh, target, direct_e)
+  call eval_e_field_solver(fmm_solver, mesh, target, fmm_e)
+  call eval_potential_field_solver(direct_solver, mesh, direct_sim, target, direct_phi)
+  call eval_potential_field_solver(fmm_solver, mesh, fmm_sim, target, fmm_phi)
   rel_e = sqrt(sum((fmm_e - direct_e)**2))/max(sqrt(sum(direct_e*direct_e)), tiny(1.0_dp))
   rel_phi = abs(fmm_phi - direct_phi)/max(abs(direct_phi), tiny(1.0_dp))
   call assert_true(rel_e < fmm_relative_tolerance, 'panel FMM adapter field error exceeds tolerance')
@@ -70,10 +71,10 @@ program test_dynamics_panel_fmm
     mesh%q_elem(element) = 1.0e-12_dp*(0.6_dp + 0.3_dp*cos(0.5_dp*real(element, dp)))
   end do
   call fmm_solver%refresh(mesh)
-  call direct_solver%eval_e(mesh, target, direct_e)
-  call fmm_solver%eval_e(mesh, target, fmm_e)
-  call direct_solver%eval_potential(mesh, direct_sim, target, direct_phi)
-  call fmm_solver%eval_potential(mesh, fmm_sim, target, fmm_phi)
+  call eval_e_field_solver(direct_solver, mesh, target, direct_e)
+  call eval_e_field_solver(fmm_solver, mesh, target, fmm_e)
+  call eval_potential_field_solver(direct_solver, mesh, direct_sim, target, direct_phi)
+  call eval_potential_field_solver(fmm_solver, mesh, fmm_sim, target, fmm_phi)
   rel_e = sqrt(sum((fmm_e - direct_e)**2))/max(sqrt(sum(direct_e*direct_e)), tiny(1.0_dp))
   rel_phi = abs(fmm_phi - direct_phi)/max(abs(direct_phi), tiny(1.0_dp))
   call assert_true(rel_e < fmm_relative_tolerance, 'refreshed panel FMM field error exceeds tolerance')
@@ -86,8 +87,8 @@ program test_dynamics_panel_fmm
   fmm_sim%solver%tree_min_nelem = mesh%nelem
   call fmm_solver%init(mesh, fmm_sim)
   call assert_true(trim(fmm_solver%mode) == 'fmm', 'panel auto case at tree_min_nelem must select FMM')
-  call direct_solver%eval_e(mesh, target, direct_e)
-  call fmm_solver%eval_e(mesh, target, fmm_e)
+  call eval_e_field_solver(direct_solver, mesh, target, direct_e)
+  call eval_e_field_solver(fmm_solver, mesh, target, fmm_e)
   rel_e = sqrt(sum((fmm_e - direct_e)**2))/max(sqrt(sum(direct_e*direct_e)), tiny(1.0_dp))
   call assert_true(rel_e < fmm_relative_tolerance, 'auto panel kernel must evaluate the FMM panel field')
   call test_end()
@@ -124,8 +125,8 @@ contains
       call check_fields(solver, reference, small_mesh, sim, reference_sim, r)
       if (trim(sim%solver%method) == 'fmm') then
         call solver%refresh(empty_mesh)
-        call solver%eval_e(empty_mesh, r, actual_e)
-        call solver%eval_potential(empty_mesh, sim, r, actual_phi)
+        call eval_e_field_solver(solver, empty_mesh, r, actual_e)
+        call eval_potential_field_solver(solver, empty_mesh, sim, r, actual_phi)
         call assert_true(all(actual_e == 0.0_dp), 'empty mesh must have zero field')
         call assert_true(actual_phi == 0.0_dp, 'empty mesh must have zero potential')
         call solver%refresh(small_mesh)
@@ -153,10 +154,10 @@ contains
     real(dp), intent(in) :: r(3)
     real(dp) :: actual_e(3), expected_e(3), actual_phi, expected_phi
 
-    call solver%eval_e(current_mesh, r, actual_e)
-    call reference%eval_e(current_mesh, r, expected_e)
-    call solver%eval_potential(current_mesh, sim, r, actual_phi)
-    call reference%eval_potential(current_mesh, reference_sim, r, expected_phi)
+    call eval_e_field_solver(solver, current_mesh, r, actual_e)
+    call eval_e_field_solver(reference, current_mesh, r, expected_e)
+    call eval_potential_field_solver(solver, current_mesh, sim, r, actual_phi)
+    call eval_potential_field_solver(reference, current_mesh, reference_sim, r, expected_phi)
     call assert_true(maxval(abs(actual_e - expected_e)) < 1.0e-10_dp*maxval(abs(expected_e)), &
                      'reused solver field must match direct panel integration')
     call assert_true(abs(actual_phi - expected_phi) < 1.0e-10_dp*abs(expected_phi), &

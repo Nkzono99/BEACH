@@ -1,12 +1,13 @@
 !> バッチ粒子の生成と追跡を実装する。連成反復と受理判定は主ループが管理する。
 submodule(bem_simulator) bem_simulator_particles
   use bem_constants, only: qe, k_boltzmann
+  use bem_finite, only: vectors_are_finite
   use bem_secondary_emission
   use bem_photoelectron_injection, only: sample_photo_emission_velocity, build_tangent_basis, &
                                          canonicalize_periodic_emission_position
   use bem_particles, only: allocate_particles, extend_particles, reserve_particles, particle_capacity
   use bem_outflow_spectrum, only: outflow_spectrum_bin
-  use bem_particle_stepper, only: particle_substep_needs_halving
+  use bem_particle_stepper, only: particle_substep_needs_halving, point_strictly_inside_box
   use bem_counter_rng, only: counter_child_id
   implicit none
 contains
@@ -298,7 +299,7 @@ contains
     step_loop: do while (step <= app%sim%max_step)
       if (adaptive_substeps .and. .not. have_field_ref) then
         ! The first reference field is the field where the particle starts its track.
-        call snapshot%eval_local_e(mesh, x0, field_ref, leaf_hint=leaf_hint)
+        call eval_snapshot_local_e(snapshot, mesh, x0, field_ref, leaf_hint=leaf_hint)
         have_field_ref = .true.
       end if
       chunk_steps = 1_i32
@@ -324,7 +325,7 @@ contains
             q_p, m_p, h, x1, v1, sampled_electric_field, leaf_hint=leaf_hint &
             )
           if (.not. adaptive_substeps) exit halve_loop
-          if (.not. all(ieee_is_finite(x1)) .or. .not. all(ieee_is_finite(v1))) exit halve_loop
+          if (.not. vectors_are_finite(x1, v1)) exit halve_loop
           if (step_growth) then
             if (.not. particle_substep_needs_halving(sampled_electric_field, field_ref, q_p, x0, x1, &
                                                      app%sim%substep%field_change_max, energy_floor)) exit halve_loop
@@ -342,14 +343,14 @@ contains
         rng_step = int(step, i64)
         if (adaptive_substeps) rng_step = int(step, i64)*65536_i64 + int(sub_index, i64)
         boundary_rng_counter = [int(batch_idx, i64), int(rng_tag, i64), rng_id_p, rng_step]
-        if (.not. all(ieee_is_finite(x1)) .or. .not. all(ieee_is_finite(v1))) then
+        if (.not. vectors_are_finite(x1, v1)) then
           call record_collision_failure(particle_step_invalid_boundary, i, step, x0, v0)
           particle_done = .true.
           exit sub_loop
         end if
         call find_first_hit(mesh, x0, x1, hit, sim=particle_sim, status=collision_status)
-        candidate_inside = .not. particle_sim%use_box .or. &
-                           (all(x1 > particle_sim%box_min) .and. all(x1 < particle_sim%box_max))
+        candidate_inside = .not. particle_sim%use_box
+        if (.not. candidate_inside) candidate_inside = point_strictly_inside_box(particle_sim, x1)
         used_event_resolver = .false.
         if (collision_status /= collision_query_ok) then
           if (.not. candidate_inside) then

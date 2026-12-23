@@ -6,7 +6,8 @@ program test_dynamics_field_solver
   use bem_types, only: mesh_type, sim_config, surface_model_conductor
   use bem_mesh, only: init_mesh
   use bem_templates, only: make_plane, make_sphere
-  use bem_field_solver, only: field_solver_type, resolve_field_solver_tree_params
+  use bem_field_solver, only: field_solver_type, resolve_field_solver_tree_params, &
+                              eval_e_field_solver, eval_potential_field_solver
   use bem_physics_config_types, only: periodic2_physics_config
   use bem_panel_surface_sides, only: resolve_panel_surface_sides, panel_surface_side_ok
   use bem_panel_geometry, only: panel_geometry_type, init_panel_geometry, panel_geometry_ok
@@ -201,11 +202,11 @@ contains
 
     ! The far target accepts tree nodes, so the comparison sees the refreshed node moments.
     r = [30.0d0, 5.0d0, -4.0d0]
-    call solver%eval_e(mesh_tree, r, e_init)
-    call solver%eval_potential(mesh_tree, sim, r, phi_init)
+    call eval_e_field_solver(solver, mesh_tree, r, e_init)
+    call eval_potential_field_solver(solver, mesh_tree, sim, r, phi_init)
     call solver%refresh(mesh_tree)
-    call solver%eval_e(mesh_tree, r, e_tree)
-    call solver%eval_potential(mesh_tree, sim, r, phi_tree)
+    call eval_e_field_solver(solver, mesh_tree, r, e_tree)
+    call eval_potential_field_solver(solver, mesh_tree, sim, r, phi_tree)
     call assert_unchanged_refresh(e_init, e_tree, phi_init, phi_tree, 'treecode')
 
     call random_seed(size=seed_size)
@@ -231,7 +232,7 @@ contains
       end if
 
       e_direct = panel_sum_field(mesh_tree, r)
-      call solver%eval_e(mesh_tree, r, e_tree)
+      call eval_e_field_solver(solver, mesh_tree, r, e_tree)
       ! MAX may drop a NaN argument, so the treecode field is checked before its error is folded in.
       call assert_true(all(ieee_is_finite(e_tree)), 'treecode returned a non-finite field')
 
@@ -274,7 +275,7 @@ contains
 
       call solver%refresh(mesh_tree)
       e_direct = panel_sum_field(mesh_tree, r)
-      call solver%eval_e(mesh_tree, r, e_tree)
+      call eval_e_field_solver(solver, mesh_tree, r, e_tree)
 
       norm_direct = sqrt(sum(e_direct*e_direct))
       call assert_true(norm_direct > 0.0d0, 'mixed-sign direct field must be nonzero')
@@ -343,13 +344,13 @@ contains
     call solver%init(mesh_direct, sim)
 
     r = [8.0d-5, -6.0d-5, 7.0d-5]
-    call solver%eval_e(mesh_direct, r, e_init)
-    call solver%eval_potential(mesh_direct, sim, r, phi_init)
+    call eval_e_field_solver(solver, mesh_direct, r, e_init)
+    call eval_potential_field_solver(solver, mesh_direct, sim, r, phi_init)
     call solver%refresh(mesh_direct)
     e_direct = panel_sum_field(mesh_direct, r)
-    call solver%eval_e(mesh_direct, r, e_solver)
+    call eval_e_field_solver(solver, mesh_direct, r, e_solver)
     phi_direct = panel_sum_potential(mesh_direct, r)
-    call solver%eval_potential(mesh_direct, sim, r, phi_solver)
+    call eval_potential_field_solver(solver, mesh_direct, sim, r, phi_solver)
 
     call assert_unchanged_refresh(e_init, e_solver, phi_init, phi_solver, 'direct')
     norm_direct = sqrt(sum(e_direct*e_direct))
@@ -380,7 +381,7 @@ contains
 
     r = [8.0d-5, -6.0d-5, 7.0d-5]
     e_direct = panel_sum_field(mesh_tree, r)
-    call solver%eval_e(mesh_tree, r, e_tree)
+    call eval_e_field_solver(solver, mesh_tree, r, e_tree)
 
     norm_direct = sqrt(sum(e_direct*e_direct))
     rel_err = sqrt(sum((e_tree - e_direct)*(e_tree - e_direct)))/norm_direct
@@ -408,13 +409,13 @@ contains
     call solver%init(mesh_fmm, sim)
 
     r = [8.0d-5, -6.0d-5, 7.0d-5]
-    call solver%eval_e(mesh_fmm, r, e_init)
-    call solver%eval_potential(mesh_fmm, sim, r, phi_init)
+    call eval_e_field_solver(solver, mesh_fmm, r, e_init)
+    call eval_potential_field_solver(solver, mesh_fmm, sim, r, phi_init)
     call solver%refresh(mesh_fmm)
     e_direct = panel_sum_field(mesh_fmm, r)
-    call solver%eval_e(mesh_fmm, r, e_fmm)
+    call eval_e_field_solver(solver, mesh_fmm, r, e_fmm)
     phi_direct = panel_sum_potential(mesh_fmm, r)
-    call solver%eval_potential(mesh_fmm, sim, r, phi_fmm)
+    call eval_potential_field_solver(solver, mesh_fmm, sim, r, phi_fmm)
     call assert_unchanged_refresh(e_init, e_fmm, phi_init, phi_fmm, 'fmm')
 
     norm_direct = sqrt(sum(e_direct*e_direct))
@@ -461,9 +462,9 @@ contains
     do k = 1_i32, 2_i32
       r = targets(:, k)
       e_direct = panel_sum_field(mesh_fmm, r)
-      call solver%eval_e(mesh_fmm, r, e_fmm)
+      call eval_e_field_solver(solver, mesh_fmm, r, e_fmm)
       phi_direct = panel_sum_potential(mesh_fmm, r)
-      call solver%eval_potential(mesh_fmm, sim, r, phi_fmm)
+      call eval_potential_field_solver(solver, mesh_fmm, sim, r, phi_fmm)
 
       norm_direct = sqrt(sum(e_direct*e_direct))
       rel_err = sqrt(sum((e_fmm - e_direct)*(e_fmm - e_direct)))/norm_direct
@@ -499,8 +500,8 @@ contains
     call solver%init(mesh_panel, sim)
 
     target = [0.2_dp, 0.3_dp, 0.4_dp]
-    call solver%eval_e(mesh_panel, target, field)
-    call solver%eval_potential(mesh_panel, sim, target, potential)
+    call eval_e_field_solver(solver, mesh_panel, target, field)
+    call eval_potential_field_solver(solver, mesh_panel, sim, target, potential)
     call init_panel_geometry(v0(:, 1), v1(:, 1), v2(:, 1), geometry, status)
     call panel_potential_field( &
       geometry, mesh_panel%q_elem(1), target, panel_side_principal_value, expected_potential, expected_field &
@@ -567,14 +568,14 @@ contains
       )
 
     near_target = mesh_panel%centers(:, 1)
-    call direct_solver%eval_e(mesh_panel, near_target, direct_field)
-    call tree_solver%eval_e(mesh_panel, near_target, tree_field)
+    call eval_e_field_solver(direct_solver, mesh_panel, near_target, direct_field)
+    call eval_e_field_solver(tree_solver, mesh_panel, near_target, tree_field)
     call assert_allclose_1d( &
       tree_field, direct_field, 1.0e-12_dp*max(1.0_dp, maxval(abs(direct_field))), &
       'triangle panel tree near field must use the exact panel kernel' &
       )
-    call direct_solver%eval_potential(mesh_panel, direct_sim, near_target, direct_potential)
-    call tree_solver%eval_potential(mesh_panel, tree_sim, near_target, tree_potential)
+    call eval_potential_field_solver(direct_solver, mesh_panel, direct_sim, near_target, direct_potential)
+    call eval_potential_field_solver(tree_solver, mesh_panel, tree_sim, near_target, tree_potential)
     call assert_close_dp( &
       tree_potential, direct_potential, 1.0e-12_dp*max(1.0_dp, abs(direct_potential)), &
       'triangle panel tree near potential must use the exact panel kernel' &
@@ -587,8 +588,8 @@ contains
     distance = sqrt(sum(displacement*displacement))
     expected_field = k_coulomb*total_charge*displacement/(distance**3)
     expected_potential = k_coulomb*total_charge/distance
-    call tree_solver%eval_e(mesh_panel, far_target, tree_field)
-    call tree_solver%eval_potential(mesh_panel, tree_sim, far_target, tree_potential)
+    call eval_e_field_solver(tree_solver, mesh_panel, far_target, tree_field)
+    call eval_potential_field_solver(tree_solver, mesh_panel, tree_sim, far_target, tree_potential)
     call assert_allclose_1d( &
       tree_field, expected_field, 1.0e-12_dp*max(1.0_dp, maxval(abs(expected_field))), &
       'triangle panel tree far field must use the node monopole' &

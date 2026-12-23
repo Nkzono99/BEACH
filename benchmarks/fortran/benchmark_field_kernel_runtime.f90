@@ -2,7 +2,8 @@ program benchmark_field_kernel_runtime
   use bem_kinds, only: dp, i32
   use bem_types, only: mesh_type
   use bem_app_config, only: app_config, load_app_config, build_mesh_from_config
-  use bem_field_solver, only: field_solver_type
+  use bem_field_solver, only: field_solver_type, &
+                              eval_e_field_solver, eval_potential_field_solver
   use bem_performance_profile, only: perf_wall_time_seconds
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   implicit none
@@ -52,8 +53,8 @@ program benchmark_field_kernel_runtime
   allocate (volume_targets(3, target_count), near_targets(3, target_count))
   call build_targets(cfg, mesh, volume_targets, near_targets)
 
-  call solver%eval_e(mesh, volume_targets(:, 1), warmup_field)
-  call solver%eval_potential(mesh, cfg%sim, volume_targets(:, 1), warmup_potential)
+  call eval_e_field_solver(solver, mesh, volume_targets(:, 1), warmup_field)
+  call eval_potential_field_solver(solver, mesh, cfg%sim, volume_targets(:, 1), warmup_potential)
   call time_field_evaluations(solver, mesh, volume_targets, e_volume_seconds, e_volume_checksum)
   call time_field_evaluations(solver, mesh, near_targets, e_near_seconds, e_near_checksum)
   call time_potential_evaluations(solver, mesh, cfg, volume_targets, phi_volume_seconds, phi_volume_checksum)
@@ -106,7 +107,7 @@ contains
     checksum = 0.0_dp
     start_time = perf_wall_time_seconds()
     do target_idx = 1_i32, int(size(targets, 2), i32)
-      call local_solver%eval_e(local_mesh, targets(:, target_idx), field)
+      call eval_e_field_solver(local_solver, local_mesh, targets(:, target_idx), field)
       checksum = checksum + sum(abs(field))
     end do
     seconds = perf_wall_time_seconds() - start_time
@@ -124,7 +125,7 @@ contains
     checksum = 0.0_dp
     start_time = perf_wall_time_seconds()
     do target_idx = 1_i32, int(size(targets, 2), i32)
-      call local_solver%eval_potential(local_mesh, app%sim, targets(:, target_idx), potential)
+      call eval_potential_field_solver(local_solver, local_mesh, app%sim, targets(:, target_idx), potential)
       checksum = checksum + abs(potential)
     end do
     seconds = perf_wall_time_seconds() - start_time

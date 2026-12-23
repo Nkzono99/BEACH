@@ -1,5 +1,6 @@
 module bem_periodic_zero_mode_plan
   use bem_kinds, only: dp, i32
+  use bem_finite, only: all_finite
   use bem_constants, only: eps0
   use bem_types, only: mesh_type
   use bem_sorting, only: sort_real_ascending
@@ -256,7 +257,7 @@ contains
     integer(i32) :: elem, interval, ninterval, i0, term, gauge_interval, gauge_breakpoint
 
     if (size(charge) /= plan%nelem) error stop 'periodic zero-mode charge size mismatch.'
-    if (any(.not. ieee_is_finite(charge))) error stop 'periodic zero-mode charges must be finite.'
+    if (.not. all_finite(charge)) error stop 'periodic zero-mode charges must be finite.'
     ninterval = plan%nbreak + 1_i32
     if (allocated(state%cumulative_charge_coeff)) then
       if (size(state%cumulative_charge_coeff, 2) /= ninterval) deallocate (state%cumulative_charge_coeff)

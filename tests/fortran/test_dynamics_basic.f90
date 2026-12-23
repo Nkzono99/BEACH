@@ -5,7 +5,8 @@ program test_dynamics_basic
   use bem_types, only: mesh_type, hit_info, sim_config, bc_open, bc_periodic
   use bem_mesh, only: init_mesh, prepare_periodic2_collision_mesh
   use bem_templates, only: make_plane
-  use bem_field_solver, only: field_solver_type
+  use bem_field_solver, only: field_solver_type, &
+                              eval_e_field_solver
   use bem_panel_surface_sides, only: resolve_panel_surface_sides, panel_surface_side_ok
   use bem_pusher, only: boris_push, boris_update_velocity
   use bem_collision, only: find_first_hit, segment_triangle_intersect
@@ -43,7 +44,7 @@ program test_dynamics_basic
   call resolve_panel_surface_sides(mesh_field, 'normal_plus', side_status, side_message)
   call assert_equal_i32(side_status, panel_surface_side_ok, 'triangle side setup status')
   call field_solver%init(mesh_field, sim_config())
-  call field_solver%eval_e(mesh_field, [0.0d0, 0.0d0, 1.0d0], e)
+  call eval_e_field_solver(field_solver, mesh_field, [0.0d0, 0.0d0, 1.0d0], e)
   call assert_close_dp(e(1), 0.0d0, abs(e(3))*1.0d-12, 'electric field Ex should vanish by symmetry')
   call assert_close_dp(e(2), 0.0d0, abs(e(3))*1.0d-12, 'electric field Ey should vanish by symmetry')
   call assert_true(e(3) > 0.0d0 .and. ieee_is_finite(e(3)), 'electric field Ez must be finite and outward')

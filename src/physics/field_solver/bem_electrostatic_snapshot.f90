@@ -5,7 +5,7 @@ module bem_electrostatic_snapshot
   use bem_constants, only: eps0, pi
   use bem_types, only: mesh_type, sim_config, particle_domain_config, bc_periodic
   use bem_mpi, only: mpi_context
-  use bem_field_solver, only: field_solver_type
+  use bem_field_solver, only: field_solver_type, eval_e_field_solver, eval_potential_field_solver
   use bem_physics_config_types, only: periodic2_physics_config, &
                                       validate_upper_fourier_height, upper_fourier_auto_height_range, &
                                       physics_config_ok
@@ -19,7 +19,7 @@ module bem_electrostatic_snapshot
                                          eval_periodic_zero_mode_potential, zero_mode_trace_plus
   use bem_coulomb_fmm_periodic_nonzero_reference, only: eval_periodic_nonzero_panel_reference
   use bem_coulomb_fmm_periodic_nonzero_upper_vacuum, only: &
-    periodic_nonzero_upper_vacuum_plan_type
+    periodic_nonzero_upper_vacuum_plan_type, eval_periodic_nonzero_upper_vacuum
   use bem_panel_geometry, only: panel_geometry_type, init_panel_geometry, panel_geometry_ok
   use bem_panel_kernel, only: panel_potential_field, panel_side_principal_value
   implicit none
@@ -77,10 +77,6 @@ module bem_electrostatic_snapshot
     procedure :: init => init_electrostatic_snapshot
     procedure :: refresh => refresh_electrostatic_snapshot
     procedure :: refresh_zero_mode => refresh_snapshot_zero_mode
-    procedure :: eval_local_e => eval_snapshot_local_e
-    procedure :: eval_upper_panel_fourier_e => eval_snapshot_upper_panel_fourier_e
-    procedure :: eval_upper_panel_fourier_phi => eval_snapshot_upper_panel_fourier_phi
-    procedure :: eval_local_phi => eval_snapshot_local_phi
     procedure :: eval_local_phi_without_primary_self => eval_snapshot_local_phi_without_primary_self
     procedure :: compute_mesh_potential => compute_snapshot_mesh_potential
     procedure :: measure_kneq0_potential_step => measure_snapshot_kneq0_potential_step
@@ -89,6 +85,14 @@ module bem_electrostatic_snapshot
     procedure :: set_matching_plane_top_field => set_snapshot_matching_plane_top_field
     procedure :: measure_switch_mismatch => measure_snapshot_switch_mismatch
   end type electrostatic_snapshot_type
+
+  ! Point evaluations run once or more per particle step, so they are plain procedures with a `type` argument.
+  ! As type-bound procedures (`class` dummy) ifx rebuilds the array descriptors of every allocatable component
+  ! at each call, which cost more than the field evaluation itself.
+  public :: eval_snapshot_local_e
+  public :: eval_snapshot_local_phi
+  public :: eval_snapshot_upper_panel_fourier_e
+  public :: eval_snapshot_upper_panel_fourier_phi
 
   interface
     module subroutine init_snapshot_upper_fourier_switch(self, mesh, sim)
@@ -104,7 +108,7 @@ module bem_electrostatic_snapshot
       real(dp), intent(out) :: phi_rms, ez_rms
     end subroutine measure_snapshot_switch_mismatch
     module subroutine eval_snapshot_local_e(self, mesh, position, electric_field, leaf_hint)
-      class(electrostatic_snapshot_type), intent(inout) :: self
+      type(electrostatic_snapshot_type), intent(inout) :: self
       type(mesh_type), intent(in) :: mesh
       real(dp), intent(in) :: position(3)
       real(dp), intent(out) :: electric_field(3)
@@ -112,7 +116,7 @@ module bem_electrostatic_snapshot
     end subroutine eval_snapshot_local_e
 
     module subroutine eval_snapshot_upper_panel_fourier_e(self, mesh, position, electric_field, available)
-      class(electrostatic_snapshot_type), intent(inout) :: self
+      type(electrostatic_snapshot_type), intent(inout) :: self
       type(mesh_type), intent(in) :: mesh
       real(dp), intent(in) :: position(3)
       real(dp), intent(out) :: electric_field(3)
@@ -120,7 +124,7 @@ module bem_electrostatic_snapshot
     end subroutine eval_snapshot_upper_panel_fourier_e
 
     module subroutine eval_snapshot_upper_panel_fourier_phi(self, mesh, position, potential, available)
-      class(electrostatic_snapshot_type), intent(inout) :: self
+      type(electrostatic_snapshot_type), intent(inout) :: self
       type(mesh_type), intent(in) :: mesh
       real(dp), intent(in) :: position(3)
       real(dp), intent(out) :: potential
@@ -128,7 +132,7 @@ module bem_electrostatic_snapshot
     end subroutine eval_snapshot_upper_panel_fourier_phi
 
     module subroutine eval_snapshot_local_phi(self, mesh, sim, position, potential, leaf_hint)
-      class(electrostatic_snapshot_type), intent(inout) :: self
+      type(electrostatic_snapshot_type), intent(inout) :: self
       type(mesh_type), intent(in) :: mesh
       class(particle_domain_config), intent(in) :: sim
       real(dp), intent(in) :: position(3)

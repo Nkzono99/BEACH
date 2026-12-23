@@ -6,7 +6,8 @@ program test_particle_stepper
   use bem_types, only: mesh_type, sim_config, bc_open, bc_reflect, bc_periodic, bc_redistributed_reflect
   use bem_mesh, only: init_mesh
   use bem_panel_surface_sides, only: resolve_panel_surface_sides, panel_surface_side_ok
-  use bem_electrostatic_snapshot, only: electrostatic_snapshot_type
+  use bem_electrostatic_snapshot, only: electrostatic_snapshot_type, &
+                                        eval_snapshot_local_e, eval_snapshot_local_phi
   use bem_external_boundary_contract, only: external_boundary_contract_type
   use bem_pusher, only: boris_push
   use bem_particle_stepper, only: build_particle_step_candidate, advance_particle_step, &
@@ -267,7 +268,7 @@ contains
     call field_solver%refresh(mesh)
 
     ! The ballistic path first reaches z-high at z=1; its in-box midpoint is z=0.95.
-    call field_solver%eval_local_e(mesh, [0.2_dp, 0.2_dp, 0.95_dp], electric_field)
+    call eval_snapshot_local_e(field_solver, mesh, [0.2_dp, 0.2_dp, 0.95_dp], electric_field)
     call boris_push(x0, v0, 1.0_dp, 1.0_dp, 1.0_dp, electric_field, 0.0_dp*v0, expected_position, expected_velocity)
     call build_particle_step_candidate( &
       mesh, sim, field_solver, 0.0_dp*v0, x0, v0, 1.0_dp, 1.0_dp, 1.0_dp, actual_position, actual_velocity &
@@ -1131,8 +1132,8 @@ contains
     call assert_true(result%status == particle_step_ok, 'energetic barrier return status mismatch')
     call assert_true(result%outer_barrier_return_count == 1_i32, 'energetic electron must return from the barrier')
     call assert_true(abs(result%x(2) - x0(2)) > 1.0e-3_dp, 'energetic return must be redistributed in the plane')
-    call field_solver%eval_local_phi(mesh, sim, x0, phi_start)
-    call field_solver%eval_local_phi(mesh, sim, result%x, phi_end)
+    call eval_snapshot_local_phi(field_solver, mesh, sim, x0, phi_start)
+    call eval_snapshot_local_phi(field_solver, mesh, sim, result%x, phi_end)
     call assert_close_dp( &
       0.5_dp*sum(result%v*result%v) - phi_end, 0.5_dp*sum(v0*v0) - phi_start, 1.0e-10_dp, &
       'redistributed barrier return must conserve total energy' &
@@ -1149,8 +1150,8 @@ contains
     call assert_true(result%status == particle_step_ok, 'slow barrier return status mismatch')
     call assert_true(result%outer_barrier_return_count == 1_i32, 'slow electron must return from the barrier')
     call assert_close_dp(result%x(2), x0(2), 1.0e-12_dp, 'unreachable return position must fall back to the crossing')
-    call field_solver%eval_local_phi(mesh, sim, x0, phi_start)
-    call field_solver%eval_local_phi(mesh, sim, result%x, phi_end)
+    call eval_snapshot_local_phi(field_solver, mesh, sim, x0, phi_start)
+    call eval_snapshot_local_phi(field_solver, mesh, sim, result%x, phi_end)
     call assert_close_dp( &
       0.5_dp*sum(result%v*result%v) - phi_end, 0.5_dp*sum(v0*v0) - phi_start, 1.0e-10_dp, &
       'crossing-point barrier return must conserve total energy' &

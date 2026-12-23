@@ -3,7 +3,8 @@ program test_surface_models_periodic
   use bem_kinds, only: dp, i32
   use bem_mesh, only: init_mesh
   use bem_physics_config_types, only: periodic2_physics_config
-  use bem_electrostatic_snapshot, only: electrostatic_snapshot_type
+  use bem_electrostatic_snapshot, only: electrostatic_snapshot_type, &
+                                        eval_snapshot_local_phi
   use bem_surface_models, only: floating_conductor_solver_type
   use bem_types, only: mesh_type, sim_config, surface_model_conductor, surface_model_insulator, bc_open, bc_periodic
   use test_support, only: test_init, test_begin, test_end, test_summary, assert_true, assert_close_dp, &
@@ -49,8 +50,8 @@ contains
     call solver%relax(mesh, sim, snapshot)
 
     call snapshot%refresh(mesh)
-    call snapshot%eval_local_phi(mesh, sim, mesh%centers(:, 1), phi1)
-    call snapshot%eval_local_phi(mesh, sim, mesh%centers(:, 2), phi2)
+    call eval_snapshot_local_phi(snapshot, mesh, sim, mesh%centers(:, 1), phi1)
+    call eval_snapshot_local_phi(snapshot, mesh, sim, mesh%centers(:, 2), phi2)
     phi_scale = max(abs(phi1), abs(phi2), 1.0e-30_dp)
     call assert_close_dp(mesh%q_elem(1) + mesh%q_elem(2), 1.0e-12_dp, 1.0e-24_dp, 'periodic conductor total charge mismatch')
     call assert_close_dp(mesh%q_elem(3), q0(3), 0.0_dp, 'periodic insulator charge must remain unchanged')

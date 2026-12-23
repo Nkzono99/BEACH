@@ -7,7 +7,8 @@ program test_periodic_nonzero_upper_vacuum
   use bem_triangle_quadrature, only: fill_panel_quadrature
   use bem_coulomb_fmm_periodic_nonzero_upper_vacuum, only: &
     periodic_nonzero_upper_vacuum_plan_type, upper_vacuum_eval_ok, &
-    upper_vacuum_target_not_above_source
+    upper_vacuum_target_not_above_source, &
+    eval_periodic_nonzero_upper_vacuum
   use bem_coulomb_fmm_periodic_nonzero_reference, only: eval_periodic_nonzero_panel_reference
   use test_support, only: test_init, test_begin, test_end, test_summary, assert_close_dp, &
                           assert_allclose_1d, assert_equal_i32
@@ -40,7 +41,7 @@ program test_periodic_nonzero_upper_vacuum
   call test_begin('high_modes_near_source_top_match_duffy')
   call high_mode_plan%build(mesh, length_x, length_y, high_mode_layers)
   target = [0.37_dp, 0.41_dp, source_top + 1.0e-6_dp]
-  call high_mode_plan%eval(mesh%q_elem, target, potential, field, status)
+  call eval_periodic_nonzero_upper_vacuum(high_mode_plan, mesh%q_elem, target, potential, field, status)
   call eval_periodic_nonzero_panel_reference( &
     mesh, target, length_x, length_y, high_mode_layers, 32_i32, reference_potential, reference_field &
     )
@@ -57,7 +58,7 @@ program test_periodic_nonzero_upper_vacuum
 
   call test_begin('factorized_plan_uses_current_charge_without_refresh')
   target = [0.37_dp, 0.41_dp, 0.83_dp]
-  call plan%eval(updated_charge, target, potential, field, status)
+  call eval_periodic_nonzero_upper_vacuum(plan, updated_charge, target, potential, field, status)
   call assert_equal_i32(status, upper_vacuum_eval_ok, 'updated-charge target was rejected')
   call eval_unfactorized(mesh, updated_charge, target, length_x, length_y, mode_layers, direct_potential, direct_field)
   call assert_close_dp( &
@@ -70,7 +71,7 @@ program test_periodic_nonzero_upper_vacuum
     )
   ! Cached source sums must reproduce the per-call panel loop exactly.
   call plan%refresh(updated_charge)
-  call plan%eval(updated_charge, target, direct_potential, direct_field, status, use_cache=.true.)
+  call eval_periodic_nonzero_upper_vacuum(plan, updated_charge, target, direct_potential, direct_field, status, use_cache=.true.)
   call assert_equal_i32(status, upper_vacuum_eval_ok, 'cached target was rejected')
   call assert_close_dp(potential, direct_potential, 0.0_dp, 'cached potential mismatch')
   call assert_allclose_1d(field, direct_field, 0.0_dp, 'cached field mismatch')
@@ -78,16 +79,20 @@ program test_periodic_nonzero_upper_vacuum
 
   call test_begin('periodic_faces_share_one_value')
   target = [0.0_dp, 0.29_dp, 0.71_dp]
-  call plan%eval(mesh%q_elem, target, potential, field, status)
+  call eval_periodic_nonzero_upper_vacuum(plan, mesh%q_elem, target, potential, field, status)
   call assert_equal_i32(status, upper_vacuum_eval_ok, 'x-face upper-vacuum target was rejected')
-  call plan%eval(mesh%q_elem, target + [length_x, 0.0_dp, 0.0_dp], seam_potential, seam_field, status)
+  call eval_periodic_nonzero_upper_vacuum( &
+    plan, mesh%q_elem, target + [length_x, 0.0_dp, 0.0_dp], seam_potential, seam_field, status &
+    )
   call assert_equal_i32(status, upper_vacuum_eval_ok, 'translated upper-vacuum target was rejected')
   call assert_close_dp(seam_potential, potential, 2.0e-13_dp, 'x-periodic seam potential mismatch')
   call assert_allclose_1d(seam_field, field, 2.0e-12_dp, 'x-periodic seam field mismatch')
   target = [0.43_dp, 0.0_dp, 0.71_dp]
-  call plan%eval(mesh%q_elem, target, potential, field, status)
+  call eval_periodic_nonzero_upper_vacuum(plan, mesh%q_elem, target, potential, field, status)
   call assert_equal_i32(status, upper_vacuum_eval_ok, 'y-face upper-vacuum target was rejected')
-  call plan%eval(mesh%q_elem, target + [0.0_dp, length_y, 0.0_dp], seam_potential, seam_field, status)
+  call eval_periodic_nonzero_upper_vacuum( &
+    plan, mesh%q_elem, target + [0.0_dp, length_y, 0.0_dp], seam_potential, seam_field, status &
+    )
   call assert_equal_i32(status, upper_vacuum_eval_ok, 'translated y-face upper-vacuum target was rejected')
   call assert_close_dp(seam_potential, potential, 2.0e-13_dp, 'y-periodic seam potential mismatch')
   call assert_allclose_1d(seam_field, field, 2.0e-12_dp, 'y-periodic seam field mismatch')
@@ -95,12 +100,12 @@ program test_periodic_nonzero_upper_vacuum
 
   call test_begin('target_at_or_below_source_top_is_rejected')
   target = [0.37_dp, 0.41_dp, source_top]
-  call plan%eval(mesh%q_elem, target, potential, field, status)
+  call eval_periodic_nonzero_upper_vacuum(plan, mesh%q_elem, target, potential, field, status)
   call assert_equal_i32(status, upper_vacuum_target_not_above_source, 'z=H target must be rejected')
   call assert_close_dp(potential, 0.0_dp, 0.0_dp, 'rejected target potential must be zero')
   call assert_allclose_1d(field, [0.0_dp, 0.0_dp, 0.0_dp], 0.0_dp, 'rejected target field must be zero')
   target(3) = source_top - 0.01_dp
-  call plan%eval(mesh%q_elem, target, potential, field, status)
+  call eval_periodic_nonzero_upper_vacuum(plan, mesh%q_elem, target, potential, field, status)
   call assert_equal_i32(status, upper_vacuum_target_not_above_source, 'z<H target must be rejected')
   call test_end()
 

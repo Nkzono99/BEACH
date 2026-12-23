@@ -1,5 +1,6 @@
 !> Coulomb FMM state 更新と upward/downward pass。
 module bem_coulomb_fmm_state_ops
+  use, intrinsic :: iso_c_binding, only: c_int
   use bem_kinds, only: dp, sp, i32, i64
   use bem_constants, only: eps0
   use bem_coulomb_fmm_types, only: fmm_plan_type, fmm_state_type, fmm_tree_type, initialize_fmm_state, reset_fmm_state, &
@@ -7,7 +8,9 @@ module bem_coulomb_fmm_state_ops
   use bem_periodic_zero_mode_plan, only: refresh_periodic_zero_mode_state
   use bem_periodic_shell_mean, only: refresh_periodic_shell_mean_state
   use bem_mpi, only: mpi_context, mpi_get_rank_size, mpi_allgatherv_inplace_real_dp, mpi_allgatherv_inplace_i32
-  use bem_coulomb_fmm_m2l_order4, only: m2l_lane_step_order4, m2l_lane_step_order4_sp
+  use bem_coulomb_fmm_m2l_order4, only: m2l_lane_step_order4, m2l_lane_step_order4_harmonic_sp, &
+                                        m2l_fold_multipole_order4, m2l_unfold_local_order4, &
+                                        m2l_group_order4_avx512, m2l_harmonic_ncoef, m2l_harmonic_coef
   implicit none
   private
 
@@ -325,11 +328,9 @@ contains
 
     if (plan%m2l_single) then
       if (allocated(state%signed_multipole_sp)) then
-        if (size(state%signed_multipole_sp, 1) /= plan%ncoef .or. size(state%signed_multipole_sp, 2) /= nsnode) then
-          deallocate (state%signed_multipole_sp)
-        end if
+        if (size(state%signed_multipole_sp, 2) /= nsnode) deallocate (state%signed_multipole_sp)
       end if
-      if (.not. allocated(state%signed_multipole_sp)) allocate (state%signed_multipole_sp(plan%ncoef, nsnode))
+      if (.not. allocated(state%signed_multipole_sp)) allocate (state%signed_multipole_sp(m2l_harmonic_ncoef, nsnode))
     else
       if (allocated(state%signed_multipole_dp)) then
         if (size(state%signed_multipole_dp, 1) /= plan%ncoef .or. size(state%signed_multipole_dp, 2) /= nsnode) then
@@ -358,6 +359,10 @@ contains
     end if
 
     if (plan%panel_source .and. plan%options%near_field_single) then
+      if (allocated(state%near_q_sp)) then
+        if (size(state%near_q_sp) /= plan%nsrc) deallocate (state%near_q_sp)
+      end if
+      if (.not. allocated(state%near_q_sp)) allocate (state%near_q_sp(plan%nsrc))
       n_p0 = 1_i32
       n_pt = 1_i32
       if (allocated(plan%near_panels_sp%p0_src_idx)) n_p0 = max(1_i32, int(size(plan%near_panels_sp%p0_src_idx), i32))
@@ -446,12 +451,13 @@ contains
     end do
   end subroutine m2m_upward_pass
 
-  !> Precompute signed (and for SP M2L, dimensionless normalized) source multipoles once per active source node.
+  !> Precompute signed source multipoles once per active source node. The SP M2L takes them normalized to be
+  !! dimensionless and folded to the coefficients of the harmonic kernel.
   subroutine prepare_signed_multipoles(plan, state)
     type(fmm_plan_type), intent(in) :: plan
     type(fmm_state_type), intent(inout) :: state
     integer(i32) :: s_node, beta_idx
-    real(dp) :: inv_q_scale, val
+    real(dp) :: inv_q_scale, val, folded(35)
 
     if (plan%source_tree%nnode <= 0_i32) return
     if (plan%m2l_single) then
@@ -463,8 +469,10 @@ contains
           state%signed_multipole_sp(:, s_node) = 0.0_sp
           cycle
         end if
-        do beta_idx = 1_i32, plan%ncoef
-          val = state%multipole(beta_idx, s_node)*plan%m2l_mul_scale(beta_idx)*inv_q_scale
+        folded = state%multipole(1:35, s_node)*plan%m2l_mul_scale(1:35)*inv_q_scale
+        call m2l_fold_multipole_order4(folded)
+        do beta_idx = 1_i32, m2l_harmonic_ncoef
+          val = folded(m2l_harmonic_coef(beta_idx))
           if (abs(val) <= tiny(1.0_dp)) then
             state%signed_multipole_sp(beta_idx, s_node) = 0.0_sp
           else
@@ -553,52 +561,27 @@ contains
     type(fmm_state_type), intent(inout) :: state
     integer(i32), intent(in) :: g_begin, g_end
     logical, intent(in) :: direct_scatter
-    integer(i32) :: group, step, lane, s_node, t_node, slot
-    real(sp) :: local_acc(m2l_lane_width_sp, 35), source_coeff(m2l_lane_width_sp, 35)
-    real(dp) :: loc_scale_q(35), local_dp(35)
-    logical :: step_active
+    integer(i32) :: group, lane, t_node, slot
+    real(sp) :: local_acc(m2l_lane_width_sp, m2l_harmonic_ncoef)
+    real(dp) :: loc_scale_q(m2l_harmonic_ncoef), local_dp(35)
 
     if (plan%m2l_pair_count <= 0_i32) return
-    loc_scale_q = state%near_q_scale*plan%m2l_loc_scale(1:35)
+    loc_scale_q = state%near_q_scale*plan%m2l_loc_scale(m2l_harmonic_coef)
     !$omp do schedule(dynamic, 1)
     do group = g_begin, g_end
-      local_acc = 0.0_sp
-      do step = plan%m2l_group_start(group), plan%m2l_group_start(group + 1_i32) - 1_i32
-        step_active = .false.
-        do lane = 1_i32, m2l_lane_width_sp
-          s_node = plan%m2l_step_source(lane, step)
-          if (s_node > 0_i32) then
-            if (state%multipole_active(s_node) /= 0_i32) then
-              step_active = .true.
-              exit
-            end if
-          end if
-        end do
-        if (.not. step_active) cycle
-        do lane = 1_i32, m2l_lane_width_sp
-          s_node = plan%m2l_step_source(lane, step)
-          if (s_node > 0_i32) then
-            if (state%multipole_active(s_node) /= 0_i32) then
-              source_coeff(lane, :) = state%signed_multipole_sp(1:35, s_node)
-            else
-              source_coeff(lane, :) = 0.0_sp
-            end if
-          else
-            source_coeff(lane, :) = 0.0_sp
-          end if
-        end do
-        call m2l_lane_step_order4_sp(source_coeff, plan%m2l_deriv_sp(:, :, step), local_acc)
-      end do
+      call accumulate_m2l_group_sp(plan, state, plan%m2l_group_start(group), plan%m2l_group_start(group + 1_i32) - 1_i32, local_acc)
       do lane = 1_i32, m2l_lane_width_sp
         if (direct_scatter) then
           t_node = plan%m2l_group_target(lane, group)
           if (t_node <= 0_i32) cycle
-          local_dp = real(local_acc(lane, :), dp)*loc_scale_q
+          local_dp(m2l_harmonic_coef) = real(local_acc(lane, :), dp)*loc_scale_q
+          call m2l_unfold_local_order4(local_dp)
           state%local(1:35, t_node) = local_dp
           state%local_active(t_node) = merge(1_i32, 0_i32, coefficient_vector_is_active(local_dp))
         else
           slot = (group - 1_i32)*m2l_lane_width_sp + lane
-          local_dp = real(local_acc(lane, :), dp)*loc_scale_q
+          local_dp(m2l_harmonic_coef) = real(local_acc(lane, :), dp)*loc_scale_q
+          call m2l_unfold_local_order4(local_dp)
           state%m2l_slot_local(1:35, slot) = local_dp
           state%m2l_slot_active(slot) = merge(1_i32, 0_i32, coefficient_vector_is_active(local_dp))
         end if
@@ -606,6 +589,50 @@ contains
     end do
     !$omp end do
   end subroutine m2l_accumulate_sp
+
+  !> step_begin から step_end までの M2L の寄与の和（無次元）を local_acc に返す。
+  subroutine accumulate_m2l_group_sp(plan, state, step_begin, step_end, local_acc)
+    type(fmm_plan_type), intent(in) :: plan
+    type(fmm_state_type), intent(in) :: state
+    integer(i32), intent(in) :: step_begin, step_end
+    real(sp), intent(out) :: local_acc(m2l_lane_width_sp, m2l_harmonic_ncoef)
+    real(sp) :: source_coeff(m2l_lane_width_sp, m2l_harmonic_ncoef)
+    integer(i32) :: step, lane, s_node
+    logical :: step_active
+
+    local_acc = 0.0_sp
+    if (step_end < step_begin) return
+    if (m2l_group_order4_avx512( &
+        step_end - step_begin + 1_i32, plan%m2l_step_source(1, step_begin), state%signed_multipole_sp, &
+        state%multipole_active, plan%m2l_deriv_sp(1, 1, step_begin), local_acc &
+        ) /= 0_c_int) return
+    do step = step_begin, step_end
+      step_active = .false.
+      do lane = 1_i32, m2l_lane_width_sp
+        s_node = plan%m2l_step_source(lane, step)
+        if (s_node > 0_i32) then
+          if (state%multipole_active(s_node) /= 0_i32) then
+            step_active = .true.
+            exit
+          end if
+        end if
+      end do
+      if (.not. step_active) cycle
+      do lane = 1_i32, m2l_lane_width_sp
+        s_node = plan%m2l_step_source(lane, step)
+        if (s_node > 0_i32) then
+          if (state%multipole_active(s_node) /= 0_i32) then
+            source_coeff(lane, :) = state%signed_multipole_sp(:, s_node)
+          else
+            source_coeff(lane, :) = 0.0_sp
+          end if
+        else
+          source_coeff(lane, :) = 0.0_sp
+        end if
+      end do
+      call m2l_lane_step_order4_harmonic_sp(source_coeff, plan%m2l_deriv_sp(:, :, step), local_acc)
+    end do
+  end subroutine accumulate_m2l_group_sp
 
   !> 4-lane double-precision M2L accumulation (order 4 uses generated kernel; general order uses index table).
   subroutine m2l_accumulate_dp(plan, state, g_begin, g_end, direct_scatter)
@@ -812,8 +839,9 @@ contains
   subroutine refresh_near_field_strengths(plan, state)
     type(fmm_plan_type), intent(in) :: plan
     type(fmm_state_type), intent(inout) :: state
-    integer(i32) :: leaf_idx, m, idx, b0, e0, b1, e1
+    integer(i32) :: leaf_idx, m, idx, b0, e0
     real(dp) :: q_scale, inv_q_scale, qv
+    real(sp) :: q_max
     logical :: active
 
     if (plan%nleaf <= 0_i32) return
@@ -830,33 +858,23 @@ contains
 
     if (plan%panel_source .and. plan%options%near_field_single) then
       !$omp do schedule(static)
+      do idx = 1_i32, plan%nsrc
+        qv = state%src_q(idx)
+        state%near_q_sp(idx) = merge(real(qv*inv_q_scale, sp), 0.0_sp, abs(qv) > tiny(1.0_dp))
+      end do
+      !$omp end do
+      !$omp do schedule(static)
       do leaf_idx = 1_i32, plan%nleaf
-        active = .false.
-        b0 = plan%near_panels_sp%p0_start(leaf_idx)
-        e0 = plan%near_panels_sp%p0_start(leaf_idx + 1_i32) - 1_i32
-        do m = b0, e0
-          idx = plan%near_panels_sp%p0_src_idx(m)
-          qv = state%src_q(idx)
-          if (abs(qv) > tiny(1.0_dp)) then
-            state%near_p0_sigma(m) = real(qv*inv_q_scale, sp)*plan%near_panels_sp%inv_area(m)
-            active = .true.
-          else
-            state%near_p0_sigma(m) = 0.0_sp
-          end if
-        end do
-        b1 = plan%near_panels_sp%pt_start(leaf_idx)
-        e1 = plan%near_panels_sp%pt_start(leaf_idx + 1_i32) - 1_i32
-        do m = b1, e1
-          idx = plan%near_panels_sp%pt_src_idx(m)
-          qv = state%src_q(idx)
-          if (abs(qv) > tiny(1.0_dp)) then
-            state%near_pt_q(m) = real(qv*inv_q_scale, sp)*plan%near_panels_sp%pt_w(m)
-            active = .true.
-          else
-            state%near_pt_q(m) = 0.0_sp
-          end if
-        end do
-        state%near_leaf_active(leaf_idx) = merge(1_i32, 0_i32, active)
+        q_max = 0.0_sp
+        call gather_near_strengths( &
+          plan%near_panels_sp%p0_start(leaf_idx), plan%near_panels_sp%p0_start(leaf_idx + 1_i32) - 1_i32, &
+          state%near_q_sp, plan%near_panels_sp%p0_src_idx, plan%near_panels_sp%inv_area, state%near_p0_sigma, q_max &
+          )
+        call gather_near_strengths( &
+          plan%near_panels_sp%pt_start(leaf_idx), plan%near_panels_sp%pt_start(leaf_idx + 1_i32) - 1_i32, &
+          state%near_q_sp, plan%near_panels_sp%pt_src_idx, plan%near_panels_sp%pt_w, state%near_pt_q, q_max &
+          )
+        state%near_leaf_active(leaf_idx) = merge(1_i32, 0_i32, q_max > 0.0_sp)
       end do
       !$omp end do
     else if (plan%panel_source) then
@@ -886,6 +904,24 @@ contains
       !$omp end do
     end if
   end subroutine refresh_near_field_strengths
+
+  !> 近接 source の表の first から last へ、電荷 q(src_idx) と重みの積を書く。q_max は渡した値と |q| の最大。
+  subroutine gather_near_strengths(first, last, q, src_idx, weight, strength, q_max)
+    integer(i32), intent(in) :: first, last
+    real(sp), contiguous, intent(in) :: q(:), weight(:)
+    integer(i32), contiguous, intent(in) :: src_idx(:)
+    real(sp), contiguous, intent(inout) :: strength(:)
+    real(sp), intent(inout) :: q_max
+    real(sp) :: q_m
+    integer(i32) :: m
+
+    !$omp simd private(q_m) reduction(max:q_max)
+    do m = first, last
+      q_m = q(src_idx(m))
+      strength(m) = q_m*weight(m)
+      q_max = max(q_max, abs(q_m))
+    end do
+  end subroutine gather_near_strengths
 
   !> 局所展開を評価用の木 target_tree（plan%target_tree か plan%source_tree）の根から葉へ L2L で下ろす。
   subroutine l2l_downward_pass(plan, target_tree, state)

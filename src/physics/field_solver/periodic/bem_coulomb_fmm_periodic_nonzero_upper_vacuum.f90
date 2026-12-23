@@ -1,6 +1,7 @@
 !> 上部真空領域で周期 k/=0 panel Fourier 和をsource/target因子へ分離する。
 module bem_coulomb_fmm_periodic_nonzero_upper_vacuum
   use bem_kinds, only: dp, i32
+  use bem_finite, only: is_finite, all_finite
   use bem_constants, only: eps0, pi
   use bem_types, only: mesh_type
   use bem_panel_geometry, only: panel_geometry_type, init_panel_geometry
@@ -39,8 +40,10 @@ module bem_coulomb_fmm_periodic_nonzero_upper_vacuum
   contains
     procedure :: build => build_periodic_nonzero_upper_vacuum_plan
     procedure :: refresh => refresh_periodic_nonzero_upper_vacuum
-    procedure :: eval => eval_periodic_nonzero_upper_vacuum
   end type periodic_nonzero_upper_vacuum_plan_type
+
+  ! Plain procedure, not a binding: see the note on the point evaluations of bem_electrostatic_snapshot.
+  public :: eval_periodic_nonzero_upper_vacuum
 
 contains
 
@@ -157,7 +160,7 @@ contains
 
     if (self%nmode < 1_i32) error stop 'upper-vacuum Fourier plan must be built before refresh.'
     if (size(charge) /= self%nelem) error stop 'upper-vacuum Fourier charge size mismatch.'
-    if (any(.not. ieee_is_finite(charge))) error stop 'upper-vacuum Fourier charges must be finite.'
+    if (.not. all_finite(charge)) error stop 'upper-vacuum Fourier charges must be finite.'
     if (.not. allocated(self%source_real)) allocate (self%source_real(self%nmode), self%source_imag(self%nmode))
     ! mode ごとの和は互いに独立で、各 mode の中では panel の順に足す。thread 数によらず同じ値になる。
     !$omp parallel do default(none) schedule(static) shared(self, charge) private(mode)
@@ -170,7 +173,7 @@ contains
   end subroutine refresh_periodic_nonzero_upper_vacuum
 
   subroutine eval_periodic_nonzero_upper_vacuum(self, charge, target, potential, field, status, mode_layers, use_cache)
-    class(periodic_nonzero_upper_vacuum_plan_type), intent(in) :: self
+    type(periodic_nonzero_upper_vacuum_plan_type), intent(in) :: self
     real(dp), intent(in) :: charge(:)
     real(dp), intent(in) :: target(3)
     real(dp), intent(out) :: potential, field(3)
@@ -187,12 +190,12 @@ contains
 
     from_cache = .false.
     if (present(use_cache)) from_cache = use_cache
-    if (.not. all(ieee_is_finite(target))) error stop 'upper-vacuum Fourier target must be finite.'
+    if (.not. all(is_finite(target))) error stop 'upper-vacuum Fourier target must be finite.'
     if (size(charge) /= self%nelem) error stop 'upper-vacuum Fourier charge size mismatch.'
     if (from_cache) then
       if (.not. self%cached) error stop 'upper-vacuum Fourier plan has no refreshed source sums.'
     else
-      if (any(.not. ieee_is_finite(charge))) error stop 'upper-vacuum Fourier charges must be finite.'
+      if (.not. all_finite(charge)) error stop 'upper-vacuum Fourier charges must be finite.'
     end if
     potential = 0.0_dp
     field = 0.0_dp

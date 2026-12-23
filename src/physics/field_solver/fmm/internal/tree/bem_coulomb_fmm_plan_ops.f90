@@ -15,6 +15,7 @@ module bem_coulomb_fmm_plan_ops
   use bem_panel_geometry, only: panel_geometry_type, init_panel_geometry, panel_geometry_ok
   use bem_periodic_zero_mode_plan, only: build_periodic_zero_mode_height_plan, periodic_zero_mode_ok
   use bem_periodic_shell_mean, only: build_periodic_shell_mean_plan
+  use bem_coulomb_fmm_m2l_order4, only: m2l_harmonic_nderiv, m2l_harmonic_deriv
   use bem_coulomb_fmm_tree_utils, only: octant_index, append_i32_buffer, nodes_well_separated
   implicit none
   private
@@ -1538,7 +1539,7 @@ contains
     integer(i32), allocatable :: count_start(:), order(:)
 
     plan%m2l_single = plan%options%near_field_single .and. plan%options%order == 4_i32 .and. &
-                      plan%ncoef == 35_i32 .and. plan%nderiv == 165_i32
+                      plan%ncoef == 35_i32 .and. plan%nderiv == 165_i32 .and. plan%options%softening == 0.0_dp
     lanes = merge(m2l_lane_width_sp, m2l_lane_width, plan%m2l_single)
     plan%m2l_lanes = lanes
     plan%m2l_group_count = (n_target_nodes + lanes - 1_i32)/lanes
@@ -1767,7 +1768,8 @@ contains
   end subroutine precompute_m2l_derivatives
 
   !> M2L derivatives of every cached pair, computed in 8-wide SIMD batches and stored contiguously by step.
-  !! When plan%m2l_single is true, stores dimensionless single-precision derivatives in m2l_deriv_sp(8, nderiv, step).
+  !! When plan%m2l_single is true, stores the dimensionless single-precision derivatives of the harmonic
+  !! kernel in m2l_deriv_sp(8, m2l_harmonic_nderiv, step).
   subroutine precompute_m2l_derivatives_for(plan, target_tree)
     type(fmm_plan_type), intent(inout) :: plan
     type(fmm_tree_type), intent(in) :: target_tree
@@ -1800,7 +1802,7 @@ contains
 
     if (plan%m2l_pair_count <= 0_i32) then
       if (plan%m2l_single) then
-        allocate (plan%m2l_deriv_sp(lanes, plan%nderiv, 1))
+        allocate (plan%m2l_deriv_sp(lanes, m2l_harmonic_nderiv, 1))
         plan%m2l_deriv_sp = 0.0_sp
       else
         allocate (plan%m2l_deriv(lanes, plan%nderiv, 1))
@@ -1810,7 +1812,7 @@ contains
     end if
     step_count = plan%m2l_group_start(plan%m2l_group_count + 1_i32) - 1_i32
     if (plan%m2l_single) then
-      allocate (plan%m2l_deriv_sp(lanes, plan%nderiv, step_count))
+      allocate (plan%m2l_deriv_sp(lanes, m2l_harmonic_nderiv, step_count))
     else
       allocate (plan%m2l_deriv(lanes, plan%nderiv, step_count))
     end if
@@ -1893,8 +1895,9 @@ contains
           end do
         end if
         if (plan%m2l_single) then
-          do idx = 1_i32, plan%nderiv
-            plan%m2l_deriv_sp(:, idx, step) = real(step_deriv_dp(:, idx)*plan%m2l_deriv_scale(idx), sp)
+          do b = 1_i32, m2l_harmonic_nderiv
+            idx = m2l_harmonic_deriv(b)
+            plan%m2l_deriv_sp(:, b, step) = real(step_deriv_dp(:, idx)*plan%m2l_deriv_scale(idx), sp)
           end do
         else
           plan%m2l_deriv(:, :, step) = step_deriv_dp
