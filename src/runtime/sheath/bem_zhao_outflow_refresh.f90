@@ -217,8 +217,9 @@ contains
       self%pe_spectrum = scale*self%pe_spectrum
       self%pe_energy_flux = scale*self%pe_energy_flux
     else
-      call evaluate_surface_current_model(app, self%state, self%cell, fixed_outer=self%fixed_outer, &
-                                          plane_height_m=self%cell%wall_height_above_mesh(mesh))
+      call evaluate_surface_current_model(app, self%state, self%cell, fixed_outer=outer, &
+                                          plane_height_m=self%cell%wall_height_above_mesh(mesh), previous=self%fixed_outer)
+      self%fixed_outer = outer
       self%pe_spectrum = 0.0_dp
       self%pe_energy_flux = 0.0_dp
       self%reflected_flux_m2_s = 0.0_dp

@@ -341,7 +341,7 @@ contains
     real(dp) :: moments(4 + outflow_spectrum_bins, 3, 1), emission_charge(3), none(3)
     real(dp) :: edges(outflow_spectrum_bins + 1), spectrum(outflow_spectrum_bins)
     integer(i32) :: status
-    integer :: k, j
+    integer :: k
     character(len=512) :: message
     logical :: refreshed, changed, success
 
@@ -352,7 +352,15 @@ contains
     cfg%particle_species(1:2)%temperature_k = 10.0_dp*kelvin_per_ev
     call place_sun(cfg, 60.0_dp)
     call refresh%initialize(cfg, mesh, receipts%matching_plane, closure)
-    call refresh%prepare_sun(cfg, mesh, closure, changed)
+    call resolve_irradiation_cell_contract(cfg, cell, status, message)
+    call assert_equal_i32(status, 0_i32, 'daytime cell contract')
+    ! 観測した流出がまだ無い間は、表面から解いた前の根を追う。
+    do k = 1, 2
+      call place_sun(cfg, 60.0_dp + 0.01_dp*(2 - k))
+      call refresh%prepare_sun(cfg, mesh, closure, changed)
+      call evaluate_surface_current_model(cfg, direct, cell, plane_height_m=cell%wall_height_above_mesh(mesh))
+      call assert_same_targets(closure, direct, 'surface emission')
+    end do
 
     edges = outflow_spectrum_edges_ev()
     spectrum = exp(-edges(:outflow_spectrum_bins)/2.0_dp) - exp(-edges(2:)/2.0_dp)
@@ -369,8 +377,6 @@ contains
     call assert_true(refreshed, 'daytime refresh with an observed spectrum')
     spectrum = receipts%matching_plane%photoelectron_spectrum_m2_s/sin(60.0_dp*pi/180.0_dp)
 
-    call resolve_irradiation_cell_contract(cfg, cell, status, message)
-    call assert_equal_i32(status, 0_i32, 'daytime cell contract')
     do k = 1, size(elevations)
       call place_sun(cfg, elevations(k))
       call refresh%prepare_sun(cfg, mesh, closure, changed)
@@ -378,14 +384,23 @@ contains
       call solve_fixed_outflow_closure(cfg, sum(spectrum)*sin(elevations(k)*pi/180.0_dp), 2.0_dp, 'A', direct, success, &
                                        message, spectrum*sin(elevations(k)*pi/180.0_dp), cell, direct_outer)
       call assert_true(success, 'daytime solve without the previous root: '//trim(message))
-      do j = 1, 3
-        call assert_close_dp(closure%species(j)%escaped_particle_current_a, direct%species(j)%escaped_particle_current_a, &
-                             1.0e-7_dp*abs(direct%species(j)%escaped_particle_current_a), 'followed escape target')
-        call assert_close_dp(closure%species(j)%emission_current_a, direct%species(j)%emission_current_a, &
-                             1.0e-7_dp*abs(direct%species(j)%emission_current_a), 'followed inflow target')
-      end do
+      call assert_same_targets(closure, direct, 'observed outflow')
     end do
   end subroutine check_daytime_steps
+
+  !> 2 つの closure の種ごとの脱出と流入の target が、根の許容差の範囲で等しいことを確かめる。
+  subroutine assert_same_targets(actual, expected, label)
+    class(surface_closure_contract_type), intent(in) :: actual, expected
+    character(len=*), intent(in) :: label
+    integer :: j
+
+    do j = 1, size(expected%species)
+      call assert_close_dp(actual%species(j)%escaped_particle_current_a, expected%species(j)%escaped_particle_current_a, &
+                           1.0e-7_dp*abs(expected%species(j)%escaped_particle_current_a), label//': escape target')
+      call assert_close_dp(actual%species(j)%emission_current_a, expected%species(j)%emission_current_a, &
+                           1.0e-7_dp*abs(expected%species(j)%emission_current_a), label//': inflow target')
+    end do
+  end subroutine assert_same_targets
 
   !> 太陽高度と、それに応じた太陽風の法線成分を設定する。
   subroutine place_sun(cfg, elevation_deg)

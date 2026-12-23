@@ -109,14 +109,16 @@ contains
   !> 設定されたmodelをdispatchし、固定電流closure用のtarget配列を返す。
   !! zhao_stationary で outer、fixed_reservoir で fixed_outer を渡すと、後の更新に使う外部解を返す。
   !! fixed_reservoir では表面から matching plane（z-high）までの高さ plane_height_m [m] が要る
-  !! （irradiation_cell_contract_type%wall_height_above_mesh）。
-  subroutine evaluate_surface_current_model(app, result, cell, outer, fixed_outer, plane_height_m)
+  !! （irradiation_cell_contract_type%wall_height_above_mesh）。previous は solve_fixed_outflow_closure と同じ、先に追う
+  !! 近い外部解で、fixed_outer と同じ変数は渡せない。
+  subroutine evaluate_surface_current_model(app, result, cell, outer, fixed_outer, plane_height_m, previous)
     type(app_config), intent(in) :: app
     type(surface_current_model_result_type), intent(out) :: result
     type(irradiation_cell_contract_type), intent(in), optional :: cell
     type(sheath_matching_iteration), intent(out), optional :: outer
     type(fixed_reservoir_matching_iteration), intent(out), optional :: fixed_outer
     real(dp), intent(in), optional :: plane_height_m
+    type(fixed_reservoir_matching_iteration), intent(in), optional :: previous
     type(sheath_matching_iteration) :: local_outer
     type(fixed_reservoir_matching_iteration) :: local_fixed
     type(irradiation_cell_contract_type) :: active_cell
@@ -140,7 +142,7 @@ contains
       if (present(outer)) outer = local_outer
     case ('fixed_reservoir')
       if (.not. present(plane_height_m)) error stop 'fixed_reservoir closure requires the matching-plane height.'
-      call evaluate_fixed_reservoir_current(app, result, active_cell, plane_height_m, local_fixed)
+      call evaluate_fixed_reservoir_current(app, result, active_cell, plane_height_m, local_fixed, previous)
       if (present(fixed_outer)) fixed_outer = local_fixed
     case default
       error stop 'Unknown surface current model dispatch.'
@@ -196,12 +198,13 @@ contains
   !> 設定の表面放出（PE の半 Maxwell 源）で表面から零電流解を解き、表面から plane_height_m [m] の matching plane で
   !! 評価した状態から固定入射モデル・横流れモデルの外部解を始める（sheath-model の initialize_from_wall）。外部源は
   !! 面を上向きに横切る電子で、受領値にはその束と平均法線エネルギーを記録する。
-  subroutine evaluate_fixed_reservoir_current(app, result, cell, plane_height_m, outer)
+  subroutine evaluate_fixed_reservoir_current(app, result, cell, plane_height_m, outer, previous)
     type(app_config), intent(in) :: app
     type(surface_current_model_result_type), intent(inout) :: result
     type(irradiation_cell_contract_type), intent(in) :: cell
     real(dp), intent(in) :: plane_height_m
     type(fixed_reservoir_matching_iteration), intent(out) :: outer
+    type(fixed_reservoir_matching_iteration), intent(in), optional :: previous
     character(len=512) :: message
     character(len=5) :: branch
     type(fixed_reservoir_input) :: reservoir
@@ -237,7 +240,7 @@ contains
         end if
       end if
     else if (branch == 'auto') then
-      call outer%initialize_from_wall(reservoir, fixed_solver(app, cell), plane_height_m, status, message)
+      call outer%initialize_from_wall(reservoir, fixed_solver(app, cell), plane_height_m, status, message, start=previous)
     else
       call outer%initialize_from_wall(reservoir, fixed_solver(app, cell), plane_height_m, status, message, initial_order=branch)
       ! initialize_from_wall は枝の方針を auto にするので、面の外部源で設定の枝だけを解き直し、更新でもその枝に限る。
