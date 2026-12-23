@@ -364,8 +364,11 @@ contains
 
   !> 観測した H 外向き流出スペクトルを固定入射モデルの放出源として零電流根を解く（外部根を更新した後の checkpoint
   !! からの再構成）。branch を先に試し、設定の枝が auto なら残りの枝も試す。outer に後の更新に使う外部解を返す。
+  !! previous に近い上流条件の外部解（少しずつ動く太陽の 1 つ前の batch など）を渡すと、横流れモデルはその根から
+  !! 始め、届かないときだけ最初から探す。収束と物理の検査はどちらも同じ。outer と同じ変数は渡せない。
   subroutine solve_fixed_outflow_closure( &
-    app, outer_flux_m2_s, outer_mean_energy_ev, branch, result, success, message, outer_spectrum_m2_s, cell, outer &
+    app, outer_flux_m2_s, outer_mean_energy_ev, branch, result, success, message, outer_spectrum_m2_s, cell, outer, &
+    previous &
     )
     type(app_config), intent(in) :: app
     real(dp), intent(in) :: outer_flux_m2_s, outer_mean_energy_ev
@@ -377,6 +380,7 @@ contains
     real(dp), intent(in) :: outer_spectrum_m2_s(outflow_spectrum_bins)
     type(irradiation_cell_contract_type), intent(in) :: cell
     type(fixed_reservoir_matching_iteration), intent(out) :: outer
+    type(fixed_reservoir_matching_iteration), intent(in), optional :: previous
     type(emission_source) :: source
     integer(i32) :: status
     character(len=512) :: root_message
@@ -388,7 +392,7 @@ contains
     end if
     call outer_emission(app, outer_flux_m2_s, outer_mean_energy_ev, source, success, message, outer_spectrum_m2_s)
     if (.not. success) return
-    call start_fixed_outer(app, cell, source, branch, outer, status, root_message)
+    call start_fixed_outer(app, cell, source, branch, outer, status, root_message, previous)
     success = status == SHEATH_OK
     if (.not. success) then
       message = 'outer fixed-reservoir zero-current root was not found for the observed outflow: '//trim(root_message)
@@ -587,8 +591,8 @@ contains
 
   !> 設定の枝で固定入射モデルの外部根を解く。明示した枝ではそれだけを解く（更新でも同じ）。auto では first_branch が
   !! 閉じ方の枝に含まれれば先頭に置き、残りの枝を順に試す。横流れモデルと希薄波モデルは放出源ごとに根を 1 つ解き、その枝が
-  !! 並べた枝にあれば受け取る。
-  subroutine start_fixed_outer(app, cell, emission, first_branch, outer, status, message)
+  !! 並べた枝にあれば受け取る。previous は横流れモデルが先に追う近い外部解。
+  subroutine start_fixed_outer(app, cell, emission, first_branch, outer, status, message, previous)
     type(app_config), intent(in) :: app
     type(irradiation_cell_contract_type), intent(in) :: cell
     type(emission_source), intent(in) :: emission
@@ -596,6 +600,7 @@ contains
     type(fixed_reservoir_matching_iteration), intent(out) :: outer
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
+    type(fixed_reservoir_matching_iteration), intent(in), optional :: previous
     character(len=5), parameter :: column_branches(3) = [character(len=5) :: 'A', 'B', 'C']
     character(len=5), parameter :: linear_branches(2) = [character(len=5) :: 'A', 'C']
     character(len=5), parameter :: presheath_branches(4) = [character(len=5) :: 'A', 'B_out', 'B_nw', 'C']
@@ -604,7 +609,8 @@ contains
 
     branch = fixed_branch_name(app%surface_current%fixed_reservoir_branch)
     if (branch /= 'auto') then
-      call outer%initialize(fixed_outer_reservoir(app, cell, emission), fixed_solver(app, cell), status, message, branch=branch)
+      call outer%initialize(fixed_outer_reservoir(app, cell, emission), fixed_solver(app, cell), status, message, &
+                            branch=branch, start=previous)
     else
       select case (resolved_fixed_closure(app, cell))
       case ('rarefaction', 'crossflow_linear')
@@ -615,7 +621,7 @@ contains
         order = ordered_branches(first_branch, presheath_branches)
       end select
       call outer%initialize(fixed_outer_reservoir(app, cell, emission), fixed_solver(app, cell), status, message, &
-                            initial_order=order)
+                            initial_order=order, start=previous)
     end if
   end subroutine start_fixed_outer
 

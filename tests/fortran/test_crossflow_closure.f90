@@ -92,6 +92,9 @@ program test_crossflow_closure
   call test_begin('twilight_binned_outflow_refresh_keeps_valley_and_sun_scaling')
   call check_twilight_binned_refresh()
   call test_end()
+  call test_begin('daytime_sun_steps_follow_the_previous_root')
+  call check_daytime_steps()
+  call test_end()
   call test_begin('diurnal_targets_follow_the_current_batch')
   call check_diurnal_targets()
   call test_end()
@@ -321,6 +324,77 @@ contains
     call assert_true(refreshed .and. trim(receipts%matching_plane%outer_branch) == 'A', &
                      'strong binned twilight outflow switches back to Type A')
   end subroutine check_twilight_binned_refresh
+
+  !> 昼側（crossflow）で太陽が動くたびに prepare_sun が前の batch の根から始めて得る target は、同じ外部源を最初から解いた
+  !! target と一致する。小さい動きと、前の根から遠い動きの両方を確かめる。
+  subroutine check_daytime_steps()
+    real(dp), parameter :: elevations(5) = [59.9997_dp, 59.9_dp, 45.0_dp, 20.0_dp, 70.0_dp]
+    type(app_config) :: cfg
+    type(mesh_type) :: mesh
+    type(sim_stats) :: receipts
+    type(surface_closure_contract_type) :: closure
+    type(zhao_outflow_refresh_type) :: refresh
+    type(surface_current_model_result_type) :: direct
+    type(fixed_reservoir_matching_iteration) :: direct_outer
+    type(irradiation_cell_contract_type) :: cell
+    type(mpi_context) :: mpi
+    real(dp) :: moments(4 + outflow_spectrum_bins, 3, 1), emission_charge(3), none(3)
+    real(dp) :: edges(outflow_spectrum_bins + 1), spectrum(outflow_spectrum_bins)
+    integer(i32) :: status
+    integer :: k, j
+    character(len=512) :: message
+    logical :: refreshed, changed, success
+
+    call configure_fixture(mesh, cfg, 'diurnal', 1_i32)
+    cfg%sun%model = 'diurnal'
+    cfg%surface_current%photoelectron_ref_density_m3 = 4.5e-6_dp/qe/sqrt(qe*2.2_dp/(2.0_dp*pi*electron_mass))
+    cfg%particle_species(1:2)%number_density_m3 = 5.0e6_dp
+    cfg%particle_species(1:2)%temperature_k = 10.0_dp*kelvin_per_ev
+    call place_sun(cfg, 60.0_dp)
+    call refresh%initialize(cfg, mesh, receipts%matching_plane, closure)
+    call refresh%prepare_sun(cfg, mesh, closure, changed)
+
+    edges = outflow_spectrum_edges_ev()
+    spectrum = exp(-edges(:outflow_spectrum_bins)/2.0_dp) - exp(-edges(2:)/2.0_dp)
+    spectrum = spectrum/sum(spectrum)
+    moments = 0.0_dp
+    moments(1, 3, 1) = 100.0_dp
+    moments(2, 3, 1) = 100.0_dp*2.0_dp*qe
+    moments(5:, 3, 1) = 100.0_dp*spectrum
+    emission_charge = 0.0_dp
+    emission_charge(3) = 100.0_dp*qe/0.5_dp
+    none = 0.0_dp
+    call refresh%commit_batch(cfg, mesh, mpi, moments, emission_charge, none, none, 1_i32, receipts%matching_plane, &
+                              closure, refreshed)
+    call assert_true(refreshed, 'daytime refresh with an observed spectrum')
+    spectrum = receipts%matching_plane%photoelectron_spectrum_m2_s/sin(60.0_dp*pi/180.0_dp)
+
+    call resolve_irradiation_cell_contract(cfg, cell, status, message)
+    call assert_equal_i32(status, 0_i32, 'daytime cell contract')
+    do k = 1, size(elevations)
+      call place_sun(cfg, elevations(k))
+      call refresh%prepare_sun(cfg, mesh, closure, changed)
+      call assert_true(changed, 'prepare_sun updates the daytime inlet')
+      call solve_fixed_outflow_closure(cfg, sum(spectrum)*sin(elevations(k)*pi/180.0_dp), 2.0_dp, 'A', direct, success, &
+                                       message, spectrum*sin(elevations(k)*pi/180.0_dp), cell, direct_outer)
+      call assert_true(success, 'daytime solve without the previous root: '//trim(message))
+      do j = 1, 3
+        call assert_close_dp(closure%species(j)%escaped_particle_current_a, direct%species(j)%escaped_particle_current_a, &
+                             1.0e-7_dp*abs(direct%species(j)%escaped_particle_current_a), 'followed escape target')
+        call assert_close_dp(closure%species(j)%emission_current_a, direct%species(j)%emission_current_a, &
+                             1.0e-7_dp*abs(direct%species(j)%emission_current_a), 'followed inflow target')
+      end do
+    end do
+  end subroutine check_daytime_steps
+
+  !> 太陽高度と、それに応じた太陽風の法線成分を設定する。
+  subroutine place_sun(cfg, elevation_deg)
+    type(app_config), intent(inout) :: cfg
+    real(dp), intent(in) :: elevation_deg
+
+    cfg%surface_current%solar_elevation_deg = elevation_deg
+    cfg%particle_species(1:2)%drift_velocity(3) = -400000.0_dp*sin(elevation_deg*pi/180.0_dp)
+  end subroutine place_sun
 
   !> crossflow の初期根。sheath-model の公開値（面電位 3.912 V、面電場 8.07 V/m、経路の最低電位 -4.324 V、Type A）に
   !! 一致し、写像が横流れモデルのもの（端の分布の表で入れる、置き換えなし、外部障壁 = 経路の最低電位）で
