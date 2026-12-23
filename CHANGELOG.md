@@ -5,11 +5,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [4.10.1] - 2026-12-23
+
 ### Changed
 
 - build に C コンパイラ（`gcc`、`icx` など）が必要になった。単精度の場の計算のうち時間のかかる 3 つの和を、AVX-512 と FMA を
   使う C の kernel にしたためで、CPU は実行時に調べ、AVX-512 が無ければ Fortran の loop で計算する。
-- 粒子追跡と場の更新を速くした。三層の球を並べた周期の箱（単精度の近接場、4 rank × 8 thread、200 batch）で、粒子追跡が
+- 粒子追跡と場の更新を速くした（PR #148）。三層の球を並べた周期の箱（単精度の近接場、4 rank × 8 thread、200 batch）で、粒子追跡が
   7.3 s から 2.7 s、場の更新が 3.0 s から 1.5 s、batch の合計が 12.0 s から 5.8 s になった。AVX-512 を使わないときは、
   1 thread の batch の合計が 29.0 s から 14.6 s（使うと 10.7 s）になる。
   - 粒子ごとの場の評価を、型束縛でない手続きにした。計算結果は変わらない。
