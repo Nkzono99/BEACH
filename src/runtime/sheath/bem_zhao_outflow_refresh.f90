@@ -204,8 +204,10 @@ contains
       energy = self%state%outer_photoelectron_flux_m2_s*self%state%outer_photoelectron_mean_energy_ev
       energy = max(0.0_dp, energy - self%pe_energy_flux) + scale*self%pe_energy_flux
       if (flux > 0.0_dp) then
+        ! 1 batch に太陽が動く角度はわずかなので、前の batch の根から始める。outflow_refresh_batches ごとの更新は
+        ! 最初から探すので、根の選び方はそこで前の根によらない解に戻る。
         call solve_fixed_outflow_closure(app, flux, energy/flux, self%state%outer_branch, trial, success, message, &
-                                         spectrum, self%cell, outer)
+                                         spectrum, self%cell, outer, previous=self%fixed_outer)
         if (.not. success) write (error_unit, '(a,a)') 'sun inlet: using current wall source: ', trim(message)
       end if
     end if
@@ -215,8 +217,9 @@ contains
       self%pe_spectrum = scale*self%pe_spectrum
       self%pe_energy_flux = scale*self%pe_energy_flux
     else
-      call evaluate_surface_current_model(app, self%state, self%cell, fixed_outer=self%fixed_outer, &
-                                          plane_height_m=self%cell%wall_height_above_mesh(mesh))
+      call evaluate_surface_current_model(app, self%state, self%cell, fixed_outer=outer, &
+                                          plane_height_m=self%cell%wall_height_above_mesh(mesh), previous=self%fixed_outer)
+      self%fixed_outer = outer
       self%pe_spectrum = 0.0_dp
       self%pe_energy_flux = 0.0_dp
       self%reflected_flux_m2_s = 0.0_dp

@@ -109,14 +109,16 @@ contains
   !> 設定されたmodelをdispatchし、固定電流closure用のtarget配列を返す。
   !! zhao_stationary で outer、fixed_reservoir で fixed_outer を渡すと、後の更新に使う外部解を返す。
   !! fixed_reservoir では表面から matching plane（z-high）までの高さ plane_height_m [m] が要る
-  !! （irradiation_cell_contract_type%wall_height_above_mesh）。
-  subroutine evaluate_surface_current_model(app, result, cell, outer, fixed_outer, plane_height_m)
+  !! （irradiation_cell_contract_type%wall_height_above_mesh）。previous は solve_fixed_outflow_closure と同じ、先に追う
+  !! 近い外部解で、fixed_outer と同じ変数は渡せない。
+  subroutine evaluate_surface_current_model(app, result, cell, outer, fixed_outer, plane_height_m, previous)
     type(app_config), intent(in) :: app
     type(surface_current_model_result_type), intent(out) :: result
     type(irradiation_cell_contract_type), intent(in), optional :: cell
     type(sheath_matching_iteration), intent(out), optional :: outer
     type(fixed_reservoir_matching_iteration), intent(out), optional :: fixed_outer
     real(dp), intent(in), optional :: plane_height_m
+    type(fixed_reservoir_matching_iteration), intent(in), optional :: previous
     type(sheath_matching_iteration) :: local_outer
     type(fixed_reservoir_matching_iteration) :: local_fixed
     type(irradiation_cell_contract_type) :: active_cell
@@ -140,7 +142,7 @@ contains
       if (present(outer)) outer = local_outer
     case ('fixed_reservoir')
       if (.not. present(plane_height_m)) error stop 'fixed_reservoir closure requires the matching-plane height.'
-      call evaluate_fixed_reservoir_current(app, result, active_cell, plane_height_m, local_fixed)
+      call evaluate_fixed_reservoir_current(app, result, active_cell, plane_height_m, local_fixed, previous)
       if (present(fixed_outer)) fixed_outer = local_fixed
     case default
       error stop 'Unknown surface current model dispatch.'
@@ -196,12 +198,13 @@ contains
   !> 設定の表面放出（PE の半 Maxwell 源）で表面から零電流解を解き、表面から plane_height_m [m] の matching plane で
   !! 評価した状態から固定入射モデル・横流れモデルの外部解を始める（sheath-model の initialize_from_wall）。外部源は
   !! 面を上向きに横切る電子で、受領値にはその束と平均法線エネルギーを記録する。
-  subroutine evaluate_fixed_reservoir_current(app, result, cell, plane_height_m, outer)
+  subroutine evaluate_fixed_reservoir_current(app, result, cell, plane_height_m, outer, previous)
     type(app_config), intent(in) :: app
     type(surface_current_model_result_type), intent(inout) :: result
     type(irradiation_cell_contract_type), intent(in) :: cell
     real(dp), intent(in) :: plane_height_m
     type(fixed_reservoir_matching_iteration), intent(out) :: outer
+    type(fixed_reservoir_matching_iteration), intent(in), optional :: previous
     character(len=512) :: message
     character(len=5) :: branch
     type(fixed_reservoir_input) :: reservoir
@@ -237,7 +240,7 @@ contains
         end if
       end if
     else if (branch == 'auto') then
-      call outer%initialize_from_wall(reservoir, fixed_solver(app, cell), plane_height_m, status, message)
+      call outer%initialize_from_wall(reservoir, fixed_solver(app, cell), plane_height_m, status, message, start=previous)
     else
       call outer%initialize_from_wall(reservoir, fixed_solver(app, cell), plane_height_m, status, message, initial_order=branch)
       ! initialize_from_wall は枝の方針を auto にするので、面の外部源で設定の枝だけを解き直し、更新でもその枝に限る。
@@ -364,8 +367,11 @@ contains
 
   !> 観測した H 外向き流出スペクトルを固定入射モデルの放出源として零電流根を解く（外部根を更新した後の checkpoint
   !! からの再構成）。branch を先に試し、設定の枝が auto なら残りの枝も試す。outer に後の更新に使う外部解を返す。
+  !! previous に近い上流条件の外部解（少しずつ動く太陽の 1 つ前の batch など）を渡すと、横流れモデルはその根から
+  !! 始め、届かないときだけ最初から探す。収束と物理の検査はどちらも同じ。outer と同じ変数は渡せない。
   subroutine solve_fixed_outflow_closure( &
-    app, outer_flux_m2_s, outer_mean_energy_ev, branch, result, success, message, outer_spectrum_m2_s, cell, outer &
+    app, outer_flux_m2_s, outer_mean_energy_ev, branch, result, success, message, outer_spectrum_m2_s, cell, outer, &
+    previous &
     )
     type(app_config), intent(in) :: app
     real(dp), intent(in) :: outer_flux_m2_s, outer_mean_energy_ev
@@ -377,6 +383,7 @@ contains
     real(dp), intent(in) :: outer_spectrum_m2_s(outflow_spectrum_bins)
     type(irradiation_cell_contract_type), intent(in) :: cell
     type(fixed_reservoir_matching_iteration), intent(out) :: outer
+    type(fixed_reservoir_matching_iteration), intent(in), optional :: previous
     type(emission_source) :: source
     integer(i32) :: status
     character(len=512) :: root_message
@@ -388,7 +395,7 @@ contains
     end if
     call outer_emission(app, outer_flux_m2_s, outer_mean_energy_ev, source, success, message, outer_spectrum_m2_s)
     if (.not. success) return
-    call start_fixed_outer(app, cell, source, branch, outer, status, root_message)
+    call start_fixed_outer(app, cell, source, branch, outer, status, root_message, previous)
     success = status == SHEATH_OK
     if (.not. success) then
       message = 'outer fixed-reservoir zero-current root was not found for the observed outflow: '//trim(root_message)
@@ -587,8 +594,8 @@ contains
 
   !> 設定の枝で固定入射モデルの外部根を解く。明示した枝ではそれだけを解く（更新でも同じ）。auto では first_branch が
   !! 閉じ方の枝に含まれれば先頭に置き、残りの枝を順に試す。横流れモデルと希薄波モデルは放出源ごとに根を 1 つ解き、その枝が
-  !! 並べた枝にあれば受け取る。
-  subroutine start_fixed_outer(app, cell, emission, first_branch, outer, status, message)
+  !! 並べた枝にあれば受け取る。previous は横流れモデルが先に追う近い外部解。
+  subroutine start_fixed_outer(app, cell, emission, first_branch, outer, status, message, previous)
     type(app_config), intent(in) :: app
     type(irradiation_cell_contract_type), intent(in) :: cell
     type(emission_source), intent(in) :: emission
@@ -596,6 +603,7 @@ contains
     type(fixed_reservoir_matching_iteration), intent(out) :: outer
     integer(i32), intent(out) :: status
     character(len=*), intent(out) :: message
+    type(fixed_reservoir_matching_iteration), intent(in), optional :: previous
     character(len=5), parameter :: column_branches(3) = [character(len=5) :: 'A', 'B', 'C']
     character(len=5), parameter :: linear_branches(2) = [character(len=5) :: 'A', 'C']
     character(len=5), parameter :: presheath_branches(4) = [character(len=5) :: 'A', 'B_out', 'B_nw', 'C']
@@ -604,7 +612,8 @@ contains
 
     branch = fixed_branch_name(app%surface_current%fixed_reservoir_branch)
     if (branch /= 'auto') then
-      call outer%initialize(fixed_outer_reservoir(app, cell, emission), fixed_solver(app, cell), status, message, branch=branch)
+      call outer%initialize(fixed_outer_reservoir(app, cell, emission), fixed_solver(app, cell), status, message, &
+                            branch=branch, start=previous)
     else
       select case (resolved_fixed_closure(app, cell))
       case ('rarefaction', 'crossflow_linear')
@@ -615,7 +624,7 @@ contains
         order = ordered_branches(first_branch, presheath_branches)
       end select
       call outer%initialize(fixed_outer_reservoir(app, cell, emission), fixed_solver(app, cell), status, message, &
-                            initial_order=order)
+                            initial_order=order, start=previous)
     end if
   end subroutine start_fixed_outer
 

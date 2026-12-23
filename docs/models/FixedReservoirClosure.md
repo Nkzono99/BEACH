@@ -40,9 +40,9 @@ title: 外部シースとの接続（固定入射モデル）
 | `crossflow` | 横流れモデル。内層の端に入る電子を、磁化された準中性の外側を通して未擾乱の風までたどる | `A`（内層に谷）、`B`（壁が最高で端へ単調に下がる）、`C`（壁が最低） |
 | `crossflow_linear` | 横流れモデルで、外側の応答を風のまわりで線形化したもの | `A`、`C` |
 
-枝と仮定の詳細は sheath-model の[固定入射モデル](https://github.com/Nkzono99/sheath-model/blob/v0.12.0/docs/model/fixed/index.md)、
-[横流れモデル](https://github.com/Nkzono99/sheath-model/blob/v0.12.0/docs/model/steady/index.md)、
-[希薄波モデル](https://github.com/Nkzono99/sheath-model/blob/v0.12.0/docs/model/rarefaction/index.md)にあります。
+枝と仮定の詳細は sheath-model の[固定入射モデル](https://github.com/Nkzono99/sheath-model/blob/v0.15.0/docs/model/fixed/index.md)、
+[横流れモデル](https://github.com/Nkzono99/sheath-model/blob/v0.15.0/docs/model/steady/index.md)、
+[希薄波モデル](https://github.com/Nkzono99/sheath-model/blob/v0.15.0/docs/model/rarefaction/index.md)にあります。
 `sheath.fixed_reservoir.branch="auto"` では、`finite_column` は単調解を先に試し、`presheath` は sheath-model の
 分岐判定の順に試します。`a`・`b` などを書くとその枝だけを、初期根でも外部根の更新でも解きます。横流れモデルは
 放出源ごとに根を 1 つ解き、枝を書いた場合は根がその枝のときだけ受け取ります。
@@ -169,7 +169,8 @@ PE 2.2 eV・36 µA/m² の例では、風の電子温度 3 eV は `B` で解け�
 表面から求めた電位を上端面で再現する計算が数値的に失敗した場合、警告を出して許容差を 0.01 V に広げて一度だけ再試行します。
 
 太陽を動かすときは、粒子を作る前にその batch の太陽で外部根を求めます。前の観測窓で上端面を抜けた電子のうち、
-光電子の成分だけを日射量に比例させます。日の出・日没・モデル変更で観測窓を区切り、表面放出から解き直します。
+光電子の成分だけを日射量に比例させます。横流れの根は直前の batch の根から探し、届かなければ初めから探します。
+`outflow_refresh_batches` ごとの更新では、いつも初めから探します。日の出・日没・モデル変更で観測窓を区切り、表面放出から解き直します。
 前の流出分布で根が得られないときも、警告を出して今の表面放出を使います。
 再開時は経過時間と表面電荷を引き継ぎます。保存した流出分布は成分を区別できないため、
 移動する `diurnal`・`rarefaction` の外部根は表面放出から作り直します。連続計算と一致する保証はありません。
@@ -193,6 +194,9 @@ PE 2.2 eV・36 µA/m² の例では、風の電子温度 3 eV は `B` で解け�
 初期根を 1 回、更新のたびに 1 回以上（枝が変わればその分）解きます。外部根を更新した後の checkpoint からの再開では、
 summary 用の初期根と、保存した放出源からの根を解きます。
 `presheath` では `outflow_refresh_batches` を、根の計算時間がバッチの時間に比べて小さくなるように選びます。
+
+太陽を動かす `diurnal` では、外部根をバッチごとに解きます。昼側は直前のバッチの根から探すので、上の表より短く、
+4 rank × 8 スレッドで 1 バッチ約 10 ms でした。夜側の希薄波の根は 1 回 3〜6 ms です。
 
 ## 設定
 
