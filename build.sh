@@ -53,6 +53,10 @@ prepare_fpm_cache() {
         -o -iname '*.c' -o -iname '*.cc' -o -iname '*.cpp' -o -iname '*.cxx' \) \
         -print | LC_ALL=C sort
     fi
+    # fpm recompiles a C source of another version of a dependency only if that file itself has changed, not if a
+    # header has: the objects would disagree on the layout of a struct.
+    printf 'dependencies:\n'
+    sed -n '/^\[dependencies\]/,/^\[[^d]/{/^[^#[]/p;}' fpm.toml
   )"
 
   if [[ "${BEACH_REBUILD:-0}" == "1" ]] || \
@@ -60,7 +64,7 @@ prepare_fpm_cache() {
     # fpm keeps library and executable objects in separate flag-hash directories.
     # Invalidate both, including their modules and archives, after a source move.
     # Keep other compilers, dependency checkouts, logs and generated products.
-    echo "[build.sh] Resetting ${compiler_name} caches: source layout/compiler changed or rebuild requested."
+    echo "[build.sh] Resetting ${compiler_name} caches: source layout/compiler/dependencies changed or rebuild requested."
     for cache_dir in build/"${compiler_name}_"*; do
       [[ -d "${cache_dir}" && ! -L "${cache_dir}" ]] || continue
       cache_suffix="${cache_dir#"build/${compiler_name}_"}"

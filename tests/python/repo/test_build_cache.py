@@ -126,6 +126,23 @@ def test_content_flags_profile_and_backup_changes_reuse_cache(project: tuple) ->
     assert all(path.exists() for path in old)
 
 
+def test_another_version_of_a_dependency_invalidates_once(project: tuple) -> None:
+    root, _ = project
+    manifest = root / "fpm.toml"
+    manifest.write_text(manifest.read_text() + '\n[dependencies]\nlib = { git = "url", rev = "1" }\n\n[fortran]\nsource-form = "free"\n')
+    run_build(project)
+    old = cache_artifacts(root)
+    manifest.write_text(manifest.read_text().replace('version = "1.0.0"', 'version = "1.0.1"').replace('"free"', '"fixed"'))
+    run_build(project)
+    assert all(path.exists() for path in old)
+    manifest.write_text(manifest.read_text().replace('rev = "1"', 'rev = "2"'))
+    run_build(project)
+    assert all(not path.exists() for path in old)
+    fresh = cache_artifacts(root)
+    run_build(project)
+    assert all(path.exists() for path in fresh)
+
+
 @pytest.mark.parametrize("change", ["version", "path"])
 def test_compiler_replacement_invalidates_same_name_cache(project: tuple, change: str) -> None:
     root, _ = project
