@@ -128,6 +128,9 @@ contains
       found_rel = .true.
     case ('simulated_time_s')
       read (value, *) stats%simulated_time
+    case ('field_reconstruction_e0_V_m')
+      read (value, *) stats%prescribed_e
+      stats%has_prescribed_e = .true.
     case ('adaptive_nonzero_mode_rejected_trials')
       read (value, *) stats%adaptive_nonzero_mode%rejected_trials
     case ('adaptive_nonzero_mode_last_batch_duration_s')
@@ -387,6 +390,9 @@ contains
     end if
     if (.not. ieee_is_finite(stats%simulated_time) .or. stats%simulated_time < 0.0_dp) then
       error stop 'Resume checkpoint simulated_time_s must be finite and >= 0.'
+    end if
+    if (.not. all(ieee_is_finite(stats%prescribed_e))) then
+      error stop 'Resume checkpoint field_reconstruction_e0_V_m must be finite.'
     end if
     if (stats%adaptive_nonzero_mode%rejected_trials < 0_i64) then
       error stop 'Resume checkpoint adaptive rejected-trial count must be >= 0.'

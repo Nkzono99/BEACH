@@ -225,7 +225,6 @@ contains
       summary_identity%mesh_fingerprint = mesh_fingerprint(mesh)
       summary_identity%ready = .true.
     end if
-    summary_identity%prescribed_e = app%sim%e0
   end subroutine initialize_run
 
   !> 出力先の unit と間隔を取り出す。unit=-1 の history は書かない。間隔が 0 以下なら matching-plane・spectrum・
@@ -289,6 +288,8 @@ contains
     call perf_region_begin(perf_region_simulation_total, sim_t0)
     call perf_region_begin(perf_region_field_solver_init, t0)
     call snapshot%init(mesh, app%sim, app%periodic2, mpi=mpi_ctx)
+    ! 計算し終えた run を再び始めたときは、終了時の電位を、最後の batch で使った電場で求め直す。
+    if (batch_count_this_run == 0_i32 .and. stats%has_prescribed_e) snapshot%prescribed_e = stats%prescribed_e
     call conductor_solver%init(mesh, app%sim, snapshot)
     call perf_region_end(perf_region_field_solver_init, t0)
     call outflow_refresh%initialize(start_app, mesh, stats%matching_plane, surface_closure, cell, &
@@ -322,7 +323,6 @@ contains
     call perf_region_end(perf_region_data_export, t0)
     snapshot%prescribed_e = app%sim%e0 + given_e
     bfield = app%sim%b0 + given_b
-    summary_identity%prescribed_e = snapshot%prescribed_e
   end subroutine update_external_fields
 
   !> batch の trial を実行し、adaptive nonzero-mode の電位変化が上限に収まるまで duration を半分にして
@@ -559,6 +559,8 @@ contains
       stats_candidate, batch_counts, batch_soft_discarded_abs_charge, batch_retry_counts, batch_substep_counts, 0.0_dp &
       )
     stats_candidate%simulated_time = projected_simulated_time
+    stats_candidate%prescribed_e = snapshot%prescribed_e
+    stats_candidate%has_prescribed_e = .true.
     if (shared_pool) then
       stats_candidate%particle_pool_claims = stats%particle_pool_claims + batch_pool_claims
       stats_candidate%particle_pool_claim_seconds = stats%particle_pool_claim_seconds + batch_pool_claim_seconds

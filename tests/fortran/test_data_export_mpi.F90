@@ -12,7 +12,6 @@ program test_data_export_mpi
                             seed_particles_from_config
   use bem_data_export, only: data_export_type
   use bem_data_export_config, only: ctca_export, surface_columns
-  use bem_run_outputs, only: run_outputs_type
   use bem_simulator, only: run_absorption_insulator
   use cotocoa, only: ctca_context, ctca_message, COTOCOA_INPUT
   use test_support, only: test_init, test_begin, test_end, test_summary, assert_true, assert_equal_i32, &
@@ -41,7 +40,6 @@ program test_data_export_mpi
   type(data_export_type) :: data_export
   type(mesh_type) :: mesh
   type(sim_stats) :: stats
-  type(run_outputs_type) :: outputs
   type(frames_type) :: frames
   logical :: is_viewer
   real(dp) :: final_charge(nelem), final_density(nelem), reference_charge(nelem), undriven_charge(nelem), last_e(3)
@@ -74,13 +72,13 @@ program test_data_export_mpi
     call seed_particles_from_config(app, mpi=mpi)
     call data_export%define_mesh(mesh, mpi)
     call data_export%define_external_fields(magnetic=.true.)
-    call run_absorption_insulator(mesh, app, stats, mpi=mpi, outputs=outputs, data_export=data_export)
+    call run_absorption_insulator(mesh, app, stats, mpi=mpi, data_export=data_export)
     call run_with_configured_fields(app, mpi, 1.0_dp, reference_charge)
     call run_with_configured_fields(app, mpi, 0.0_dp, undriven_charge)
     if (mpi_is_root(mpi)) then
       final_charge = mesh%q_elem
       final_density = mesh%q_elem/mesh%panel_area
-      last_e = outputs%summary_identity%prescribed_e
+      last_e = stats%prescribed_e
     end if
     call data_export%close()
   end if
@@ -142,7 +140,7 @@ program test_data_export_mpi
       maxval(abs(final_charge - undriven_charge)) > 0.1_dp*maxval(abs(final_charge)), 'the given fields must move the electrons' &
       )
     call assert_allclose_1d( &
-      last_e, app%sim%e0 + electric_given(4_i32), 1.0e-14_dp, 'the summary must have the field of the last batch' &
+      last_e, app%sim%e0 + electric_given(4_i32), 1.0e-14_dp, 'the statistics must have the field of the last batch' &
       )
     call test_end()
     call test_summary()

@@ -97,7 +97,22 @@ program test_simulator_loop
 
   call seed_particles_from_config(cfg)
 
-  call test_init(11)
+  call test_init(12)
+
+  call test_begin('finished_run_keeps_the_field_of_its_last_batch')
+  mesh_resume = mesh
+  stats_seed = sim_stats()
+  stats_seed%batches = cfg%sim%batch_count
+  stats_seed%has_prescribed_e = .true.
+  stats_seed%prescribed_e = [3.0_dp, 0.0_dp, 0.0_dp]
+  run_outputs = run_outputs_type(mesh_potential=.true.)
+  call run_absorption_insulator(mesh_resume, cfg, stats_resume, initial_stats=stats_seed, outputs=run_outputs)
+  call assert_equal_i32(stats_resume%batches, cfg%sim%batch_count, 'a finished run must not compute a batch')
+  call assert_close_dp( &
+    run_outputs%mesh_potential_v(1), -1.0_dp, 1.0e-14_dp, 'potential of the field of the last batch at x = 1/3' &
+    )
+  call assert_true(all(stats_resume%prescribed_e == stats_seed%prescribed_e), 'the last field must be kept')
+  call test_end()
 
   call test_begin('basic_simulation')
   call delete_file_if_exists(history_path)

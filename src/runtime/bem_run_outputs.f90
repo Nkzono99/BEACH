@@ -36,7 +36,7 @@ module bem_run_outputs
     !> 終了時に要素重心の電位を mesh_potential_v へ求める（root rank だけ）。
     logical :: mesh_potential = .false.
     real(dp), allocatable :: mesh_potential_v(:)
-    !> 主ループが作った、summary に書く値。最終出力の summary.txt はこれを使う。
+    !> 主ループが開始時に作った summary の不変量。最終出力の summary.txt はこれを使う。
     type(summary_identity_type) :: summary_identity
   end type run_outputs_type
 

@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - [CoToCoA](https://github.com/Nkzono99/cotocoa) に依存する。`[export]` の表の読み取りと検査、受け渡しに使う。
 - `build.sh` は、`FPM_FC` が MPI の wrapper で `FPM_CC` が未指定なら、対応する C の wrapper（`mpiicx`、`mpicc` など）を使う。
 - `make build-kernel` の共有ライブラリには、公開関数が使う部分だけを入れる。
+- 計算し終えた run を再び始めたとき、`mesh_potential.csv` と `summary.txt` の一様外部電場は、設定の値でなく、最後の batch で使った値になる。
 
 ## [4.10.2] - 2026-12-23
 

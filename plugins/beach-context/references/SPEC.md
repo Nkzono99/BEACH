@@ -555,7 +555,8 @@ schema v11 は乱数状態ファイルを保存しません。乱数はすべて
 - 電位は、読む接続がある batch でだけ、`potential_history.csv` と同じ評価で求める
 - `[[export.connections]]` の有無で、表面電荷・粒子・出力ファイルは変わらない
 - `[[export.inputs]]` の `e0` と `b0` は、各 batch の始めに受け取って `fields.external` の値に足し、その batch の間は変えない。adaptive batch の
-  やり直しも同じ値を使う。時刻は `step × run.batch.duration_s` として尋ねる。`summary.txt` の `field_reconstruction_e0_V_m` は最後の batch の和
+  やり直しも同じ値を使う。時刻は、それまでに模擬した時刻に `run.batch.duration_s` を足した値として尋ねる。`summary.txt` の `field_reconstruction_e0_V_m` は
+  最後の batch の和で、計算し終えた run を再び始めたときの出力にもこの値を使う
 - 外部シースの closure と `b0` の併用は、`fields.external.magnetic_t` と同じ理由で計算の前に停止する
 - 誤りのある表と、MPI なしの build での `[export]` の実行は、計算の前に停止する
 
