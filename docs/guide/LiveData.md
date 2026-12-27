@@ -5,6 +5,7 @@ title: 計算中の表面を受け取る
 長い計算の途中で帯電の様子を描きたいとき、またはファイルに書かずに別のプログラムで解析したいときに読むページです。
 `beach.toml` に `[export]` を書くと、BEACH は batch ごとの表面の状態を、同じ MPI job で動く別のプログラム（受け手）へ
 メモリのまま渡します。`output` の設定と計算結果は変わりません。
+逆に、別のプログラムが計算した一様な電場と磁場を、計算に入れることもできます（[後の節](#外部電場と外部磁場を計算に入れる)）。
 
 受け渡しは [CoToCoA](https://github.com/Nkzono99/cotocoa) が行います。計算が終わった後の図でよければ、
 [後処理チュートリアル](PostprocessTutorial.md)の方が簡単です。
@@ -134,6 +135,99 @@ BEACH を gfortran でビルドして `OMP_PROC_BIND` を設定すると、受�
   その間の batch はもう一度送られます。`step = 0` は送られないので、形を最初の 1 回だけ受け取る受け手は、再開した run では
   形を得られません。
 
+## 外部電場と外部磁場を計算に入れる
+
+時間変化する外部電場や、表面の電位を見て決まる電場を、BEACH を書き換えずに Python で試せます。
+`[[export.inputs]]` に、値を与えるプログラムと、使う場を書きます。
+
+```toml
+[export.programs.model]
+command = "python model.py"
+
+[[export.inputs]]
+from = "model.wave"
+to = "e0"
+```
+
+`model.py` は次のとおりです。関数の戻り値 `[x, y, z]` が、その batch の電場になります。
+
+```python
+import math
+
+import cotocoa
+
+app = cotocoa.App("model")
+
+
+@app.provide("wave")                 # from = "model.wave"
+def wave(now):
+    return [0.0, 0.0, 5.0 * math.sin(2.0e3 * now.time)]
+
+
+app.run()
+```
+
+| `to` | 値 |
+|---|---|
+| `e0` | 一様な電場 `[x, y, z]` [V/m]。`fields.external` の電場に足す |
+| `b0` | 一様な磁場 `[x, y, z]` [T]。`fields.external.magnetic_t` に足す |
+
+- step n の値は batch n の計算に使い、**1 batch の間は一定**です。粒子は 1 batch の中で、吸収されるか箱を出るまで追跡されるので、
+  粒子が箱を横切る時間より速い変化は表せません。
+- `now.step` は batch の番号、`now.time` は n × `run.batch.duration_s`、つまりその batch を終える時刻 [s] です。
+  batch の時間幅を書かない run では `now.time` は `None` になります。
+  `run.batch.adaptive.max_nonzero_mode_potential_step_v` で batch の幅が半分になった run では、`now.time` は設定の幅で求めた目安です。
+- 足した電場は、粒子の加速、導体の電荷、要素の電位に、`fields.external.electric_v_m` と同じように効きます。
+  浮遊導体の電荷は batch の終わりに電場に合わせるので、電場が変わった batch の粒子は、前の batch の電場に合わせた導体の電荷を受けます。
+- adaptive batch と浮遊導体を使う run で電場を大きく変えると、batch の幅を縮めても電位の変化が上限に収まらず、計算が停止することが
+  あります。
+- 外部シースと `e0` を一緒に使うと、上端で粒子を反射する障壁の判定に、原点を 0 V とした `e0` の電位も入ります。
+- `b0` は、外部シース（`sheath.closure`）とは一緒に使えません。磁場の無いシースを解くモデルだからで、計算の前に停止します。
+- `b0` を変えても、粒子の注入の速度分布は変わりません。プラズマの流れに伴う電場 $-\mathbf{v}\times\mathbf{B}$ が要るときは、
+  `e0` として与えてください。
+
+表面を見て決めるモデルでは、`[[export.connections]]` で送った量を使います。次は、電位の最小値に比例する電場を掛ける例です。
+
+```toml
+[[export.connections]]
+from = "potential"
+to = "model.lowest"
+reduce = "min"
+
+[[export.inputs]]
+from = "model.control"
+to = "e0"
+```
+
+```python
+@app.register
+class Control:
+    def __init__(self):
+        self.lowest = 0.0
+
+    @app.on("lowest")
+    def see(self, frame):
+        self.lowest = frame.array[0]
+
+    @app.provide("control")
+    def field(self, now):
+        return [0.0, 0.0, 0.5 * self.lowest]
+```
+
+batch n の値を決めるとき、モデルには batch n − 1 までの状態がすべて届いています（`ahead` を書くと、その分だけ前まで）。
+`delivery = "latest"` の接続だけは例外です。
+
+BEACH は batch ごとにモデルの答えを待ちます。`every = 10` は値を 10 batch ごとに変え、`ahead = 5` は 5 batch 先の値を先に尋ねます。
+時刻だけで決まるモデルなら、batch の幅が変わらない限り、`ahead` を増やしても結果は変わりません。計算が終わる前には、
+最後の batch より先の値も尋ねます。
+
+使った値の履歴は BEACH の出力に残りません。`summary.txt` の `field_reconstruction_e0_V_m` は、最後の batch の電場です。
+`charge_history.csv` から途中の電位や電場を求め直す後処理（電位の動画など）も、この電場を使うので、途中の値は合いません。
+途中の電位には `potential_history.csv` を使い、電場の履歴が要るときはモデルで保存してください。
+
+再開した run ではモデルも初めから起動し、最初の値を尋ねられるときには、まだ何も届いていません。前の状態で決まるモデルは、
+その状態を保存して読み直します。
+
 ## 計算が待つとき
 
 受け手の処理が遅いと、既定では BEACH が待ちます。待たせずに、間に合わない batch を飛ばすには、接続に
@@ -145,11 +239,12 @@ job を止めます。次のような間隔より長くしてください。
 - `every` で空く間隔と、`trigger` の条件が成り立たない間
 - 最後に送ってから計算が終わるまで（`stop` を書いたとき）
 
-送り出しにかかった時間は、`BEACH_PROFILE=1` の `performance_profile.csv` の `data_export` 行で確認できます。
-電位を送る batch では、次の batch の場の更新を先に済ませる時間も含みます。計算の後で受け手の終了を待つ時間は含みません。
+受け渡しにかかった時間は、`BEACH_PROFILE=1` の `performance_profile.csv` の `data_export` 行で確認できます。
+電位を送る batch では、次の batch の場の更新を先に済ませる時間も、`[[export.inputs]]` ではモデルの答えを待つ時間も含みます。計算の後で受け手の終了を待つ時間は含みません。
 
 ## 次に読むページ
 
 - [入力パラメータの `[export]`](../reference/Parameters.md#export)
 - [実行・再開する](Execution.md)
 - [CoToCoA: 計算中のデータを取り出す](https://github.com/Nkzono99/cotocoa/blob/main/docs/EXPORT.md)
+- [CoToCoA: 受け手の値を計算に入れる](https://github.com/Nkzono99/cotocoa/blob/main/docs/INPUTS.md)

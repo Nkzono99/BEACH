@@ -131,7 +131,8 @@ contains
   write (u, '(a,a)') 'field_reconstruction_field_bc_mode=', trim(cfg%sim%field_bc_mode)
   write (u, '(a,es24.16)') 'field_reconstruction_tree_theta=', resolved_tree_theta
   write (u, '(a,i0)') 'field_reconstruction_tree_leaf_max=', resolved_tree_leaf_max
-  write (u, '(a,3(1x,es24.16))') 'field_reconstruction_e0_V_m=', cfg%sim%e0
+  write (u, '(a,3(1x,es24.16))') 'field_reconstruction_e0_V_m=', &
+    merge(stats%prescribed_e, cfg%sim%e0, stats%has_prescribed_e)
   write (u, '(a,l1)') 'field_reconstruction_use_box=', cfg%sim%use_box
   write (u, '(a,3(1x,es24.16))') 'field_reconstruction_box_min_m=', cfg%sim%box_min
   write (u, '(a,3(1x,es24.16))') 'field_reconstruction_box_max_m=', cfg%sim%box_max

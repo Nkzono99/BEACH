@@ -154,7 +154,7 @@ field-reconstruction schema v2 は、Python で実行時と同じ電場を再構
 | `field_reconstruction_resolved_field_solver` | 実際に選ばれた `direct` / `treecode` / `fmm` |
 | `field_reconstruction_fmm_expansion_order` | FMM 展開次数。schema v2 では上の key とともに必須 |
 | `field_reconstruction_field_bc_mode` | 解決済みの `free` / `periodic2` |
-| `field_reconstruction_e0_V_m` | 解決済みの一様外部電場 `E0` |
+| `field_reconstruction_e0_V_m` | 解決済みの一様外部電場 `E0`。`[[export.inputs]]` で受け取る run では、最後の batch で使った値 |
 | `field_reconstruction_use_box`, `field_reconstruction_box_min_m`, `field_reconstruction_box_max_m` | box の有無と範囲 |
 | `field_reconstruction_boundary_low`, `field_reconstruction_boundary_high` | 6 面の解決済み境界 |
 | `field_reconstruction_tree_theta`, `field_reconstruction_tree_leaf_max` | 実行時に使った tree 設定 |

@@ -160,6 +160,9 @@ module bem_types
     integer(i32) :: batches = 0
     real(dp) :: last_rel_change = -1.0d0
     real(dp) :: simulated_time = 0.0_dp
+    !> 最後に受理した batch で使った一様外部電場 [V/m]。summary の field_reconstruction_e0_V_m。まだ無ければ偽。
+    logical :: has_prescribed_e = .false.
+    real(dp) :: prescribed_e(3) = 0.0_dp
     !> 非零 mode の電位変化で batch 幅を縮める adaptive batch の状態。
     type(adaptive_nonzero_mode_stats) :: adaptive_nonzero_mode
     !> shared particle pool の claim 回数と、claim の critical 区間で費やした秒数（全 rank 合計）。

@@ -48,6 +48,8 @@ contains
   integer(i64) :: fixed_unclosed_batches
   real(dp), allocatable :: potential_buf(:), injection_residual_before(:), boundary_injection_residual_before(:, :)
   integer(i64) :: batch_counts(batch_count_kinds), batch_retry_counts(2), batch_substep_counts(4)
+  !> `[[export.inputs]]` が与えた一様な電場 [V/m] と磁場 [T]。設定の値に足す。
+  real(dp) :: given_e(3), given_b(3)
   real(dp) :: bfield(3), rel, t0, sim_t0, batch_t0, batch_soft_discarded_abs_charge
   real(dp) :: trial_batch_duration, adaptive_potential_step
   ! 受理した trial の太陽の時刻（batch 中点）[s]。
@@ -92,6 +94,7 @@ contains
   do local_batch_idx = 1_i32, batch_count_this_run
     call perf_region_begin(perf_region_batch_total, batch_t0)
     batch_idx = stats%batches + 1_i32
+    if (present(data_export)) call update_external_fields()
     call perf_region_begin(perf_region_field_refresh, t0)
     if (.not. snapshot_synced) then
       call snapshot%refresh(mesh, mpi_ctx)
@@ -273,6 +276,8 @@ contains
   !> 再開 batch を検査し、場ソルバ・浮遊導体・外部根の更新を初期化して、replay と共有 pool の作業領域を用意する。
   subroutine initialize_fields()
 
+    given_e = 0.0_dp
+    given_b = 0.0_dp
     bfield = app%sim%b0
     final_batch_idx = app%sim%batch_count
     if (stats%batches < 0_i32 .or. stats%batches > final_batch_idx) then
@@ -283,6 +288,8 @@ contains
     call perf_region_begin(perf_region_simulation_total, sim_t0)
     call perf_region_begin(perf_region_field_solver_init, t0)
     call snapshot%init(mesh, app%sim, app%periodic2, mpi=mpi_ctx)
+    ! 計算し終えた run を再び始めたときは、終了時の電位を、最後の batch で使った電場で求め直す。
+    if (batch_count_this_run == 0_i32 .and. stats%has_prescribed_e) snapshot%prescribed_e = stats%prescribed_e
     call conductor_solver%init(mesh, app%sim, snapshot)
     call perf_region_end(perf_region_field_solver_init, t0)
     call outflow_refresh%initialize(start_app, mesh, stats%matching_plane, surface_closure, cell, &
@@ -308,6 +315,15 @@ contains
     shared_pool = trim(app%sim%particle_distribution) == 'shared'
     if (shared_pool) call pool_counter%init(mpi_ctx)
   end subroutine initialize_fields
+
+  !> この batch の一様な電場と磁場を、設定の値と `[[export.inputs]]` の値の和にする。batch の間は変えない。
+  subroutine update_external_fields()
+    call perf_region_begin(perf_region_data_export, t0)
+    call data_export%take_external_fields(batch_idx, stats%simulated_time, app%sim%batch_duration, given_e, given_b)
+    call perf_region_end(perf_region_data_export, t0)
+    snapshot%prescribed_e = app%sim%e0 + given_e
+    bfield = app%sim%b0 + given_b
+  end subroutine update_external_fields
 
   !> batch の trial を実行し、adaptive nonzero-mode の電位変化が上限に収まるまで duration を半分にして
   !! 注入残差と場の状態を巻き戻してやり直す。受理した trial の粒子と closure が workspace に残る。
@@ -543,6 +559,8 @@ contains
       stats_candidate, batch_counts, batch_soft_discarded_abs_charge, batch_retry_counts, batch_substep_counts, 0.0_dp &
       )
     stats_candidate%simulated_time = projected_simulated_time
+    stats_candidate%prescribed_e = snapshot%prescribed_e
+    stats_candidate%has_prescribed_e = .true.
     if (shared_pool) then
       stats_candidate%particle_pool_claims = stats%particle_pool_claims + batch_pool_claims
       stats_candidate%particle_pool_claim_seconds = stats%particle_pool_claim_seconds + batch_pool_claim_seconds

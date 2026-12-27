@@ -91,6 +91,8 @@ program test_restart
   stats%escaped = 3_i64
   stats%batches = 2_i32
   stats%last_rel_change = 1.0e-3_dp
+  stats%has_prescribed_e = .true.
+  stats%prescribed_e = [1.5_dp, -2.0e-3_dp, 0.1_dp]
   call ledger%init(2_i32)
   call ledger%reset(2_i32)
   ledger%surface_charge_before = 1.0_dp
@@ -124,6 +126,10 @@ program test_restart
     out_dir, mesh, stats, has_restart, state, app=cfg, charge_ledger=restored_ledger &
     )
   call assert_true(has_restart, 'checkpoint should load')
+  call assert_true( &
+    stats%has_prescribed_e .and. all(stats%prescribed_e == [1.5_dp, -2.0e-3_dp, 0.1_dp]), &
+    'the uniform field of the last batch must be restored' &
+    )
   call assert_equal_i32(restored_ledger%batch_count, 2_i32, 'ledger batch count mismatch')
   call assert_close_dp(restored_ledger%surface_charge_before, 1.0_dp, 1.0e-12_dp, 'ledger stock mismatch')
   call assert_allclose_1d( &

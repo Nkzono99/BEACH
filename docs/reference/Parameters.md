@@ -139,8 +139,9 @@ beach.toml
 │   └── [output.checkpoint]
 └── [export]
     ├── [export.programs.<name>]
-    └── [[export.connections]]
-        └── [export.connections.line]
+    ├── [[export.connections]]
+    │   └── [export.connections.line]
+    └── [[export.inputs]]
 ```
 
 | TOML table | 親 | 件数・必須条件 | 内容 |
@@ -188,10 +189,11 @@ beach.toml
 | `[output.final]` | `[output]` | 任意 | 最終電位の出力 |
 | `[output.history]` | `[output]` | 任意 | 履歴の種類と間隔 |
 | `[output.checkpoint]` | `[output]` | 任意 | 定期 checkpoint の間隔と、再実行時の自動再開 |
-| `[export]` | root | 任意、MPI build 専用 | 計算中の表面の状態を渡す設定 |
+| `[export]` | root | 任意、MPI build 専用 | 計算中の表面の状態を渡し、外部電場・外部磁場を受け取る設定 |
 | `[export.programs.<name>]` | `[export]` | 1 件以上 | 受け手のプログラム |
-| `[[export.connections]]` | `[export]` | 1 件以上 | 送る量と、選び方・時点 |
+| `[[export.connections]]` | `[export]` | `inputs` と合わせて 1 件以上 | 送る量と、選び方・時点 |
 | `[export.connections.line]` | `[[export.connections]]` | 任意 | 線上の等間隔の位置 |
+| `[[export.inputs]]` | `[export]` | `connections` と合わせて 1 件以上 | 受け取る電場・磁場と、与えるプログラム |
 
 ---
 
@@ -1042,7 +1044,7 @@ resume = "auto"
 
 ### `[export]`
 
-表面の状態を、同じ MPI job で動く別のプログラムへ渡します。使い方、送れる量と列は
+表面の状態を、同じ MPI job で動く別のプログラムへ渡します。別のプログラムが計算した一様な電場と磁場を受け取ることもできます。使い方、送れる量と列は
 [計算中の表面を受け取る](../guide/LiveData.md)を参照してください。この表は CoToCoA が読み、
 キーは小文字で書きます。
 
@@ -1050,7 +1052,8 @@ resume = "auto"
 |---|---|---:|---|
 | `timeout_seconds` | float | `0` | BEACH と受け手の一方が他方を待つ時間の上限 [s]。超えると job を止める。最初に送るまでの準備や、送る間隔より長くする。`>=0`、0 は無制限 |
 | `programs` | table | 必須 | 受け手。名前ごとに `[export.programs.<name>]` |
-| `connections` | array of tables | 必須 | 接続。1 つごとに `[[export.connections]]` |
+| `connections` | array of tables | なし | 送る接続。1 つごとに `[[export.connections]]`。`connections` と `inputs` の少なくとも一方が必須 |
+| `inputs` | array of tables | なし | 受け取る値。1 つごとに `[[export.inputs]]` |
 
 #### `[export.programs.<name>]`
 
@@ -1092,6 +1095,16 @@ resume = "auto"
 |---|---|---:|---|
 | `from`, `to` | float[] | 必須 | 両端の位置（0 始まりの番号） |
 | `count` | int | 必須 | 両端を含む点数。`>=2` |
+
+#### `[[export.inputs]]`
+
+| キー | 型 | 既定値 | 説明・条件 |
+|---|---|---:|---|
+| `from` | string | 必須 | `プログラム.名前`。値を与えるプログラムと、そこでの値の名前 |
+| `to` | string | 必須 | 受け取る場 `[x, y, z]`。`e0`（一様電場 [V/m]）か `b0`（一様磁場 [T]）。`fields.external` の値に足す。`beach.e0` の形でもよい。1 つの場に 1 件まで。`b0` は `sheath.closure` と併用不可 |
+| `name` | string | `to` の名前 | エラー表示に使う接続の名前 |
+| `every` | int | `1` | 値が変わるのは、この倍数の番号の batch だけ。`>=1` |
+| `ahead` | int | `0` | 何 batch 前に値を尋ねるか。`0` から `4000` |
 
 ## 座標・配置の補助パラメータ
 

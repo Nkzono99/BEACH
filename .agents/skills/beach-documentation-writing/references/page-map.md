@@ -28,7 +28,7 @@
 | `guide/FieldSolvers.md` | `field-solvers` | 手順 | 場ソルバと場境界をどう選ぶか | ソルバと場境界の対応表 |
 | `guide/BatchDurationStability.md` | `batch-duration-stability` | 手順 | バッチ幅をどう決めるか | 固定幅の比較手順、適応進行の使い方 |
 | `guide/Execution.md` | `execution` | 手順 | 実行・並列化・再開するには | 実行コマンド、checkpoint からの再開手順 |
-| `guide/LiveData.md` | `live-data` | 手順 | 計算中の表面を別のプログラムで受け取るには | 送れる量と列、送られる時点、受け手の起動 |
+| `guide/LiveData.md` | `live-data` | 手順 | 計算中の表面を別のプログラムで受け取るには | 送れる量と列、送られる時点、受け手の起動、外部電場と外部磁場の受け取り |
 
 ## 結果を調べる
 
@@ -94,7 +94,7 @@
 | 周期表面の上端の扱い（光電子、障壁、外部シース） | 該当するモデルのページ | `PeriodicPlasmaSurface.md` の比較表と設定差分 |
 | 粒子源・境界流入 | `ParticleSourcesBoundaries.md` / `ReservoirInjection.md` | `Parameters.md` |
 | 場ソルバ・周期場 | `FieldSolvers.md` / `PeriodicElectrostatics.md` | 内部実装のページ |
-| 計算中に渡す量（`[export]`） | `LiveData.md` | `Parameters.md`、`examples/live_view.*`、`schemas/cotocoa-export.schema.json` |
+| 計算中に渡す量と受け取る場（`[export]`） | `LiveData.md` | `Parameters.md`、`examples/live_view.*`、`schemas/cotocoa-export.schema.json` |
 | 実行・再開の手順 | `Execution.md` | `OutputReference.md` の checkpoint、`Troubleshooting.md` |
 | 新しい失敗の形 | `Troubleshooting.md` | 原因を説明する正本 |
 | 入力の削除・非推奨化 | CHANGELOG | 他のページからは記述を消す |

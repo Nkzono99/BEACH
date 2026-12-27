@@ -19,6 +19,7 @@ program main
   use bem_run_outputs, only: run_outputs_type, open_run_outputs, close_run_outputs
   use bem_app_config, only: app_config, default_app_config, load_app_config, build_mesh_from_config, &
                             seed_particles_from_config
+  use bem_app_config_types, only: outer_sheath_model
   use bem_mesh, only: prepare_built_periodic2_collision_mesh
   use bem_charge_ledger, only: charge_ledger_type
   use bem_electrostatic_snapshot, only: electrostatic_diagnostics_type, electrostatic_snapshot_type
@@ -60,6 +61,7 @@ program main
   call perf_region_end(perf_region_load_or_init, perf_t0)
   ! 要素の範囲の誤りを、前の checkpoint を無効にする前に見つける。
   call data_export%define_mesh(mesh, mpi)
+  call data_export%define_external_fields(magnetic=.not. outer_sheath_model(app%surface_current%model))
   if (prepare_cache_only) then
     call prepare_periodic_cache_and_stop()
   end if

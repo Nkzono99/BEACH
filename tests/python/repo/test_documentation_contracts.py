@@ -91,7 +91,7 @@ def test_parameter_reference_covers_schema_tables_keys_and_hierarchy() -> None:
     groups = ("run", "domain", "mesh", "particles", "fields", "sheath", "output", "export")
 
     def table_marker(path):
-        return f"[[{path}]]" if path in {"particles.species", "mesh.parts", "export.connections"} else f"[{path}]"
+        return f"[[{path}]]" if path in {"particles.species", "mesh.parts", "export.connections", "export.inputs"} else f"[{path}]"
 
     for path in ("docs/reference/Parameters.md",):
         text = _read(path)

@@ -265,6 +265,7 @@ contains
     type(config_toml_table), allocatable :: document
     type(toml_error), allocatable :: parse_error
     type(app_config_authoring) :: authoring
+    logical :: takes_magnetic
 
     if (.not. allocated(cfg%mesh_parts)) then
       allocate (cfg%mesh_parts(max_templates))
@@ -287,9 +288,9 @@ contains
     if (.not. allocated(document)) error stop 'Failed to parse TOML config.'
 
     if (present(export_table)) then
-      call read_export_table(document, export_table)
+      call read_export_table(document, export_table, takes_magnetic)
     else
-      call read_export_table(document, unused_table)
+      call read_export_table(document, unused_table, takes_magnetic)
       call unused_table%release()
     end if
 
@@ -298,6 +299,9 @@ contains
     call apply_toml_document(cfg, document, authoring)
     call document%destroy
     call finalize_loaded_config(cfg, authoring)
+    if (takes_magnetic .and. outer_sheath_model(cfg%surface_current%model)) then
+      call stop_config_error('The outer sheath closure cannot take b0 from [[export.inputs]]: its sheath is unmagnetized.')
+    end if
   end subroutine load_toml_config
 
   !> `toml-f` のルートテーブルから既知セクションを読み込む。
