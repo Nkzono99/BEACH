@@ -14,8 +14,17 @@ title: 計算中の表面を受け取る
 
 - MPI でビルドした BEACH を使います（[インストール](../start/Installation.md)の camphor 向けビルド、または `make build-mpi`）。
   MPI なしの BEACH は、`[export]` のある入力を実行せずに停止します。検査（`beachx lint`）はできます。
-- 受け手を Python で書くなら、CoToCoA の Python package を BEACH と同じ MPI で入れます
-  （[CoToCoA のインストール](https://github.com/Nkzono99/cotocoa/blob/main/docs/INSTALL.md)）。C と Fortran でも書けます。
+- 受け手を Python で書くなら、CoToCoA の Python package を、BEACH と同じ MPI で、**BEACH が使うものと同じ commit** から入れます。
+  `MPICC` には、その MPI の C の wrapper を書きます（Intel MPI では `mpiicc`）。
+
+  ```bash
+  MPICC=mpiicc python -m pip install \
+    git+https://github.com/Nkzono99/cotocoa.git@0be901d6b282a5de0fdf3cd0b59fb4de983c0700
+  ```
+
+  commit を省くと最新の CoToCoA が入り、BEACH と版が合わないと、計算の始めに `different versions of CoToCoA` で停止します。
+  受け手を C や Fortran で書くときも、同じ commit を使います。詳しくは
+  [CoToCoA のインストール](https://github.com/Nkzono99/cotocoa/blob/main/docs/INSTALL.md)を参照してください。
 
 ## 2. 受け手と、送る量を書く
 
@@ -218,7 +227,8 @@ batch n の値を決めるとき、モデルには batch n − 1 までの状態
 `delivery = "latest"` の接続だけは例外です。
 
 BEACH は batch ごとにモデルの答えを待ちます。`every = 10` は値を 10 batch ごとに変え、`ahead = 5` は 5 batch 先の値を先に尋ねます。
-時刻だけで決まるモデルなら、batch の幅が変わらない限り、`ahead` を増やしても結果は変わりません。計算が終わる前には、
+時刻だけで決まるモデルなら、batch の幅が変わらない限り、`ahead` を増やしても結果は丸めの範囲でしか変わりません。
+`now.time` の最後の桁が変わることがあるので、再開した計算をビット単位でそろえたいときは、時刻を `now.step` から求めてください。計算が終わる前には、
 最後の batch より先の値も尋ねます。
 
 使った値の履歴は BEACH の出力に残りません。`summary.txt` の `field_reconstruction_e0_V_m` は、最後の batch の電場です。

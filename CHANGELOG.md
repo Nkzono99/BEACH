@@ -5,6 +5,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `docs/guide/LiveData.md` の CoToCoA の入れ方に、BEACH が使う commit を書いた。commit を省いて入れると、版が合わずに
+  `different versions of CoToCoA` で停止することがある。
+
 ## [4.11.0] - 2026-12-27
 
 ### Added

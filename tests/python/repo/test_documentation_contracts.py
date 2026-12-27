@@ -232,6 +232,13 @@ def test_public_periodic_backends_are_documented(path: str) -> None:
         assert f"`{backend}`" in text, (path, backend)
 
 
+def test_live_data_guide_installs_the_cotocoa_that_beach_links() -> None:
+    linked = re.search(r'cotocoa\.git", rev = "([0-9a-f]{40})"', _read("fpm.toml"))
+    assert linked is not None
+    installed = re.findall(r"cotocoa\.git(@[0-9a-f]+)?", _read("docs/guide/LiveData.md"))
+    assert installed == [f"@{linked[1]}"]
+
+
 def test_bundled_plugin_references_match_canonical_sources() -> None:
     mirrors = {
         "plugins/beach-context/references/SPEC.md": "SPEC.md",
