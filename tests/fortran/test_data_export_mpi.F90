@@ -115,7 +115,11 @@ program test_data_export_mpi
     call test_end()
 
     call test_begin('potential_is_evaluated_for_the_connection')
-    call assert_true(frames%lowest_potential < 0.0_dp, 'an electron beam must charge the surface negatively')
+    ! 一様な電場の電位を除くと、電子が当たった面の電位は負になる。
+    call build_mesh_from_config(app, mesh)
+    call assert_true( &
+      frames%lowest_potential < minval(-matmul(last_e, mesh%centers)), 'an electron beam must charge the surface negatively' &
+      )
     call test_end()
 
     call test_begin('fields_are_asked_for_the_batch_that_uses_them')
