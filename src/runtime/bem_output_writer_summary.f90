@@ -39,7 +39,7 @@ contains
   character(len=16) :: resolved_field_solver
   integer :: u, ios, s
   integer(i32) :: world_size, boundary_status, resolved_tree_leaf_max
-  real(dp) :: resolved_tree_theta
+  real(dp) :: resolved_tree_theta, prescribed_e(3)
 
   call resolve_irradiation_cell_contract(cfg, cell, boundary_status, boundary_message)
   if (boundary_status /= irradiation_cell_ok) error stop trim(boundary_message)
@@ -48,9 +48,11 @@ contains
   if (use_identity) then
     current_model = identity%initial_model
     fingerprint = identity%mesh_fingerprint
+    prescribed_e = identity%prescribed_e
   else
     call evaluate_surface_current_model(cfg, current_model, cell, plane_height_m=cell%wall_height_above_mesh(mesh))
     fingerprint = mesh_fingerprint(mesh)
+    prescribed_e = cfg%sim%e0
   end if
   call derive_field_panel_config(cfg%sim, field_config, panel_config)
   call resolve_field_solver_tree_params( &
@@ -131,7 +133,7 @@ contains
   write (u, '(a,a)') 'field_reconstruction_field_bc_mode=', trim(cfg%sim%field_bc_mode)
   write (u, '(a,es24.16)') 'field_reconstruction_tree_theta=', resolved_tree_theta
   write (u, '(a,i0)') 'field_reconstruction_tree_leaf_max=', resolved_tree_leaf_max
-  write (u, '(a,3(1x,es24.16))') 'field_reconstruction_e0_V_m=', cfg%sim%e0
+  write (u, '(a,3(1x,es24.16))') 'field_reconstruction_e0_V_m=', prescribed_e
   write (u, '(a,l1)') 'field_reconstruction_use_box=', cfg%sim%use_box
   write (u, '(a,3(1x,es24.16))') 'field_reconstruction_box_min_m=', cfg%sim%box_min
   write (u, '(a,3(1x,es24.16))') 'field_reconstruction_box_max_m=', cfg%sim%box_max

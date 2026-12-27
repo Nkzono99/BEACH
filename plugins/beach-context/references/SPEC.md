@@ -49,7 +49,7 @@ BEACH がサポートする製品構成は、2 軸周期セルに外部 1-D シ�
 - closed photoelectron の局所反射と neutral-return closure
 - 外部 1-D シースの零電流根（Zhao モデル、固定入射モデル）による表面電流 closure と、観測 PE + SEE 流出による外部根の準定常更新
 - checkpoint 再開
-- 計算中の表面の状態を、同じ MPI job の他のプログラムへ渡す `[export]`（CoToCoA。MPI build のみ）
+- 計算中の表面の状態を同じ MPI job の他のプログラムへ渡し、一様な外部電場・外部磁場を受け取る `[export]`（CoToCoA。MPI build のみ）
 
 ### 2.3 未実装・予約
 
@@ -549,11 +549,14 @@ schema v11 は乱数状態ファイルを保存しません。乱数はすべて
 
 ### 9.1 計算中の受け渡し（`[export]`）
 
-- 表の書式と検査は CoToCoA が持ち、BEACH は送れる量の一覧（`surface`、`charge`、`charge_density`、`potential`）を渡す
+- 表の書式と検査は CoToCoA が持ち、BEACH は送れる量（`surface`、`charge`、`charge_density`、`potential`）と受け取れる値（`e0`、`b0`）の一覧を渡す
 - `command` のある受け手は job の最後の rank になる。BEACH は残りの rank の communicator だけを使う
 - 初期状態（`step=0`。新規実行だけ）と、各 accepted batch の commit 後の状態を、`step` を accepted batch 番号として渡す
 - 電位は、読む接続がある batch でだけ、`potential_history.csv` と同じ評価で求める
-- `[export]` の有無で、表面電荷・粒子・出力ファイルは変わらない
+- `[[export.connections]]` の有無で、表面電荷・粒子・出力ファイルは変わらない
+- `[[export.inputs]]` の `e0` と `b0` は、各 batch の始めに受け取って `fields.external` の値に足し、その batch の間は変えない。adaptive batch の
+  やり直しも同じ値を使う。時刻は `step × run.batch.duration_s` として尋ねる。`summary.txt` の `field_reconstruction_e0_V_m` は最後の batch の和
+- 外部シースの closure と `b0` の併用は、`fields.external.magnetic_t` と同じ理由で計算の前に停止する
 - 誤りのある表と、MPI なしの build での `[export]` の実行は、計算の前に停止する
 
 ## 10. 設計方針

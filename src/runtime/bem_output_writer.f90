@@ -34,13 +34,15 @@ module bem_output_writer
   public :: trim_history_files, check_history_format_for_resume
   public :: summary_identity_type
 
-  !> summary.txt に書く run 内不変量: mesh の幾何・材質の識別子と、設定から解いた初期 surface-current model。
+  !> summary.txt に書く、run の側で決まる値。`prescribed_e` は最後に使った一様外部電場 [V/m] で、`[[export.inputs]]` の分を含む。
+  !! ほかは run 内不変量: mesh の幾何・材質の識別子と、設定から解いた初期 surface-current model。
   !! どちらも電荷・統計・動的 closure に依存しないので、run の開始時に一度作り、checkpoint と最終出力で使い回す。
   !! mesh の幾何・材質か設定を変えたら作り直す。`ready` でなければ writer がその場で計算する。
   !! model を allocatable にして、この型を含む構造体を構成子で既定値のまま作れるようにする。
   type :: summary_identity_type
     logical :: ready = .false.
     character(len=16) :: mesh_fingerprint = ''
+    real(dp) :: prescribed_e(3) = 0.0_dp
     type(surface_current_model_result_type), allocatable :: initial_model
   end type summary_identity_type
 

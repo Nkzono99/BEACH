@@ -1,5 +1,5 @@
-!> 計算中の表面の状態を、`beach.toml` の `[export]` に従って同じ MPI job の他のプログラムへ渡す。
-!! 範囲や時刻の選択と送信は CoToCoA が行う。接続が無い run では、どの手続きも何もしない。
+!> 計算中の表面の状態を、`beach.toml` の `[export]` に従って同じ MPI job の他のプログラムへ渡し、
+!! 他のプログラムが計算した一様な電場と磁場を受け取る。範囲や時刻の選択と通信は CoToCoA が行う。接続が無い run では、どの手続きも何もしない。
 module bem_data_export
   use, intrinsic :: iso_c_binding, only: c_int64_t
   use bem_kinds, only: dp, i32
@@ -9,7 +9,8 @@ module bem_data_export
 #ifdef USE_MPI
   use bem_mpi, only: mpi_get_rank_size, mpi_split_count, mpi_use_communicator
   use bem_data_export_config, only: export_program, surface_table, surface_columns, surface_id_column, &
-                                    surface_potential_column, element_axis, element_quantities, element_units
+                                    surface_potential_column, element_axis, element_quantities, element_units, &
+                                    electric_input, magnetic_input
   use cotocoa, only: ctca_context, ctca_status, ctca_column_of, ctca_export_launch, ctca_export_stop
 #else
   use bem_config_toml, only: stop_config_error
@@ -26,6 +27,7 @@ module bem_data_export
     integer(c_int64_t) :: step = -1_c_int64_t
     logical :: table_wanted = .false.
     logical :: quantity_wanted(3) = .false.
+    logical :: takes_magnetic = .false.
     !> この rank が受け持つ要素の範囲。受け持ちが無ければ `last_element < first_element`。
     integer(i32), public :: first_element = 1_i32
     integer(i32), public :: last_element = 0_i32
@@ -39,6 +41,8 @@ module bem_data_export
   contains
     procedure :: open => open_data_export
     procedure :: define_mesh
+    procedure :: define_external_fields
+    procedure :: take_external_fields
     procedure :: wants
     procedure :: needs_potential
     procedure :: send
@@ -117,6 +121,58 @@ contains
     end do
 #endif
   end subroutine define_mesh
+
+  !> 受け取れる値を登録する。計算の前に呼ぶ。
+  !! @param[in] magnetic 一様磁場を受け取れる設定か。外部シースのモデルは磁場の無いシースを解くので受け取れない。
+  subroutine define_external_fields(self, magnetic)
+    class(data_export_type), intent(inout) :: self
+    logical, intent(in) :: magnetic
+#ifdef USE_MPI
+    integer(c_int64_t), parameter :: vector(1) = 3_c_int64_t, first(1) = 0_c_int64_t
+
+    if (.not. self%active) return
+    self%takes_magnetic = magnetic
+    call self%context%define_input(electric_input, vector, first, vector, units='V/m', time_unit='s')
+    if (magnetic) call self%context%define_input(magnetic_input, vector, first, vector, units='T', time_unit='s')
+#endif
+  end subroutine define_external_fields
+
+  !> この batch で使う一様な電場と磁場を受け取る。値が変わらないときと、与えるプログラムが無いときは、引数を変えない。
+  !! 与えるプログラムがあれば答えを待つ。全 rank の collective。
+  !! @param[in] batch これから計算する batch。
+  !! @param[in] simulated_time 計算し終えた時刻 [s]。
+  !! @param[in] batch_duration batch の時間幅 [s]。0 なら時刻を伝えない。
+  !! @param[inout] electric 受け取った電場 [V/m]。
+  !! @param[inout] magnetic 受け取った磁場 [T]。
+  subroutine take_external_fields(self, batch, simulated_time, batch_duration, electric, magnetic)
+    class(data_export_type), intent(inout) :: self
+    integer(i32), intent(in) :: batch
+    real(dp), intent(in) :: simulated_time, batch_duration
+    real(dp), intent(inout) :: electric(3), magnetic(3)
+
+#ifdef USE_MPI
+    if (.not. self%active) return
+    call take(electric_input, electric)
+    if (self%takes_magnetic) call take(magnetic_input, magnetic)
+
+  contains
+
+    subroutine take(name, values)
+      character(len=*), intent(in) :: name
+      real(dp), intent(inout) :: values(3)
+      logical :: given
+
+      ! 時刻は、送る量と同じく、その batch を終えた時刻で表す。
+      if (batch_duration > 0.0_dp) then
+        call self%context%input( &
+          name, values, given, int(batch, c_int64_t), time=simulated_time + batch_duration, time_step=batch_duration &
+          )
+      else
+        call self%context%input(name, values, given, int(batch, c_int64_t))
+      end if
+    end subroutine take
+#endif
+  end subroutine take_external_fields
 
   !> この batch の状態を取り出す接続があるか。答えは全 rank で同じ。条件付きの接続があると collective になる。
   logical function wants(self, batch)

@@ -11,7 +11,7 @@
     {"source": "guide/PeriodicPlasmaSurface.md", "slug": "periodic-plasma-surface", "order": 57, "description": "太陽風と光電子の中の周期表面で、上端の閉じ方を選ぶ。"},
     {"source": "guide/FieldSolvers.md", "slug": "field-solvers", "order": 60, "description": "Direct、Treecode、FMMをケース規模と精度から選ぶ。"},
     {"source": "guide/Execution.md", "slug": "execution", "order": 70, "description": "BEACHの実行、HPC、負荷見積もり、再開方法。"},
-    {"source": "guide/LiveData.md", "slug": "live-data", "order": 75, "description": "計算中の表面の状態を、別のプログラムでファイルを介さずに受け取る。"},
+    {"source": "guide/LiveData.md", "slug": "live-data", "order": 75, "description": "計算中の表面の状態を別のプログラムでファイルを介さずに受け取り、外部電場と外部磁場を計算に入れる。"},
     {"source": "guide/OutputGuide.md", "slug": "output-guide", "order": 80, "description": "最初の合否確認とBEACH出力ファイルの読み方。"},
     {"source": "guide/PostprocessTutorial.md", "slug": "postprocess-tutorial", "order": 90, "description": "BEACH出力をCLIからPythonへ段階的に可視化する。"},
     {"source": "guide/ObjectForcesDetachment.md", "slug": "object-forces-detachment", "order": 95, "description": "複数物体runの力、移動指標、固定電荷での離脱経路を調べる。"},

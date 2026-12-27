@@ -5,11 +5,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [4.11.0] - 2026-12-27
+
 ### Added
 
 - `[export]` を追加した。計算中の表面の状態を、同じ MPI job で動く別のプログラムへファイルを介さずに渡す
   （[計算中の表面を受け取る](docs/guide/LiveData.md)）。1 要素を 1 行とする表 `surface` と、要素番号を軸にした `charge`、
   `charge_density`、`potential` を、batch の間隔・範囲・条件を選んで送れる。MPI build が要る。`[export]` が無ければ計算も出力も変わらない。
+- `[[export.inputs]]` を追加した。別のプログラムが batch ごとに計算した一様な電場 `e0` と磁場 `b0` を受け取り、`fields.external` の値に
+  足す（[外部電場と外部磁場を計算に入れる](docs/guide/LiveData.md#外部電場と外部磁場を計算に入れる)）。`b0` は外部シースの
+  closure とは併用できない。
 - 例 `examples/live_view.toml` と、その受け手 `examples/live_view.py` を追加した。
 - `performance_profile.csv` に `data_export` の行を追加した。
 

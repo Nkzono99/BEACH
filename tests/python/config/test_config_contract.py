@@ -48,6 +48,15 @@ def _export(connection: dict, **table) -> dict:
     return config
 
 
+def _export_input(entry: dict) -> dict:
+    config = free_space_beam_config()
+    config["export"] = {
+        "programs": {"model": {"command": "python model.py"}},
+        "inputs": [{"from": "model.wave", "to": "e0"} | entry],
+    }
+    return config
+
+
 def _schema_cases() -> list:
     # Key names, types, and ranges belong to the JSON Schema (and the finite-number
     # check of the Python loader), so lint rejects these before any native check.
@@ -110,6 +119,9 @@ def _schema_cases() -> list:
     ))
     cases.append(pytest.param(_export({"evry": 2}), "('evry' was unexpected)", id="export-unknown-key"))
     cases.append(pytest.param(_export({}, timeout=10), "('timeout' was unexpected)", id="export-unknown-table-key"))
+    cases.append(pytest.param(
+        _export_input({"to": "e1"}), "schema error at export.inputs[0].to", id="export-unknown-input",
+    ))
     return cases
 
 
@@ -139,6 +151,12 @@ def _preflight_cases() -> list:
         ({"columns": ["id", "speed"]}, "[export] connection 1 (surface -> viewer.surface)"),
     ):
         cases.append(pytest.param(_export(connection), diagnostic, id=f"export-{'-'.join(connection)}"))
+    for entry, diagnostic in (
+        ({}, None),
+        ({"to": "beach.b0", "every": 2, "ahead": 4}, None),
+        ({"from": "other.wave"}, "[export] input 1 (other.wave -> e0)"),
+    ):
+        cases.append(pytest.param(_export_input(entry), diagnostic, id=f"export-input-{'-'.join(entry)}"))
 
     config = free_space_beam_config()
     config["sim"].update(field_solver="treecode", tree_theta=-1.0)
@@ -381,6 +399,35 @@ def test_export_quantities_are_those_of_the_schema(native_checker: Path, tmp_pat
     schema, _ = load_schema()
     assert schema["$defs"]["export_connection"]["properties"]["from"]["enum"] == [
         *quantities, *(f"beach.{name}" for name in quantities),
+    ]
+
+
+@pytest.mark.parametrize("value, accepted", [("e0", True), ("b0", False)])
+def test_outer_sheath_takes_no_magnetic_field(value: str, accepted: bool, native_checker: Path, tmp_path: Path) -> None:
+    path = tmp_path / "beach.toml"
+    path.write_text((ROOT / "examples/zero_current.toml").read_text() + (
+        f'\n[export.programs.model]\n[[export.inputs]]\nfrom = "model.wave"\nto = "{value}"\n'
+    ))
+    native = subprocess.run(
+        [str(native_checker), "--check-config", str(path)], cwd=tmp_path,
+        text=True, capture_output=True, timeout=20,
+    )
+    assert (native.returncode == 0) is accepted, native.stderr
+    if not accepted:
+        assert "The outer sheath closure cannot take b0 from [[export.inputs]]" in native.stderr
+
+
+def test_export_inputs_are_those_of_the_schema(native_checker: Path, tmp_path: Path) -> None:
+    path = _write_config(_export_input({"to": "nothing"}), tmp_path)
+    native = subprocess.run(
+        [str(native_checker), "--check-config", str(path)], cwd=tmp_path,
+        text=True, capture_output=True, timeout=20,
+    )
+    assert native.returncode != 0
+    values = native.stderr.partition("it takes ")[2].splitlines()[0].split(", ")
+    schema, _ = load_schema()
+    assert schema["$defs"]["export_input"]["properties"]["to"]["enum"] == [
+        *values, *(f"beach.{name}" for name in values),
     ]
 
 

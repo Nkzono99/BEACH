@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 EXPORT_SCHEMA = ROOT / 'schemas/cotocoa-export.schema.json'
 # As in src/config/bem_data_export_config.f90.
 EXPORT_QUANTITIES = ('surface', 'charge', 'charge_density', 'potential')
+EXPORT_INPUTS = ('e0', 'b0')
 sys.path.insert(0, str(ROOT))
 from beach.config._layout import (  # noqa: E402 (repository import after adding ROOT)
     CHOICES, PATHS, PRESERVED, SECONDARY_EMISSION_RULES, SPECIES_PATHS, reader_schema,
@@ -90,13 +91,18 @@ def map_constraint(rule, paths, schema, choices=None):
 
 
 def add_export_schema(definitions):
-    """Take the definitions of CoToCoA, and name what BEACH sends."""
+    """Take the definitions of CoToCoA, and name what BEACH sends and takes."""
     definitions.update(json.loads(EXPORT_SCHEMA.read_text())['$defs'])
     definitions['export_connection']['properties']['from'] = {
         'type': 'string',
         'enum': [prefix + name for prefix in ('', 'beach.') for name in EXPORT_QUANTITIES],
         'description': 'Quantity to send, also as beach.QUANTITY. surface: a row for each mesh element. '
                        'charge [C], charge_density [C/m^2], potential [V]: a grid with the axis element.'}
+    definitions['export_input']['properties']['to'] = {
+        'type': 'string',
+        'enum': [prefix + name for prefix in ('', 'beach.') for name in EXPORT_INPUTS],
+        'description': 'Uniform field [x, y, z] to take, also as beach.NAME; it adds to fields.external. '
+                       'e0: electric field [V/m]. b0: magnetic field [T], not with an outer sheath closure.'}
 
 
 def generate_schema(schema):
@@ -258,7 +264,7 @@ def generate_schema(schema):
         'fields':'Field boundary, imposed fields, solver and periodic backend.',
         'sheath':'External sheath zero-current closure (Zhao or fixed reservoir), roles, photoelectron source and outer-root refresh.',
         'output':'Files, history, checkpoints and diagnostics.',
-        'export':'Send the state of the surface to other programs of the same MPI job (CoToCoA).'}
+        'export':'Send the state of the surface to other programs of the same MPI job, and take uniform fields from them (CoToCoA).'}
     for key,description in descriptions.items():
         grouped['properties'][key]['description']=description
     grouped['allOf'] = [map_constraint(rule, {

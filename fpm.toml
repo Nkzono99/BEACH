@@ -1,5 +1,5 @@
 name = "beach_fortran"
-version = "4.10.2"
+version = "4.11.0"
 license = "Apache-2.0"
 author = "beach contributors"
 maintainer = "beach contributors"
@@ -17,7 +17,7 @@ source-dir = "src"
 [dependencies]
 toml-f = { git = "https://github.com/toml-f/toml-f.git", tag = "v0.5.1" }
 sheath-model = { git = "https://github.com/Nkzono99/sheath-model.git", tag = "v0.15.0" }
-ctca = { git = "https://github.com/Nkzono99/cotocoa.git", rev = "85d87a4a2dd2b6be867e7304dd3d2ffe42190be3" }
+ctca = { git = "https://github.com/Nkzono99/cotocoa.git", rev = "0be901d6b282a5de0fdf3cd0b59fb4de983c0700" }
 pcg-cpp-fortran-bind = { git = "https://github.com/Nkzono99/pcg-cpp-fortran-bind", rev = "691b03ddcc0b0f16e5be84411503bba60eacfe4c" }
 
 [fortran]

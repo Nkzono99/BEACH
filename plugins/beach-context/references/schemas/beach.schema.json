@@ -4455,7 +4455,7 @@
         },
         "export": {
           "$ref": "#/$defs/export",
-          "description": "Send the state of the surface to other programs of the same MPI job (CoToCoA)."
+          "description": "Send the state of the surface to other programs of the same MPI job, and take uniform fields from them (CoToCoA)."
         }
       },
       "required": [
@@ -6293,11 +6293,10 @@
     },
     "export": {
       "type": "object",
-      "description": "Send data of the running simulation to other programs of the same MPI job.",
+      "description": "Send data of the running simulation to other programs of the same MPI job, and take values from them.",
       "additionalProperties": false,
       "required": [
-        "programs",
-        "connections"
+        "programs"
       ],
       "properties": {
         "timeout_seconds": {
@@ -6308,7 +6307,7 @@
         },
         "programs": {
           "type": "object",
-          "description": "Programs that receive data, one [export.programs.NAME] each. The name of the simulation is taken.",
+          "description": "Programs that receive data or give values, one [export.programs.NAME] each. The name of the simulation is taken.",
           "minProperties": 1,
           "maxProperties": 63,
           "propertyNames": {
@@ -6326,8 +6325,29 @@
           "items": {
             "$ref": "#/$defs/export_connection"
           }
+        },
+        "inputs": {
+          "type": "array",
+          "description": "Values that the simulation takes from the programs. Each [[export.inputs]] entry takes one, such as an external field, from one port of a program.",
+          "minItems": 1,
+          "maxItems": 256,
+          "items": {
+            "$ref": "#/$defs/export_input"
+          }
         }
-      }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "connections"
+          ]
+        },
+        {
+          "required": [
+            "inputs"
+          ]
+        }
+      ]
     },
     "export_program": {
       "type": "object",
@@ -6649,6 +6669,52 @@
           }
         }
       ]
+    },
+    "export_input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "to"
+      ],
+      "properties": {
+        "from": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,62}\\.[A-Za-z_][A-Za-z0-9_-]{0,62}$",
+          "description": "PROGRAM.PORT: a program of [export.programs] and the name under which it gives the value."
+        },
+        "to": {
+          "type": "string",
+          "enum": [
+            "e0",
+            "b0",
+            "beach.e0",
+            "beach.b0"
+          ],
+          "description": "Uniform field [x, y, z] to take, also as beach.NAME; it adds to fields.external. e0: electric field [V/m]. b0: magnetic field [T], not with an outer sheath closure."
+        },
+        "name": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/export_name"
+            }
+          ],
+          "description": "Name of the connection in error messages. Default: that of the value, with _2, _3, ... if the name is taken."
+        },
+        "every": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1,
+          "description": "The value changes at the steps that are multiples of this."
+        },
+        "ahead": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4000,
+          "default": 0,
+          "description": "Ask for a value this many steps before it is used, so that the simulation need not wait. The program then decides with the data up to that step."
+        }
+      }
     }
   }
 }
