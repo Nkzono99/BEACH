@@ -6,7 +6,8 @@ in [export.programs.viewer]::
 
     mpirun -n 3 beach live_view.toml
 
-It needs the Python package of CoToCoA (built with the MPI of BEACH), numpy, and matplotlib.
+It needs the Python package of CoToCoA (built with the MPI of BEACH, from the commit that
+docs/guide/LiveData.md names), numpy, and matplotlib.
 """
 
 from __future__ import annotations
