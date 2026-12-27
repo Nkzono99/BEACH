@@ -50,9 +50,9 @@ flowchart TD
     record -->|batch_count 到達| final
 ```
 
-1. [`app/main.f90`](../../app/main.f90) は CLI option を処理します。`--check-config` は設定検証で終了し、
-   通常実行では MPI と performance profile を初期化して設定 path を解決します。
-   `load_or_init_run_state` が設定を読み、mesh と初期 state または restart state を用意します。
+1. [`app/main.f90`](../../app/main.f90) は CLI option を処理します。`--check-config` は設定検証で終了します。
+   通常実行では `load_run_config` が MPI の初期化より前に設定を読み、`[export]` の受け手になる rank はここで別のプログラムに
+   変わります。残りの rank が MPI を初期化し、`load_or_init_run_state` が mesh と初期 state または restart state を用意します。
 2. [`bem_app_config_parser.f90`](../../src/config/app_config_parser/bem_app_config_parser.f90) は TOML を
    `app_config` へ読みます。authoring の正規化と領域別 preflight が派生値・参照と最小のモデル成立条件を確認します。
    [`bem_app_config_mesh_runtime.f90`](../../src/runtime/configuration/bem_app_config_mesh_runtime.f90) が template または OBJ から
@@ -104,6 +104,7 @@ RNG、macro 粒子端数は accepted state にしません。受理・rollback �
 | `injection_state` と RNG | accepted batch 間で継続し、restart で復元 | macro 粒子端数と乱数列を継続する。trial 棄却時は batch 開始 state へ戻す |
 | `sim_stats` | `main` と simulator が保持する累積統計 | accepted trial だけを加算し、summary / checkpoint へ保存する |
 | `charge_ledger_type` | run 全体の signed charge stock / flux | accepted batch の移送だけを累積し、保存残差と未解決量を別々に保持する |
+| [`data_export_type`](../../src/runtime/bem_data_export.F90) | `main` が開閉し、simulator が accepted batch ごとに渡す | committed state を読むだけで、計算には何も返さない。開いた後の `mpi_context%comm` は受け手を除いた communicator |
 | output / checkpoint files | writer が committed state から作る serialized copy | file 自体を runtime state の所有者にせず、loader が契約検査後に復元する |
 
 この区別により、変更時には「候補値を作る場所」と「accepted state を確定する場所」を分けて確認できます。

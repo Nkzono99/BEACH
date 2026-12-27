@@ -42,10 +42,11 @@ FPM_ACTION=test ./build.sh --target test_particle_stepper
 
 ### ソース配置変更後のビルドキャッシュ
 
-`build.sh` とそれを使う Make target は、ソースの追加・削除・移動やコンパイラの差し替えを検出すると、
+`build.sh` とそれを使う Make target は、ソースの追加・削除・移動、コンパイラの差し替え、依存ライブラリの版の変更を検出すると、
 対象コンパイラの fpm キャッシュを削除して再構築します。初回のビルドも同じ処理を行い、古い module や archive の混入を防ぎます。
 コンパイラの実体パス・version と、`src/`、`app/`、`tests/fortran/`、`benchmarks/fortran/` にある
-コンパイル対象の相対パス一覧を `build/.beach-cache-<compiler>.context` に記録します。
+コンパイル対象の相対パス一覧、`fpm.toml` の `[dependencies]` を `build/.beach-cache-<compiler>.context` に記録します。
+依存ライブラリの版が変わったときに削除するのは、fpm が C のヘッダだけの変更を検出せず、構造体の配置が違う object が混ざるためです。
 
 削除対象は `build/<compiler>_<16-hex-digits>/` 内の object、module、archive、実行ファイルです。
 他のコンパイラのキャッシュ、依存ライブラリの checkout、log、生成ドキュメントは残ります。

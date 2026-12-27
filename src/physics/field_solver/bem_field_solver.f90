@@ -197,11 +197,13 @@ module bem_field_solver
     end subroutine refresh_fmm_solver
 
     !> メッシュ重心での電位を計算する（FMM/direct 自動切替）。
-    module subroutine compute_mesh_potential_field_solver(self, mesh, sim, potential_v)
+    !! `first` から `last` の要素だけを求めることもでき、残りは 0 にする。
+    module subroutine compute_mesh_potential_field_solver(self, mesh, sim, potential_v, first, last)
       class(field_solver_type), intent(inout) :: self
       type(mesh_type), intent(in) :: mesh
       type(sim_config), intent(in) :: sim
       real(dp), intent(out) :: potential_v(:)
+      integer(i32), intent(in), optional :: first, last
     end subroutine compute_mesh_potential_field_solver
 
     !> cached k/=0 演算子を電荷増分へ作用させ、要素重心での電位増分を返す。

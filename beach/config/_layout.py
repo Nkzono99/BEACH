@@ -151,8 +151,8 @@ SECONDARY_EMISSION_RULES = {
 SPECIES_PATHS.update({f'secondary_emission_{key}': f'surface_interaction.secondary_emission.{key}'
                       for key in SECONDARY_EMISSION_RULES})
 
-TOP_LEVEL_ORDER = ("run", "domain", "mesh", "particles", "fields", "sheath", "output")
-PRESERVED = {"domain": "domain", "mesh.groups": "mesh.groups", "mesh.parts": "mesh.parts"}
+TOP_LEVEL_ORDER = ("run", "domain", "mesh", "particles", "fields", "sheath", "output", "export")
+PRESERVED = {"domain": "domain", "mesh.groups": "mesh.groups", "mesh.parts": "mesh.parts", "export": "export"}
 CHOICES = {
     "sheath.closure": {"none": "none", "zero_current": "zhao_stationary", "fixed_reservoir": "fixed_reservoir"},
 }
@@ -218,7 +218,7 @@ def to_runtime_layout(config: Mapping[str, Any]) -> dict[str, Any]:
     if not is_grouped(config):
         raise ConfigValidationError(
             "flat beach.toml layout is not supported; use the grouped layout "
-            "(run/domain/mesh/particles/fields/sheath/output)"
+            "(run/domain/mesh/particles/fields/sheath/output/export)"
         )
     reverse = {new: old for old, new in PATHS.items()}
     reverse.update(PRESERVED)

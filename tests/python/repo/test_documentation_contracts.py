@@ -87,10 +87,11 @@ def test_parameter_reference_covers_schema_tables_keys_and_hierarchy() -> None:
             yield from public_tables(node["additionalProperties"], path + ".<name>")
 
     objects = dict(public_tables(definitions["groupedConfig"]))
-    groups = ("run", "domain", "mesh", "particles", "fields", "sheath", "output")
+    named_tables = {"mesh.groups", "export.programs"}
+    groups = ("run", "domain", "mesh", "particles", "fields", "sheath", "output", "export")
 
     def table_marker(path):
-        return f"[[{path}]]" if path in {"particles.species", "mesh.parts"} else f"[{path}]"
+        return f"[[{path}]]" if path in {"particles.species", "mesh.parts", "export.connections"} else f"[{path}]"
 
     for path in ("docs/reference/Parameters.md",):
         text = _read(path)
@@ -104,14 +105,14 @@ def test_parameter_reference_covers_schema_tables_keys_and_hierarchy() -> None:
         assert set(headings) == set(groups), path
 
         for table, node in objects.items():
-            # mesh.groups is a named-table container; each entry owns the keys.
-            if table == "mesh.groups":
+            # A named-table container; each entry owns the keys.
+            if table in named_tables:
                 continue
             marker = table_marker(table)
             assert f"`{marker}`" in inventory, (path, table)
             if table.startswith("particles.species"):
                 level = 3 + table.removeprefix("particles.species").count(".")
-            elif table == "mesh.groups.<name>":
+            elif table.removesuffix(".<name>") in named_tables:
                 level = 4
             else:
                 level = 3 + table.count(".")
@@ -129,7 +130,7 @@ def test_parameter_reference_covers_schema_tables_keys_and_hierarchy() -> None:
             for key in node.get("properties", {}):
                 child = f"{table}.{key}"
                 if child in objects:
-                    child_marker = table_marker(child + ".<name>" if child == "mesh.groups" else child)
+                    child_marker = table_marker(child + ".<name>" if child in named_tables else child)
                     assert f"`{child_marker}`" in detail, (path, table, key)
                 else:
                     assert key in documented_keys, (path, table, key)

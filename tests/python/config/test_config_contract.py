@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import os
 from pathlib import Path
 import subprocess
 
@@ -21,6 +22,7 @@ from config_fixtures import free_space_beam_config
 from beach.cli.lint import run as run_lint
 from beach.config import to_grouped_layout, to_runtime_layout
 from beach.config._toml import load_toml_file
+from beach.config.schema import load_schema
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -34,6 +36,15 @@ def _periodic2_cell() -> dict:
         field_solver="fmm", field_periodic_image_layers=1,
         field_periodic_far_correction="none",
     )
+    return config
+
+
+def _export(connection: dict, **table) -> dict:
+    config = free_space_beam_config()
+    config["export"] = {
+        "programs": {"viewer": {"command": "python viewer.py"}},
+        "connections": [{"from": "surface", "to": "viewer.surface"} | connection], **table,
+    }
     return config
 
 
@@ -94,6 +105,11 @@ def _schema_cases() -> list:
         config, "'required': ['target_macro_particles_per_batch']",
         id="volume-seed-with-reservoir-target",
     ))
+    cases.append(pytest.param(
+        _export({"from": "field"}), "schema error at export.connections[0].from", id="export-unknown-quantity",
+    ))
+    cases.append(pytest.param(_export({"evry": 2}), "('evry' was unexpected)", id="export-unknown-key"))
+    cases.append(pytest.param(_export({}, timeout=10), "('timeout' was unexpected)", id="export-unknown-table-key"))
     return cases
 
 
@@ -111,6 +127,18 @@ def _preflight_cases() -> list:
         config = free_space_beam_config()
         config["sim"][key] = value
         cases.append(pytest.param(config, None, id=f"{key}-{value}"))
+
+    # The quantities, columns, and axes of [export]; a build without MPI checks them too.
+    for quantity in ("surface", "beach.surface", "charge", "charge_density", "potential"):
+        cases.append(pytest.param(_export({"from": quantity}), None, id=f"export-{quantity}"))
+    for connection, diagnostic in (
+        ({"columns": ["id", "charge", "potential"], "selection": "x > 0.5 and charge < 0", "every": 10}, None),
+        ({"from": "charge", "reduce": "sum", "trigger": "min(potential) < -1"}, None),
+        ({"from": "potential", "selection": {"element": [0, 9]}}, None),
+        ({"to": "movie.surface"}, "[export] connection 1 (surface -> movie.surface)"),
+        ({"columns": ["id", "speed"]}, "[export] connection 1 (surface -> viewer.surface)"),
+    ):
+        cases.append(pytest.param(_export(connection), diagnostic, id=f"export-{'-'.join(connection)}"))
 
     config = free_space_beam_config()
     config["sim"].update(field_solver="treecode", tree_theta=-1.0)
@@ -340,6 +368,36 @@ def test_lint_requires_the_beach_executable(
     monkeypatch.setenv("PATH", str(tmp_path))
     with pytest.raises(SystemExit, match="beach executable not found"):
         run_lint(argparse.Namespace(config_path=path, schema=None, max_errors=20, beach=None))
+
+
+def test_export_quantities_are_those_of_the_schema(native_checker: Path, tmp_path: Path) -> None:
+    path = _write_config(_export({"from": "nothing"}), tmp_path)
+    native = subprocess.run(
+        [str(native_checker), "--check-config", str(path)], cwd=tmp_path,
+        text=True, capture_output=True, timeout=20,
+    )
+    assert native.returncode != 0
+    quantities = native.stderr.partition("it has ")[2].splitlines()[0].split(", ")
+    schema, _ = load_schema()
+    assert schema["$defs"]["export_connection"]["properties"]["from"]["enum"] == [
+        *quantities, *(f"beach.{name}" for name in quantities),
+    ]
+
+
+@pytest.mark.parametrize("rank, size", [
+    ("PMI_RANK", "PMI_SIZE"), ("OMPI_COMM_WORLD_RANK", "OMPI_COMM_WORLD_SIZE"),
+])
+def test_build_without_mpi_refuses_a_launcher_with_several_ranks(
+    rank: str, size: str, native_checker: Path, tmp_path: Path,
+) -> None:
+    path = _write_config(free_space_beam_config(), tmp_path)
+    run = subprocess.run(
+        [str(native_checker), str(path)], cwd=tmp_path, env=os.environ | {rank: "1", size: "4"},
+        text=True, capture_output=True, timeout=60,
+    )
+    assert run.returncode != 0
+    assert "BEACH was built without MPI but launcher reports multiple ranks" in run.stderr
+    assert not (tmp_path / "simulation-output").exists()
 
 
 def test_native_check_requires_one_path(native_checker: Path, tmp_path: Path) -> None:

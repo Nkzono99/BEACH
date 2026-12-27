@@ -16,8 +16,8 @@ BEACH の Python package、`beachx`、Fortran 実行バイナリ `beach` は同�
 | source取得 | `git` |
 | build tool | `make` |
 | Fortran | `gfortran`、Intel Fortranなど |
-| C、C++ | `gcc` と `g++`、`icx` と `icpx` など。C は単精度の場の計算（AVX-512 の kernel）、C++ は乱数ライブラリ（pcg-cpp-fortran-bind）の build に使う |
-| ネットワーク | 初回ビルドで fpm が依存ライブラリ（toml-f、sheath-model、pcg-cpp-fortran-bind）を GitHub から取得する |
+| C、C++ | `gcc` と `g++`、`icx` と `icpx` など。C は単精度の場の計算（AVX-512 の kernel）と CoToCoA、C++ は乱数ライブラリ（pcg-cpp-fortran-bind）の build に使う |
+| ネットワーク | 初回ビルドで fpm が依存ライブラリ（toml-f、sheath-model、CoToCoA、pcg-cpp-fortran-bind）を GitHub から取得する |
 
 ```bash
 python --version

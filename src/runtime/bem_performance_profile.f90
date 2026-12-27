@@ -28,7 +28,8 @@ module bem_performance_profile
   integer(i32), parameter, public :: perf_region_history_write = 14_i32
   integer(i32), parameter, public :: perf_region_write_results = 15_i32
   integer(i32), parameter, public :: perf_region_write_checkpoint = 16_i32
-  integer(i32), parameter, public :: perf_region_count = 16_i32
+  integer(i32), parameter, public :: perf_region_data_export = 17_i32
+  integer(i32), parameter, public :: perf_region_count = 17_i32
 
   type :: perf_region_stats
     real(dp) :: total_s = 0.0d0
@@ -61,7 +62,8 @@ module bem_performance_profile
                                                                           'stats_update', &
                                                                           'history_write', &
                                                                           'write_results', &
-                                                                          'write_checkpoint' &
+                                                                          'write_checkpoint', &
+                                                                          'data_export' &
                                                                           ]
 
   public :: perf_reset

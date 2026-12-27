@@ -28,6 +28,7 @@ module bem_simulator
   use bem_surface_current_model, only: evaluate_surface_current_model
   use bem_mesh_identity, only: mesh_fingerprint
   use bem_run_outputs, only: run_outputs_type
+  use bem_data_export, only: data_export_type
   use bem_output_writer, only: write_matching_plane_history_snapshot, write_fixed_current_history_rows, &
                                write_matching_plane_spectrum_history_rows, write_secondary_emission_history_rows
   use bem_mpi, only: mpi_context, mpi_is_root, mpi_allreduce_sum_real_dp_array, mpi_allreduce_sum_real_dp_scalar, &
@@ -53,7 +54,8 @@ module bem_simulator
 
   interface
     module subroutine run_absorption_insulator( &
-      mesh, app, stats, initial_stats, inject_state, mpi, charge_ledger, electrostatic_diagnostics, outputs &
+      mesh, app, stats, initial_stats, inject_state, mpi, charge_ledger, electrostatic_diagnostics, outputs, &
+      data_export &
       )
       type(mesh_type), intent(inout) :: mesh
       type(app_config), intent(in) :: app
@@ -65,6 +67,8 @@ module bem_simulator
       type(electrostatic_diagnostics_type), intent(out), optional :: electrostatic_diagnostics
       !> history の出力先と終了時のメッシュ電位。省略時は何も書かない。
       type(run_outputs_type), intent(inout), optional :: outputs
+      !> 初期状態と受理した batch の表面の状態を渡す、他のプログラムへの接続。
+      type(data_export_type), intent(inout), optional :: data_export
     end subroutine run_absorption_insulator
 
     module subroutine prepare_batch_state( &

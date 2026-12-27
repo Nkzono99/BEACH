@@ -29,7 +29,7 @@ def test_grouped_example_roundtrip_keeps_runtime_dictionary(path, tmp_path):
     destination.write_text(dump_beach_toml(before), encoding='utf-8')
     assert load_config_file(destination) == before
     assert set(tomllib.loads(destination.read_text())) <= {
-        'run', 'domain', 'mesh', 'particles', 'fields', 'sheath', 'output'
+        'run', 'domain', 'mesh', 'particles', 'fields', 'sheath', 'output', 'export'
     }
 
 

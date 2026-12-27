@@ -16,6 +16,8 @@ module bem_mpi
     integer(i32) :: thread_level = 0_i32
 #ifdef USE_MPI
     logical :: initialized_here = .false.
+    !> BEACH の全 rank。job を他のプログラムと分け合う run（`[export]`）では MPI_COMM_WORLD の一部になる。
+    integer :: comm = MPI_COMM_WORLD
 #endif
   end type mpi_context
 
@@ -32,6 +34,7 @@ module bem_mpi
     integer(i64) :: local_value = 0_i64
 #ifdef USE_MPI
     integer :: win = MPI_WIN_NULL
+    integer :: comm = MPI_COMM_NULL
 #endif
   contains
     procedure :: init => shared_counter_init
@@ -48,6 +51,9 @@ module bem_mpi
 
   public :: mpi_context
   public :: mpi_initialize
+#ifdef USE_MPI
+  public :: mpi_use_communicator
+#endif
   public :: mpi_shutdown
   public :: mpi_is_root
   public :: mpi_world_size
@@ -92,8 +98,8 @@ contains
     end if
     ctx%thread_level = int(provided, i32)
 
-    call MPI_Comm_rank(MPI_COMM_WORLD, rank_int, ierr)
-    call MPI_Comm_size(MPI_COMM_WORLD, size_int, ierr)
+    call MPI_Comm_rank(ctx%comm, rank_int, ierr)
+    call MPI_Comm_size(ctx%comm, size_int, ierr)
     ctx%rank = int(rank_int, i32)
     ctx%size = int(size_int, i32)
     ctx%enabled = (ctx%size > 1_i32)
@@ -111,6 +117,22 @@ contains
     ctx = mpi_context()
 #endif
   end subroutine mpi_initialize
+
+#ifdef USE_MPI
+  !> 以後の rank / size と通信を、BEACH の全 rank からなる communicator のものにする。
+  subroutine mpi_use_communicator(ctx, comm)
+    type(mpi_context), intent(inout) :: ctx
+    integer, intent(in) :: comm
+    integer :: ierr, rank_int, size_int
+
+    call MPI_Comm_rank(comm, rank_int, ierr)
+    call MPI_Comm_size(comm, size_int, ierr)
+    ctx%comm = comm
+    ctx%rank = int(rank_int, i32)
+    ctx%size = int(size_int, i32)
+    ctx%enabled = (ctx%size > 1_i32)
+  end subroutine mpi_use_communicator
+#endif
 
   !> `mpi_initialize` が実際に初期化した場合のみ `MPI_Finalize` を呼ぶ。
   subroutine mpi_shutdown(ctx)
@@ -276,7 +298,7 @@ contains
     integer :: ierr
 
     if (.not. ctx%enabled) return
-    call MPI_Allreduce(MPI_IN_PLACE, values, size(values), MPI_DOUBLE_PRECISION, MPI_SUM, MPI_COMM_WORLD, ierr)
+    call MPI_Allreduce(MPI_IN_PLACE, values, size(values), MPI_DOUBLE_PRECISION, MPI_SUM, ctx%comm, ierr)
 #endif
   end subroutine mpi_allreduce_sum_real_dp_array
 
@@ -289,7 +311,7 @@ contains
     integer :: ierr
 
     if (.not. ctx%enabled) return
-    call MPI_Allreduce(value, recvval, 1, MPI_DOUBLE_PRECISION, MPI_SUM, MPI_COMM_WORLD, ierr)
+    call MPI_Allreduce(value, recvval, 1, MPI_DOUBLE_PRECISION, MPI_SUM, ctx%comm, ierr)
     value = recvval
 #endif
   end subroutine mpi_allreduce_sum_real_dp_scalar
@@ -302,7 +324,7 @@ contains
     integer :: ierr
 
     if (.not. ctx%enabled) return
-    call MPI_Allreduce(MPI_IN_PLACE, values, size(values), MPI_DOUBLE_PRECISION, MPI_MIN, MPI_COMM_WORLD, ierr)
+    call MPI_Allreduce(MPI_IN_PLACE, values, size(values), MPI_DOUBLE_PRECISION, MPI_MIN, ctx%comm, ierr)
 #endif
   end subroutine mpi_allreduce_min_real_dp_array
 
@@ -314,7 +336,7 @@ contains
     integer :: ierr
 
     if (.not. ctx%enabled) return
-    call MPI_Allreduce(MPI_IN_PLACE, values, size(values), MPI_DOUBLE_PRECISION, MPI_MAX, MPI_COMM_WORLD, ierr)
+    call MPI_Allreduce(MPI_IN_PLACE, values, size(values), MPI_DOUBLE_PRECISION, MPI_MAX, ctx%comm, ierr)
 #endif
   end subroutine mpi_allreduce_max_real_dp_array
 
@@ -326,7 +348,7 @@ contains
     integer :: ierr
 
     if (.not. ctx%enabled) return
-    call MPI_Allreduce(MPI_IN_PLACE, values, size(values), MPI_INTEGER4, MPI_SUM, MPI_COMM_WORLD, ierr)
+    call MPI_Allreduce(MPI_IN_PLACE, values, size(values), MPI_INTEGER4, MPI_SUM, ctx%comm, ierr)
 #endif
   end subroutine mpi_allreduce_sum_i32_array
 
@@ -338,7 +360,7 @@ contains
     integer :: ierr
 
     if (.not. ctx%enabled) return
-    call MPI_Allreduce(MPI_IN_PLACE, values, size(values), MPI_INTEGER8, MPI_SUM, MPI_COMM_WORLD, ierr)
+    call MPI_Allreduce(MPI_IN_PLACE, values, size(values), MPI_INTEGER8, MPI_SUM, ctx%comm, ierr)
 #endif
   end subroutine mpi_allreduce_sum_i64_array
 
@@ -351,7 +373,7 @@ contains
 
     if (.not. ctx%enabled) return
     sendval = int(value, kind=kind(0))
-    call MPI_Allreduce(sendval, recvval, 1, MPI_INTEGER, MPI_SUM, MPI_COMM_WORLD, ierr)
+    call MPI_Allreduce(sendval, recvval, 1, MPI_INTEGER, MPI_SUM, ctx%comm, ierr)
     value = int(recvval, kind=i32)
 #endif
   end subroutine mpi_allreduce_sum_i32_scalar
@@ -365,7 +387,7 @@ contains
 
     if (.not. ctx%enabled) return
     sendval = int(value, kind=kind(0))
-    call MPI_Allreduce(sendval, recvval, 1, MPI_INTEGER, MPI_MIN, MPI_COMM_WORLD, ierr)
+    call MPI_Allreduce(sendval, recvval, 1, MPI_INTEGER, MPI_MIN, ctx%comm, ierr)
     value = int(recvval, kind=i32)
 #endif
   end subroutine mpi_allreduce_min_i32_scalar
@@ -379,7 +401,7 @@ contains
 
     if (.not. ctx%enabled) return
     sendval = int(value, kind=kind(0))
-    call MPI_Allreduce(sendval, recvval, 1, MPI_INTEGER, MPI_MAX, MPI_COMM_WORLD, ierr)
+    call MPI_Allreduce(sendval, recvval, 1, MPI_INTEGER, MPI_MAX, ctx%comm, ierr)
     value = int(recvval, kind=i32)
 #endif
   end subroutine mpi_allreduce_max_i32_scalar
@@ -401,7 +423,7 @@ contains
     if (.not. ctx%enabled) return
     allocate (buffer(size(values)))
     buffer = int(values, kind=kind(0))
-    call MPI_Bcast(buffer, size(buffer), MPI_INTEGER, int(root), MPI_COMM_WORLD, ierr)
+    call MPI_Bcast(buffer, size(buffer), MPI_INTEGER, int(root), ctx%comm, ierr)
     values = int(buffer, kind=i32)
 #endif
   end subroutine mpi_bcast_i32_array
@@ -420,7 +442,7 @@ contains
     end if
 #ifdef USE_MPI
     if (.not. ctx%enabled) return
-    call MPI_Bcast(values, size(values), MPI_DOUBLE_PRECISION, int(root), MPI_COMM_WORLD, ierr)
+    call MPI_Bcast(values, size(values), MPI_DOUBLE_PRECISION, int(root), ctx%comm, ierr)
 #endif
   end subroutine mpi_bcast_real_dp_array
 
@@ -448,7 +470,7 @@ contains
       displacements = 0
       local_count = size(local_values)
       call MPI_Gather( &
-        local_count, 1, MPI_INTEGER, counts, 1, MPI_INTEGER, int(root), MPI_COMM_WORLD, ierr &
+        local_count, 1, MPI_INTEGER, counts, 1, MPI_INTEGER, int(root), ctx%comm, ierr &
         )
       if (ctx%rank == root) then
         total_count = 0
@@ -462,7 +484,7 @@ contains
       end if
       call MPI_Gatherv( &
         local_values, local_count, MPI_DOUBLE_PRECISION, global_values, counts, displacements, &
-        MPI_DOUBLE_PRECISION, int(root), MPI_COMM_WORLD, ierr &
+        MPI_DOUBLE_PRECISION, int(root), ctx%comm, ierr &
         )
       return
     end if
@@ -487,7 +509,7 @@ contains
     if (.not. ctx%enabled .or. ctx%size <= 1_i32) return
     call MPI_Allgatherv( &
       MPI_IN_PLACE, 0, MPI_DATATYPE_NULL, values, int(counts), int(displacements), MPI_DOUBLE_PRECISION, &
-      MPI_COMM_WORLD, ierr &
+      ctx%comm, ierr &
       )
 #endif
   end subroutine mpi_allgatherv_inplace_real_dp
@@ -503,7 +525,7 @@ contains
     if (.not. ctx%enabled .or. ctx%size <= 1_i32) return
     call MPI_Allgatherv( &
       MPI_IN_PLACE, 0, MPI_DATATYPE_NULL, values, int(counts), int(displacements), MPI_INTEGER4, &
-      MPI_COMM_WORLD, ierr &
+      ctx%comm, ierr &
       )
 #endif
   end subroutine mpi_allgatherv_inplace_i32
@@ -530,15 +552,16 @@ contains
     end if
     window_bytes = 0_MPI_ADDRESS_KIND
     if (ctx%rank == 0_i32) window_bytes = 8_MPI_ADDRESS_KIND
-    call MPI_Win_allocate(window_bytes, 8, MPI_INFO_NULL, MPI_COMM_WORLD, base_ptr, self%win, ierr)
+    call MPI_Win_allocate(window_bytes, 8, MPI_INFO_NULL, ctx%comm, base_ptr, self%win, ierr)
     if (ierr /= MPI_SUCCESS) error stop 'MPI_Win_allocate failed for the shared particle pool counter.'
     if (ctx%rank == 0_i32) then
       call c_f_pointer(base_ptr, base_value)
       base_value = 0_i64
     end if
     call MPI_Win_lock_all(MPI_MODE_NOCHECK, self%win, ierr)
-    call MPI_Barrier(MPI_COMM_WORLD, ierr)
+    call MPI_Barrier(ctx%comm, ierr)
     self%distributed = .true.
+    self%comm = ctx%comm
     self%hosts_window = ctx%rank == 0_i32
 #endif
   end subroutine shared_counter_init
@@ -557,13 +580,13 @@ contains
 #ifdef USE_MPI
     if (.not. self%distributed) return
     call self%complete_prefetch()
-    call MPI_Barrier(MPI_COMM_WORLD, ierr)
+    call MPI_Barrier(ctx%comm, ierr)
     if (ctx%rank == 0_i32) then
       zero_value = 0_i64
       call MPI_Fetch_and_op(zero_value, previous, MPI_INTEGER8, 0, 0_MPI_ADDRESS_KIND, MPI_REPLACE, self%win, ierr)
       call MPI_Win_flush(0, self%win, ierr)
     end if
-    call MPI_Barrier(MPI_COMM_WORLD, ierr)
+    call MPI_Barrier(ctx%comm, ierr)
 #endif
   end subroutine shared_counter_reset
 
@@ -610,7 +633,7 @@ contains
     integer :: status(MPI_STATUS_SIZE)
 
     if (.not. self%distributed .or. .not. self%hosts_window) return
-    call MPI_Iprobe(MPI_ANY_SOURCE, MPI_ANY_TAG, MPI_COMM_WORLD, flag, status, ierr)
+    call MPI_Iprobe(MPI_ANY_SOURCE, MPI_ANY_TAG, self%comm, flag, status, ierr)
     call MPI_Win_flush(0, self%win, ierr)
 #endif
   end subroutine shared_counter_progress
@@ -651,7 +674,7 @@ contains
 #ifdef USE_MPI
     integer :: ierr
     if (.not. ctx%enabled) return
-    call MPI_Barrier(MPI_COMM_WORLD, ierr)
+    call MPI_Barrier(ctx%comm, ierr)
 #endif
   end subroutine mpi_world_barrier
 

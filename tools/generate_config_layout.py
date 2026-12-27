@@ -12,6 +12,10 @@ from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+# The [export] table that CoToCoA reads: its schema, unchanged, for the revision in fpm.toml.
+EXPORT_SCHEMA = ROOT / 'schemas/cotocoa-export.schema.json'
+# As in src/config/bem_data_export_config.f90.
+EXPORT_QUANTITIES = ('surface', 'charge', 'charge_density', 'potential')
 sys.path.insert(0, str(ROOT))
 from beach.config._layout import (  # noqa: E402 (repository import after adding ROOT)
     CHOICES, PATHS, PRESERVED, SECONDARY_EMISSION_RULES, SPECIES_PATHS, reader_schema,
@@ -83,6 +87,16 @@ def map_constraint(rule, paths, schema, choices=None):
         else:
             result[key] = copy.deepcopy(value)
     return result
+
+
+def add_export_schema(definitions):
+    """Take the definitions of CoToCoA, and name what BEACH sends."""
+    definitions.update(json.loads(EXPORT_SCHEMA.read_text())['$defs'])
+    definitions['export_connection']['properties']['from'] = {
+        'type': 'string',
+        'enum': [prefix + name for prefix in ('', 'beach.') for name in EXPORT_QUANTITIES],
+        'description': 'Quantity to send, also as beach.QUANTITY. surface: a row for each mesh element. '
+                       'charge [C], charge_density [C/m^2], potential [V]: a grid with the axis element.'}
 
 
 def generate_schema(schema):
@@ -201,6 +215,7 @@ def generate_schema(schema):
         'type': 'integer', 'minimum': 0, 'maximum': 32, 'default': 0}
     if 'e_top_from_sheath' not in periodic['lower_boundary_model']['enum']:
         periodic['lower_boundary_model']['enum'].append('e_top_from_sheath')
+    add_export_schema(schema['$defs'])
     reader = reader_schema(schema)
     grouped = object_rule()
     grouped['required'] = ['particles']
@@ -216,7 +231,8 @@ def generate_schema(schema):
                     'description':'One owner of periodic field backend selection; split backends derive exclude_k0.'}
         insert(grouped,new,rule)
     for new,old in PRESERVED.items():
-        insert(grouped,new,lookup(reader,old,schema))
+        # CoToCoA reads [export]; the reader of BEACH never sees it.
+        insert(grouped,new,{'$ref': '#/$defs/export'} if new == 'export' else lookup(reader,old,schema))
     insert(grouped,'run.restart', {'type':'object','additionalProperties':False,
         'properties':{'from':lookup(reader,'output.restart_from',schema)},
         'description':'Presence resumes from a checkpoint. Omit from to search output.dir.'})
@@ -241,7 +257,8 @@ def generate_schema(schema):
         'particles':'Boundary actions, reservoir, tracking, species, sampling and the diurnal sun.',
         'fields':'Field boundary, imposed fields, solver and periodic backend.',
         'sheath':'External sheath zero-current closure (Zhao or fixed reservoir), roles, photoelectron source and outer-root refresh.',
-        'output':'Files, history, checkpoints and diagnostics.'}
+        'output':'Files, history, checkpoints and diagnostics.',
+        'export':'Send the state of the surface to other programs of the same MPI job (CoToCoA).'}
     for key,description in descriptions.items():
         grouped['properties'][key]['description']=description
     grouped['allOf'] = [map_constraint(rule, {
@@ -267,13 +284,14 @@ def generate_schema(schema):
                     for rule in schema['$defs'][definition][composition]]
     definitions={**schema['$defs'], 'groupedConfig':grouped, 'groupedSpecies':species}
     return {'$schema':schema['$schema'],'title':'BEACH Parameter File',
-        'description':'Grouped BEACH input (run/domain/mesh/particles/fields/sheath/output). Runtime preflight additionally checks physical combinations.',
+        'description':'Grouped BEACH input (run/domain/mesh/particles/fields/sheath/output/export). Runtime preflight additionally checks physical combinations.',
         '$ref':'#/$defs/groupedConfig', '$defs':definitions}
 
 
 def fortran_paths():
     paths={new:old for old,new in PATHS.items()}
-    paths.update(PRESERVED)
+    # CoToCoA takes [export] out of the document before BEACH reads it.
+    paths.update({new:old for new,old in PRESERVED.items() if new != 'export'})
     paths.update({f'particles.species.{new}':f'particles.species.{old}'
                   for old,new in SPECIES_PATHS.items()})
     preserved={'domain','mesh.groups','mesh.parts','particles.species.boundary','particles.species.inflow'}

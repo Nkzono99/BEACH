@@ -5,6 +5,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Added
+
+- `[export]` を追加した。計算中の表面の状態を、同じ MPI job で動く別のプログラムへファイルを介さずに渡す
+  （[計算中の表面を受け取る](docs/guide/LiveData.md)）。1 要素を 1 行とする表 `surface` と、要素番号を軸にした `charge`、
+  `charge_density`、`potential` を、batch の間隔・範囲・条件を選んで送れる。MPI build が要る。`[export]` が無ければ計算も出力も変わらない。
+- 例 `examples/live_view.toml` と、その受け手 `examples/live_view.py` を追加した。
+- `performance_profile.csv` に `data_export` の行を追加した。
+
+### Changed
+
+- [CoToCoA](https://github.com/Nkzono99/cotocoa) に依存する。`[export]` の表の読み取りと検査、受け渡しに使う。
+- `build.sh` は、`FPM_FC` が MPI の wrapper で `FPM_CC` が未指定なら、対応する C の wrapper（`mpiicx`、`mpicc` など）を使う。
+- `make build-kernel` の共有ライブラリには、公開関数が使う部分だけを入れる。
+
 ## [4.10.2] - 2026-12-23
 
 ### Changed

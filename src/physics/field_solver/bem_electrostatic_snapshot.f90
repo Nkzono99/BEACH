@@ -148,11 +148,13 @@ module bem_electrostatic_snapshot
       real(dp), intent(out) :: potential
     end subroutine eval_snapshot_local_phi_without_primary_self
 
-    module subroutine compute_snapshot_mesh_potential(self, mesh, sim, potential)
+    !> 要素重心の電位 [V]。`first` から `last` の要素だけを求めることもでき、残りは 0 にする。
+    module subroutine compute_snapshot_mesh_potential(self, mesh, sim, potential, first, last)
       class(electrostatic_snapshot_type), intent(inout) :: self
       type(mesh_type), intent(in) :: mesh
       type(sim_config), intent(in) :: sim
       real(dp), intent(out) :: potential(:)
+      integer(i32), intent(in), optional :: first, last
     end subroutine compute_snapshot_mesh_potential
 
     module subroutine measure_snapshot_kneq0_potential_step( &

@@ -21,13 +21,14 @@
 | ファイル | slug | 型 | 答える問い | 正本として持つもの |
 |---|---|---|---|---|
 | `guide/ConfigurationRecipes.md` | `configuration-recipes` | 手順 | 研究ケースを何の順で決めるか | 判断の順序、組み込み形状の選び方 |
-| `guide/Configuration.md` | `configuration` | 手順 | 設定ファイルを作り、検査するには | 7 グループの構成、`beachx config init/diff`、`beachx lint`、`beach --check-config` |
+| `guide/Configuration.md` | `configuration` | 手順 | 設定ファイルを作り、検査するには | 8 グループの構成、`beachx config init/diff`、`beachx lint`、`beach --check-config` |
 | `guide/ParticleSourcesBoundaries.md` | `particle-sources-boundaries` | 手順 | 粒子をどこから入れるか | 粒子源の選び方（`volume_seed`、境界流入 `inflow`、`photo_raycast`） |
 | `guide/ReservoirInjection.md` | `reservoir-injection` | 手順 | 外部プラズマの分布を境界から入れるには | 流入分布（drift Maxwell）、流入の写像（`source_vdf`、`infinity_barrier`） |
 | `guide/PeriodicPlasmaSurface.md` | `periodic-plasma-surface` | 手順 | 太陽風と光電子の中の周期表面で、上端をどう閉じるか | 4 方式（開放、閉じた光電子、流入のスカラー補正、外部シース）の選び方と設定の差分 |
 | `guide/FieldSolvers.md` | `field-solvers` | 手順 | 場ソルバと場境界をどう選ぶか | ソルバと場境界の対応表 |
 | `guide/BatchDurationStability.md` | `batch-duration-stability` | 手順 | バッチ幅をどう決めるか | 固定幅の比較手順、適応進行の使い方 |
 | `guide/Execution.md` | `execution` | 手順 | 実行・並列化・再開するには | 実行コマンド、checkpoint からの再開手順 |
+| `guide/LiveData.md` | `live-data` | 手順 | 計算中の表面を別のプログラムで受け取るには | 送れる量と列、送られる時点、受け手の起動 |
 
 ## 結果を調べる
 
@@ -93,6 +94,7 @@
 | 周期表面の上端の扱い（光電子、障壁、外部シース） | 該当するモデルのページ | `PeriodicPlasmaSurface.md` の比較表と設定差分 |
 | 粒子源・境界流入 | `ParticleSourcesBoundaries.md` / `ReservoirInjection.md` | `Parameters.md` |
 | 場ソルバ・周期場 | `FieldSolvers.md` / `PeriodicElectrostatics.md` | 内部実装のページ |
+| 計算中に渡す量（`[export]`） | `LiveData.md` | `Parameters.md`、`examples/live_view.*`、`schemas/cotocoa-export.schema.json` |
 | 実行・再開の手順 | `Execution.md` | `OutputReference.md` の checkpoint、`Troubleshooting.md` |
 | 新しい失敗の形 | `Troubleshooting.md` | 原因を説明する正本 |
 | 入力の削除・非推奨化 | CHANGELOG | 他のページからは記述を消す |
