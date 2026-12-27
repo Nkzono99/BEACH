@@ -182,13 +182,20 @@ def test_kernel_links_fpm_selected_archive_even_with_newer_foreign_build(tmp_pat
         tmp_path / "build.sh", 'echo " build/current/beach_fortran/libbeach_fortran.a"' + redirect + "\n",
     )
     fake_compiler = write_executable(tmp_path / "compiler", 'printf "%s\\n" "$@" > kernel-link.log\n')
+    fake_nm = write_executable(
+        tmp_path / "nm", 'printf "%s\\n" "0 T beach_kernel_create" "0 T cotocoa_open" "0 T beach_zero_mode_eval"\n',
+    )
     result = subprocess.run(
-        ["make", "build-kernel", f"BUILD_SH={fake_build}", f"KERNEL_FC={fake_compiler}"],
+        ["make", "build-kernel", f"BUILD_SH={fake_build}", f"KERNEL_FC={fake_compiler}", f"NM={fake_nm}"],
         cwd=tmp_path, text=True, capture_output=True, timeout=20,
     )
     assert result.returncode == 0, result.stdout + result.stderr
     args = (tmp_path / "kernel-link.log").read_text().splitlines()
     assert "build/current/beach_fortran/libbeach_fortran.a" in args
+    assert [arg for arg in args if arg.startswith("-Wl,-u,")] == [
+        "-Wl,-u,beach_kernel_create", "-Wl,-u,beach_zero_mode_eval",
+    ]
+    assert not any("whole-archive" in arg for arg in args)
     assert all("foreign" not in arg for arg in args)
 
 
@@ -218,3 +225,22 @@ def test_failed_fpm_run_invalidates_digests_written_during_it(project: tuple) ->
     assert not refreshed.exists()
     assert older.exists()
     assert not marker.exists()
+
+
+@pytest.mark.parametrize("fortran, c", [("mpiifx", "mpiicx"), ("mpifort", "mpicc")])
+def test_c_compiler_is_the_wrapper_next_to_the_fortran_one(project: tuple, fortran: str, c: str) -> None:
+    root, env = project
+    for mpi in ("used", "other"):
+        for name in (fortran, c):
+            write_executable(root / mpi / name, "echo 1\n")
+    path = f"{root / 'other'}:{env['PATH']}"
+    result = run_build(project, FPM_FC=str(root / "used" / fortran), PATH=path)
+    assert f"FPM_CC={root / 'used' / c}" in result.stdout
+    assert f"FPM_CC={c}\n" in run_build(project, FPM_FC=fortran, PATH=path).stdout
+    chosen = run_build(project, FPM_FC=str(root / "used" / fortran), FPM_CC="mycc", PATH=path)
+    assert "[build.sh] FPM_CC=" not in chosen.stdout
+
+
+def test_mpi_build_without_a_known_c_wrapper_says_what_to_set(project: tuple) -> None:
+    assert "set FPM_CC" in run_build(project, FPM_FFLAGS="-DUSE_MPI").stderr
+    assert "set FPM_CC" not in run_build(project).stderr

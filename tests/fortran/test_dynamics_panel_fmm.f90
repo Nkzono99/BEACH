@@ -65,6 +65,14 @@ program test_dynamics_panel_fmm
     fmm_relative_tolerance, &
     'panel FMM mesh potential must not add a second self term' &
     )
+  call fmm_solver%compute_mesh_potential(mesh, fmm_sim, direct_mesh_phi, first=2_i32, last=mesh%nelem - 1_i32)
+  call assert_true( &
+    all(direct_mesh_phi(2:mesh%nelem - 1) == fmm_mesh_phi(2:mesh%nelem - 1)) .and. &
+    direct_mesh_phi(1) == 0.0_dp .and. direct_mesh_phi(mesh%nelem) == 0.0_dp, &
+    'panel FMM mesh potential of a range must be the values of the whole mesh' &
+    )
+  call fmm_solver%compute_mesh_potential(mesh, fmm_sim, direct_mesh_phi, first=mesh%nelem + 1_i32, last=mesh%nelem)
+  call assert_true(all(direct_mesh_phi == 0.0_dp), 'panel FMM mesh potential of no element must be zero')
   deallocate (direct_mesh_phi, fmm_mesh_phi)
 
   do element = 1_i32, mesh%nelem

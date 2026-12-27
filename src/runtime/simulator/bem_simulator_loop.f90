@@ -8,6 +8,7 @@ submodule(bem_simulator) bem_simulator_loop
   use bem_simulator_workspace, only: fixed_charge_absorbed, fixed_charge_emission, fixed_charge_escaped
   use bem_periodic_zero_mode_plan, only: periodic_zero_mode_state_type
   use bem_performance_profile, only: perf_region_batch_total, perf_region_begin, perf_region_commit_charge, &
+                                     perf_region_data_export, &
                                      perf_region_count_outcomes, perf_region_end, perf_region_field_refresh, &
                                      perf_region_field_solver_init, perf_region_history_write, perf_region_mpi_reduce, &
                                      perf_region_particle_batch, perf_region_prepare_batch, perf_region_simulation_total, &
@@ -83,6 +84,10 @@ contains
   call initialize_run()
   call resolve_history_outputs()
   call initialize_fields()
+  if (present(data_export)) then
+    ! 再開した run の最初の状態は、前の run が渡している。
+    if (stats%batches == 0_i32) call export_surface_state()
+  end if
 
   do local_batch_idx = 1_i32, batch_count_this_run
     call perf_region_begin(perf_region_batch_total, batch_t0)
@@ -114,6 +119,7 @@ contains
     end if
     call perf_region_end(perf_region_history_write, t0)
     if (mpi_is_root(mpi_ctx)) call print_sun_state()
+    if (present(data_export)) call export_surface_state()
     call maybe_write_periodic_checkpoint(app, mesh, stats, inject_state, mpi_ctx, charge_ledger, summary_identity)
     call perf_region_end(perf_region_batch_total, batch_t0)
     ! 全 rank が同じ global q_elem から rel_change を得るので、同じ batch で抜ける。
@@ -634,6 +640,25 @@ contains
         )
     end if
   end subroutine write_batch_history
+
+  !> 現在の表面の状態を `[export]` の接続へ渡す。電位は取り出す接続がある batch だけ求める。
+  subroutine export_surface_state()
+    call perf_region_begin(perf_region_data_export, t0)
+    if (data_export%wants(stats%batches)) then
+      if (data_export%needs_potential()) then
+        ! 次の batch の先頭で行う場の更新を先に済ませる。更新は全 rank で分担する。
+        if (.not. snapshot_synced) then
+          call snapshot%refresh(mesh, mpi_ctx)
+          snapshot_synced = .true.
+        end if
+        call snapshot%compute_mesh_potential( &
+          mesh, app%sim, data_export%potential, first=data_export%first_element, last=data_export%last_element &
+          )
+      end if
+      call data_export%send(mesh, stats%simulated_time)
+    end if
+    call perf_region_end(perf_region_data_export, t0)
+  end subroutine export_surface_state
 
   !> 日周の太陽の状態を、外部根を更新した batch（更新しない run では history の間隔）ごとに 1 行出す。
   subroutine print_sun_state()

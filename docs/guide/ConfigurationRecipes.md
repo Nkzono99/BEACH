@@ -2,7 +2,7 @@ title: ケース設計の流れ
 
 # ケース設計の流れ
 
-設定ファイルは `run / domain / mesh / particles / fields / sheath / output` の7グループ形式だけを受け付けます。完全な入力例は `examples/` を参照してください。
+設定ファイルは `run / domain / mesh / particles / fields / sheath / output / export` の8グループ形式だけを受け付けます。完全な入力例は `examples/` を参照してください。
 
 このページは、動作確認済みの公式チュートリアルを研究用ケースへ変更するときの判断順を示します。
 形状・粒子源・境界を選び、時間刻みと粒子数を決めて、比較できる計算結果を作ります。

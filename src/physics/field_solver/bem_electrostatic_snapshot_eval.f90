@@ -169,22 +169,28 @@ contains
   end procedure eval_snapshot_local_phi_without_primary_self
 
   module procedure compute_snapshot_mesh_potential
-  integer(i32) :: element, leaf_hint
+  integer(i32) :: element, leaf_hint, first_element, last_element
 
   if (size(potential) /= mesh%nelem) error stop 'snapshot mesh-potential size mismatch.'
+  first_element = 1_i32
+  last_element = mesh%nelem
+  if (present(first)) first_element = first
+  if (present(last)) last_element = last
+  potential = 0.0_dp
   if (self%use_panel_spectral_reference .or. self%use_cached_kneq0) then
     ! 点ごとの評価は state を読むだけなので、粒子ループの電場評価と同じく thread で分けられる。
-    !$omp parallel default(none) shared(self, mesh, sim, potential) private(element, leaf_hint)
+    !$omp parallel default(none) shared(self, mesh, sim, potential, first_element, last_element) &
+    !$omp   private(element, leaf_hint)
     leaf_hint = 0_i32
     !$omp do schedule(dynamic, 64)
-    do element = 1, mesh%nelem
+    do element = first_element, last_element
       call eval_snapshot_local_phi(self, mesh, sim, mesh%centers(:, element), potential(element), leaf_hint=leaf_hint)
     end do
     !$omp end do
     !$omp end parallel
   else
-    call self%nonzero_solver%compute_mesh_potential(mesh, sim, potential)
-    do element = 1, mesh%nelem
+    call self%nonzero_solver%compute_mesh_potential(mesh, sim, potential, first_element, last_element)
+    do element = first_element, last_element
       potential(element) = potential(element) - &
                            dot_product(self%prescribed_e, mesh%centers(:, element))
     end do

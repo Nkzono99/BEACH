@@ -528,7 +528,7 @@ contains
     real(dp) :: near_target(3), far_target(3), charge_center(3), displacement(3)
     real(dp) :: direct_field(3), tree_field(3), expected_field(3)
     real(dp) :: direct_potential, tree_potential, expected_potential, distance, total_charge
-    real(dp) :: direct_mesh_potential(2), tree_mesh_potential(2), centroid_radius
+    real(dp) :: direct_mesh_potential(2), tree_mesh_potential(2), part_mesh_potential(2), centroid_radius
     integer(i32) :: status
     character(len=128) :: message
 
@@ -605,6 +605,17 @@ contains
       tree_mesh_potential, direct_mesh_potential, &
       1.0e-12_dp*max(1.0_dp, maxval(abs(direct_mesh_potential))), &
       'triangle panel tree mesh potential must preserve exact near and self terms' &
+      )
+
+    call direct_solver%compute_mesh_potential(mesh_panel, direct_sim, part_mesh_potential, first=2_i32)
+    call assert_true( &
+      all(part_mesh_potential(2:) == direct_mesh_potential(2:)) .and. part_mesh_potential(1) == 0.0_dp, &
+      'direct mesh potential of a range must be the values of the whole mesh' &
+      )
+    call tree_solver%compute_mesh_potential(mesh_panel, tree_sim, part_mesh_potential, last=1_i32)
+    call assert_true( &
+      part_mesh_potential(1) == tree_mesh_potential(1) .and. all(part_mesh_potential(2:) == 0.0_dp), &
+      'tree mesh potential of a range must be the values of the whole mesh' &
       )
   end subroutine test_treecode_triangle_panel_field_and_potential
 

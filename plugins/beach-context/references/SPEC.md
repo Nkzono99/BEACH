@@ -49,6 +49,7 @@ BEACH がサポートする製品構成は、2 軸周期セルに外部 1-D シ�
 - closed photoelectron の局所反射と neutral-return closure
 - 外部 1-D シースの零電流根（Zhao モデル、固定入射モデル）による表面電流 closure と、観測 PE + SEE 流出による外部根の準定常更新
 - checkpoint 再開
+- 計算中の表面の状態を、同じ MPI job の他のプログラムへ渡す `[export]`（CoToCoA。MPI build のみ）
 
 ### 2.3 未実装・予約
 
@@ -172,7 +173,7 @@ operator を当てはめます。セルは軸ごとの分割数でほぼ立方�
 
 ### 5.3 領域・粒子境界・reservoir
 
-公開 TOML は `run / domain / mesh / particles / fields / sheath / output` の7グループ形式だけを受け付けます。
+公開 TOML は `run / domain / mesh / particles / fields / sheath / output / export` の8グループ形式だけを受け付けます。
 設定キーは以下も含めて公開 TOML のパスで表します。
 再開・粒子源・周期場 backend に暗黙の優先順位を作りません。
 
@@ -545,6 +546,15 @@ schema v11 は乱数状態ファイルを保存しません。乱数はすべて
 以前の実行条件は設定ファイルと summary の具体的な値で確認してください。
 必須ファイルの欠落、非有限値、保存ファイルが要求する配列形状や mesh 要素数の不一致は
 新規実行へ fallback せず停止します。
+
+### 9.1 計算中の受け渡し（`[export]`）
+
+- 表の書式と検査は CoToCoA が持ち、BEACH は送れる量の一覧（`surface`、`charge`、`charge_density`、`potential`）を渡す
+- `command` のある受け手は job の最後の rank になる。BEACH は残りの rank の communicator だけを使う
+- 初期状態（`step=0`。新規実行だけ）と、各 accepted batch の commit 後の状態を、`step` を accepted batch 番号として渡す
+- 電位は、読む接続がある batch でだけ、`potential_history.csv` と同じ評価で求める
+- `[export]` の有無で、表面電荷・粒子・出力ファイルは変わらない
+- 誤りのある表と、MPI なしの build での `[export]` の実行は、計算の前に停止する
 
 ## 10. 設計方針
 

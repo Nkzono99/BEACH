@@ -192,16 +192,22 @@ contains
 
   !> メッシュ重心での電位を計算する。FMM/treecode/direct を自動切替する。
   module procedure compute_mesh_potential_field_solver
+  integer(i32) :: first_element, last_element
+
   if (size(potential_v) /= mesh%nelem) error stop 'mesh potential output array size mismatch.'
   potential_v = 0.0d0
-  if (mesh%nelem <= 0) return
+  first_element = 1_i32
+  last_element = mesh%nelem
+  if (present(first)) first_element = first
+  if (present(last)) last_element = last
+  if (last_element < first_element) return
 
   if (self%mode_id == field_solver_mode_fmm .and. self%fmm_core_ready) then
-    call compute_mesh_potential_fmm(self, mesh, potential_v)
+    call compute_mesh_potential_fmm(self, mesh, potential_v, first_element, last_element)
   else if (self%mode_id == field_solver_mode_treecode .and. self%tree_ready) then
-    call compute_mesh_potential_tree(self, mesh, potential_v)
+    call compute_mesh_potential_tree(self, mesh, potential_v, first_element, last_element)
   else
-    call compute_mesh_potential_direct(self, mesh, potential_v)
+    call compute_mesh_potential_direct(self, mesh, potential_v, first_element, last_element)
   end if
   end procedure compute_mesh_potential_field_solver
 
@@ -244,7 +250,7 @@ contains
 
   update_count_before = self%fmm_core_state%update_count
   call update_state(self%fmm_core_plan, self%fmm_core_state, charge_step)
-  call compute_mesh_potential_fmm(self, mesh, potential_step_v)
+  call compute_mesh_potential_fmm(self, mesh, potential_step_v, 1_i32, mesh%nelem)
   call update_state(self%fmm_core_plan, self%fmm_core_state, mesh%q_elem)
   self%fmm_core_state%update_count = update_count_before
 
@@ -254,17 +260,18 @@ contains
   end procedure compute_cached_kneq0_mesh_potential_step_field_solver
 
   !> 構築済み source tree を各要素重心から走査してメッシュ電位を計算する。
-  subroutine compute_mesh_potential_tree(self, mesh, potential_v)
+  subroutine compute_mesh_potential_tree(self, mesh, potential_v, first, last)
     class(field_solver_type), intent(in) :: self
     type(mesh_type), intent(in) :: mesh
-    real(dp), intent(out) :: potential_v(:)
+    real(dp), intent(inout) :: potential_v(:)
+    integer(i32), intent(in) :: first, last
 
     integer(i32) :: i
     real(dp) :: phi_sum
 
     !$omp parallel do default(none) schedule(static) &
-    !$omp   shared(self,mesh,potential_v) private(i,phi_sum)
-    do i = 1_i32, mesh%nelem
+    !$omp   shared(self,mesh,potential_v,first,last) private(i,phi_sum)
+    do i = first, last
       phi_sum = 0.0_dp
       call traverse_potential_node( &
         self, mesh, 1_i32, mesh%centers(1, i), mesh%centers(2, i), mesh%centers(3, i), phi_sum &
@@ -275,10 +282,11 @@ contains
   end subroutine compute_mesh_potential_tree
 
   !> 構築済み Coulomb FMM core を使って要素重心電位を計算する。
-  subroutine compute_mesh_potential_fmm(self, mesh, potential_v)
+  subroutine compute_mesh_potential_fmm(self, mesh, potential_v, first, last)
     class(field_solver_type), intent(inout) :: self
     type(mesh_type), intent(in) :: mesh
-    real(dp), intent(out) :: potential_v(:)
+    real(dp), intent(inout) :: potential_v(:)
+    integer(i32), intent(in) :: first, last
 
     real(dp), allocatable :: centers_scaled(:, :)
     integer(i32) :: i
@@ -288,25 +296,26 @@ contains
     if (self%fmm_core_plan%nsrc /= mesh%nelem) &
       error stop 'FMM source count does not match mesh size.'
 
-    allocate (centers_scaled(3, mesh%nelem))
-    do i = 1, mesh%nelem
+    allocate (centers_scaled(3, first:last))
+    do i = first, last
       centers_scaled(:, i) = (mesh%centers(:, i) - self%field_origin)*self%field_inv_length_scale
     end do
-    call eval_potential_points(self%fmm_core_plan, self%fmm_core_state, centers_scaled, potential_v)
+    call eval_potential_points(self%fmm_core_plan, self%fmm_core_state, centers_scaled, potential_v(first:last))
 
-    potential_v = self%potential_output_scale*potential_v
+    potential_v(first:last) = self%potential_output_scale*potential_v(first:last)
     deallocate (centers_scaled)
   end subroutine compute_mesh_potential_fmm
 
   !> O(N^2) 直接総和でメッシュ重心電位を計算する。
-  subroutine compute_mesh_potential_direct(self, mesh, potential_v)
+  subroutine compute_mesh_potential_direct(self, mesh, potential_v, first, last)
     class(field_solver_type), intent(in) :: self
     type(mesh_type), intent(in) :: mesh
-    real(dp), intent(out) :: potential_v(:)
+    real(dp), intent(inout) :: potential_v(:)
+    integer(i32), intent(in) :: first, last
 
     integer(i32) :: i
 
-    do i = 1_i32, mesh%nelem
+    do i = first, last
       call electric_potential_at_panel_mesh(mesh, mesh%centers(:, i), potential_v(i))
     end do
   end subroutine compute_mesh_potential_direct

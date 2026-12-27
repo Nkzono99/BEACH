@@ -10,6 +10,8 @@ program main
                                      perf_region_end, perf_write_outputs, perf_region_program_total, perf_region_load_or_init, &
                                      perf_region_history_open, perf_region_write_results, perf_region_write_checkpoint
   use bem_simulator, only: run_absorption_insulator
+  use bem_data_export, only: data_export_type, launch_export_programs
+  use bem_data_export_config, only: ctca_export
   use bem_restart, only: load_restart_checkpoint, write_macro_residuals_file
   use bem_periodic_checkpoint, only: resolve_restart_source
   use bem_checkpoint_contract, only: publish_checkpoint_manifest
@@ -31,12 +33,19 @@ program main
   type(electrostatic_diagnostics_type) :: electrostatic_diagnostics
   type(mpi_context) :: mpi
   type(run_outputs_type) :: run_outputs
+  type(ctca_export) :: export_table
+  type(data_export_type) :: data_export
   logical :: resumed
   real(dp) :: perf_t0, perf_program_t0
   logical :: prepare_cache_only = .false.
 !$ integer :: schedule_env_status
 
   call handle_early_cli()
+
+  ! `[export]` の受け手は、MPI の初期化より前に job の最後の rank から分かれる。OpenMP の runtime は thread を core に
+  ! 固定する設定で動き始めると、この process の CPU を 1 core に絞り、受け手がそれを引き継ぐので、それより前に起動する。
+  call load_run_config(app, export_table)
+  if (.not. prepare_cache_only) call launch_export_programs(export_table)
 
   ! Balance complete particle tracks by default; an explicit OpenMP schedule takes precedence.
 !$ call get_environment_variable('OMP_SCHEDULE', status=schedule_env_status)
@@ -45,9 +54,12 @@ program main
   call perf_configure_from_env()
   call perf_region_begin(perf_region_program_total, perf_program_t0)
   call mpi_initialize(mpi)
+  if (.not. prepare_cache_only) call data_export%open(export_table, mpi)
   call perf_region_begin(perf_region_load_or_init, perf_t0)
   call load_or_init_run_state(app, mesh, initial_stats, inject_state, charge_ledger, resumed, mpi)
   call perf_region_end(perf_region_load_or_init, perf_t0)
+  ! 要素の範囲の誤りを、前の checkpoint を無効にする前に見つける。
+  call data_export%define_mesh(mesh, mpi)
   if (prepare_cache_only) then
     call prepare_periodic_cache_and_stop()
   end if
@@ -58,7 +70,7 @@ program main
 
   call run_absorption_insulator( &
     mesh, app, stats, initial_stats=initial_stats, inject_state=inject_state, mpi=mpi, charge_ledger=charge_ledger, &
-    electrostatic_diagnostics=electrostatic_diagnostics, outputs=run_outputs &
+    electrostatic_diagnostics=electrostatic_diagnostics, outputs=run_outputs, data_export=data_export &
     )
   call close_run_outputs(run_outputs)
 
@@ -99,6 +111,7 @@ program main
   end if
   call perf_region_end(perf_region_program_total, perf_program_t0)
   call perf_write_outputs(mpi)
+  call data_export%close()
   call mpi_shutdown(mpi)
 
 contains
@@ -142,29 +155,36 @@ contains
     end select
   end subroutine handle_early_cli
 
-  !> 設定読込・メッシュ構築・再開判定・乱数初期化をまとめて行う。
+  !> 既定値に設定ファイルの値を重ねる。MPI の初期化より前に、全 rank が同じファイルを読む。
   !! @param[out] app 読み込み・既定値適用後のアプリ設定。
+  !! @param[inout] export_table `[export]` の接続の計画。
+  subroutine load_run_config(app, export_table)
+    type(app_config), intent(out) :: app
+    type(ctca_export), intent(inout) :: export_table
+    character(len=256) :: cfg_path
+    logical :: has_config
+
+    call default_app_config(app)
+    call resolve_config_path(cfg_path, has_config)
+    if (has_config) call load_app_config(trim(cfg_path), app, export_table)
+  end subroutine load_run_config
+
+  !> メッシュ構築・再開判定・乱数初期化をまとめて行う。
+  !! @param[inout] app 読み込んだアプリ設定。
   !! @param[out] mesh 構築した三角形メッシュ。
   !! @param[out] initial_stats 再開時に引き継ぐ初期統計（新規実行時はゼロ）。
   !! @param[out] inject_state 種別ごとの注入残差状態。
   !! @param[out] resumed チェックポイントから再開した場合に `.true.`。
   subroutine load_or_init_run_state(app, mesh, initial_stats, inject_state, charge_ledger, resumed, mpi)
-    type(app_config), intent(out) :: app
+    type(app_config), intent(inout) :: app
     type(mesh_type), intent(out) :: mesh
     type(sim_stats), intent(out) :: initial_stats
     type(injection_state), intent(out) :: inject_state
     type(charge_ledger_type), intent(out) :: charge_ledger
     logical, intent(out) :: resumed
     type(mpi_context), intent(in) :: mpi
-    character(len=256) :: cfg_path
     character(len=1024) :: restart_dir
-    logical :: has_config, resume_requested
-
-    call default_app_config(app)
-    call resolve_config_path(cfg_path, has_config)
-    if (has_config) then
-      call load_app_config(trim(cfg_path), app)
-    end if
+    logical :: resume_requested
 
     call build_mesh_from_config(app, mesh)
     call prepare_built_periodic2_collision_mesh(mesh, app%sim)

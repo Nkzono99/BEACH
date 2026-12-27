@@ -2,7 +2,7 @@ title: beach.tomlを作成・検証する
 
 # `beach.toml`を作成・検証する
 
-設定ファイルは `run / domain / mesh / particles / fields / sheath / output` の7グループ形式だけを受け付けます。完全な入力例は `examples/` を参照してください。
+設定ファイルは `run / domain / mesh / particles / fields / sheath / output / export` の8グループ形式だけを受け付けます。完全な入力例は `examples/` を参照してください。
 
 この文書は、直接編集する `beach.toml` と `beachx config` の使い方をまとめたものです。
 メッシュ、粒子源、境界条件を選んで物理的な構成を組み立てる手順は

@@ -1,5 +1,5 @@
-!> 7グループの入力を既存の内部TOMLへ変換する。物理検証と既定値は既存readerが所有する。
-!! 公開入力は7グループ形式のみ。変換先のキーは内部readerの実装である。
+!> 公開形式の入力を既存の内部TOMLへ変換する。物理検証と既定値は既存readerが所有する。
+!! `[export]` は、その前に CoToCoA が取り出している。変換先のキーは内部readerの実装である。
 module bem_config_layout
   use bem_kinds, only: i32
   use bem_string_utils, only: lower_ascii
@@ -13,7 +13,7 @@ module bem_config_layout
   public :: normalize_config_layout
 contains
 
-  !> 7グループの公開入力を内部reader用のdocumentへ正規化する。
+  !> 公開入力を内部reader用のdocumentへ正規化する。
   subroutine normalize_config_layout(document)
     type(toml_table), allocatable, intent(inout) :: document
     type(toml_table), allocatable :: normalized
@@ -25,13 +25,13 @@ contains
       select case (lower_ascii(keys(i)%key))
       case ('sim', 'field_boundary', 'particle_boundary', 'surface_current_model', 'periodic2')
         call stop_config_error('flat beach.toml layout is not supported; use the grouped layout '// &
-                               '(run/domain/mesh/particles/fields/sheath/output)')
+                               '(run/domain/mesh/particles/fields/sheath/output/export)')
       end select
     end do
 
     if (.not. is_grouped_layout(document, '')) then
       call stop_config_error('flat beach.toml layout is not supported; use the grouped layout '// &
-                             '(run/domain/mesh/particles/fields/sheath/output)')
+                             '(run/domain/mesh/particles/fields/sheath/output/export)')
     end if
     allocate (normalized)
     call new_table(normalized)

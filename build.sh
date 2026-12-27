@@ -176,6 +176,25 @@ echo "[build.sh] BEACH_SOURCE_COMMIT=${SOURCE_COMMIT}"
 echo "[build.sh] BEACH_BUILD_ID=${BUILD_ID}"
 echo "[build.sh] FPM_FFLAGS=${EFFECTIVE_FFLAGS}"
 
+# CoToCoA ([export]) compiles its MPI part only where the C compiler finds mpi.h, which must be the one of FPM_FC.
+if [[ -z "${FPM_CC:-}" ]]; then
+  MPI_FC="${FPM_FC:-}"
+  case "${MPI_FC##*/}" in
+    mpiifx) MPI_CC=mpiicx ;;
+    mpiifort) MPI_CC=mpiicc ;;
+    mpifort | mpif90 | mpigfortran) MPI_CC=mpicc ;;
+    *) MPI_CC="" ;;
+  esac
+  if [[ -n "${MPI_CC}" && "${MPI_FC}" == */* ]]; then MPI_CC="${MPI_FC%/*}/${MPI_CC}"; fi
+  if [[ -n "${MPI_CC}" ]] && command -v "${MPI_CC}" >/dev/null 2>&1; then
+    export FPM_CC="${MPI_CC}"
+    echo "[build.sh] FPM_CC=${FPM_CC}"
+  elif [[ "${EFFECTIVE_FFLAGS}" == *USE_MPI* ]]; then
+    echo "[build.sh] no C compiler wrapper found for FPM_FC=${MPI_FC}: if the link misses cotocoa_* functions," \
+      "set FPM_CC to the C compiler wrapper of the same MPI" >&2
+  fi
+fi
+
 prepare_fpm_cache "$@"
 
 # fpm appends its profile flags after --flag, so a profile's "-O3 -fp-model precise" silently

@@ -1,0 +1,82 @@
+#:schema https://raw.githubusercontent.com/Nkzono99/BEACH/main/schemas/beach.schema.json
+# A 100 eV electron beam charges the middle of an insulating plate. While BEACH computes, live_view.py draws the
+# charge density of the plate and the lowest surface potential. Run it with one MPI rank more than BEACH shall have:
+#   mpirun -n 3 beach live_view.toml
+
+[run]
+batch_count = 100
+rng_seed = 12345
+
+[domain]
+box_min = [0.0, 0.0, 0.0]
+box_max = [1.0, 1.0, 1.0]
+periodic_axes = ["x", "y"]
+
+[[mesh.parts]]
+kind = "plane"
+surface_model = "insulator"
+surface_side = "normal_plus"
+size_x = 1.0
+size_y = 1.0
+nx = 20
+ny = 20
+center = [0.5, 0.5, 0.2]
+
+[particles.tracking]
+dt_s = 5.0e-9
+max_steps_per_particle = 1000
+
+[particles.boundary]
+z_low = "open"
+z_high = "open"
+
+[[particles.species]]
+species_key = "electron"
+charge_c = -1.602176634e-19
+mass_kg = 9.1093837139e-31
+
+[particles.species.source]
+mode = "volume_seed"
+pos_low = [0.25, 0.25, 0.8]
+pos_high = [0.75, 0.75, 0.9]
+
+[particles.species.sampling]
+weight = 2.0e4
+volume_macro_particles_per_batch = 400
+
+[particles.species.distribution]
+drift_velocity_m_s = [0.0, 0.0, -5.93e6]
+temperature_ev = 1.0
+
+[fields]
+boundary = "periodic2"
+
+[fields.solver]
+method = "fmm"
+
+[fields.periodic]
+backend = "finite_images"
+image_layers = 1
+
+[output]
+enabled = true
+dir = "outputs/live_view"
+
+[output.history]
+stride_batches = 10
+
+[export]
+timeout_seconds = 600
+
+[export.programs.viewer]
+command = "python live_view.py outputs/live_view"
+
+[[export.connections]]
+from = "surface"
+to = "viewer.surface"
+every = 10
+
+[[export.connections]]
+from = "potential"
+to = "viewer.lowest"
+reduce = "min"

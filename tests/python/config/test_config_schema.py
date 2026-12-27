@@ -12,6 +12,13 @@ from beach.config.schema import load_schema, schema_errors
 ROOT = Path(__file__).resolve().parents[3]
 
 
+def test_export_schema_is_a_copy_of_the_one_in_cotocoa():
+    source = ROOT / 'build/dependencies/ctca/schema/export.schema.json'
+    if not source.exists():
+        pytest.skip('fpm has not fetched CoToCoA')
+    assert (ROOT / 'schemas/cotocoa-export.schema.json').read_bytes() == source.read_bytes()
+
+
 def _example(name):
     return load_toml_file(ROOT / 'examples' / name)
 

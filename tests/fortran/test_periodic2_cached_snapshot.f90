@@ -194,6 +194,12 @@ contains
     call test_begin('cached_snapshot_measures_kneq0_candidate_step_without_changing_state')
     current_charge = mesh%q_elem
     candidate_charge = current_charge + [0.7e-12_dp, -0.9e-12_dp]
+    call snapshot%compute_mesh_potential(mesh, sim, current_potential)
+    call snapshot%compute_mesh_potential(mesh, sim, candidate_potential, first=2_i32, last=2_i32)
+    call assert_true( &
+      candidate_potential(1) == 0.0_dp .and. candidate_potential(2) == current_potential(2), &
+      'cached snapshot mesh potential of a range must be the values of the whole mesh' &
+      )
     call snapshot%nonzero_solver%compute_mesh_potential(mesh, sim, current_potential)
     call eval_snapshot_local_e(snapshot, mesh, target, field_before)
     call eval_snapshot_local_phi(snapshot, mesh, sim, target, potential_before)

@@ -2,7 +2,7 @@ title: BEACH 入力パラメータリファレンス
 
 # 入力パラメータリファレンス
 
-設定ファイルは `run / domain / mesh / particles / fields / sheath / output` の7グループ形式だけを受け付けます。完全な入力例は `examples/` を参照してください。
+設定ファイルは `run / domain / mesh / particles / fields / sheath / output / export` の8グループ形式だけを受け付けます。完全な入力例は `examples/` を参照してください。
 
 `beach.toml` のキーを調べるための一覧です。型、既定値、単位、必須条件と排他条件を記載します。
 単位は特記しない限り SI です。最初の設定は[ケース設計](../guide/ConfigurationRecipes.md)、
@@ -17,6 +17,7 @@ title: BEACH 入力パラメータリファレンス
 | 場ソルバ・周期場・外部場 | [`fields`](#fields) |
 | 外部シース | [`sheath`](#sheath) |
 | 出力と診断 | [`output`](#output) |
+| 他のプログラムへの受け渡し | [`export`](#export) |
 
 設定ファイルへ全項目をコピーする必要はありません。使う粒子源・境界・solver に必要な項目を選び、
 省略した項目には表の既定値を使います。「必須」「未指定」と書かれた項目は、各表の適用条件も確認してください。
@@ -89,7 +90,7 @@ Fortran はその全診断を繰り返さず、派生値・参照解決と実行
 
 ## TOML の階層とセクション一覧
 
-公開設定は 7 グループで構成します。`run.batch.duration_s` は「table.key」の参照表記です。
+公開設定は 8 グループで構成します。`run.batch.duration_s` は「table.key」の参照表記です。
 
 ```text
 beach.toml
@@ -131,11 +132,15 @@ beach.toml
 │   ├── [sheath.species]
 │   ├── [sheath.photoelectrons]
 │   └── [sheath.coupling]
-└── [output]
-    ├── [output.diagnostics]
-    ├── [output.final]
-    ├── [output.history]
-    └── [output.checkpoint]
+├── [output]
+│   ├── [output.diagnostics]
+│   ├── [output.final]
+│   ├── [output.history]
+│   └── [output.checkpoint]
+└── [export]
+    ├── [export.programs.<name>]
+    └── [[export.connections]]
+        └── [export.connections.line]
 ```
 
 | TOML table | 親 | 件数・必須条件 | 内容 |
@@ -183,6 +188,10 @@ beach.toml
 | `[output.final]` | `[output]` | 任意 | 最終電位の出力 |
 | `[output.history]` | `[output]` | 任意 | 履歴の種類と間隔 |
 | `[output.checkpoint]` | `[output]` | 任意 | 定期 checkpoint の間隔と、再実行時の自動再開 |
+| `[export]` | root | 任意、MPI build 専用 | 計算中の表面の状態を渡す設定 |
+| `[export.programs.<name>]` | `[export]` | 1 件以上 | 受け手のプログラム |
+| `[[export.connections]]` | `[export]` | 1 件以上 | 送る量と、選び方・時点 |
+| `[export.connections.line]` | `[[export.connections]]` | 任意 | 線上の等間隔の位置 |
 
 ---
 
@@ -1030,6 +1039,59 @@ split `[fields.periodic]` では z-high 面の水平平均電位を外部シー�
 stride_batches = 5000
 resume = "auto"
 ```
+
+### `[export]`
+
+表面の状態を、同じ MPI job で動く別のプログラムへ渡します。使い方、送れる量と列は
+[計算中の表面を受け取る](../guide/LiveData.md)を参照してください。この表は CoToCoA が読み、
+キーは小文字で書きます。
+
+| キー | 型 | 既定値 | 説明・条件 |
+|---|---|---:|---|
+| `timeout_seconds` | float | `0` | BEACH と受け手の一方が他方を待つ時間の上限 [s]。超えると job を止める。最初に送るまでの準備や、送る間隔より長くする。`>=0`、0 は無制限 |
+| `programs` | table | 必須 | 受け手。名前ごとに `[export.programs.<name>]` |
+| `connections` | array of tables | 必須 | 接続。1 つごとに `[[export.connections]]` |
+
+#### `[export.programs.<name>]`
+
+`<name>` は受け手の名前です。英数字と `_`、`-` で 63 文字以内とし、`beach` は使えません。
+
+| キー | 型 | 既定値 | 説明・条件 |
+|---|---|---:|---|
+| `command` | string | なし | `/bin/sh` に渡すコマンド。job の最後の `ranks` 個の rank がこのコマンドに変わる。受け手が複数なら名前の順に並ぶ。省略した受け手は、同じ MPI job の中で自分で起動する |
+| `ranks` | int | `1` | 受け手の MPI rank 数。`>=1`。`command` を省略したときの既定値は、起動した数 |
+
+#### `[[export.connections]]`
+
+| キー | 型 | 既定値 | 説明・条件 |
+|---|---|---:|---|
+| `from` | string | 必須 | 送る量。`surface`（表）、`charge`、`charge_density`、`potential`（軸 `element` の格子）。`beach.surface` の形でもよい |
+| `to` | string | 必須 | `受け手.入口` |
+| `name` | string | 入口の名前 | エラー表示に使う接続の名前 |
+| `every` | int | `1` | 送る間隔 [batch]。`start` から数える。`>=1` |
+| `start` | int | `0` | 最初の batch。0 は最初の batch の前の状態 |
+| `stop` | int | なし | 最後の batch（含む） |
+| `selection` | string / table | 全体 | 表では行の条件（`"z > 0.05 and charge < 0"`）か列ごとの範囲、格子では `{ element = [0, 99] }` のような範囲（0 始まり、両端を含む） |
+| `columns` | string[] | 全列 | 送る列と順序。表専用 |
+| `sample` | int | `1` | およそ何行に 1 行を送るか。毎回同じ行を選ぶ。表専用 |
+| `reduce` | string / table | なし | `min`、`max`、`sum`、`mean` のどれかにまとめる。`mean` は要素の単純平均。格子専用 |
+| `trigger` | string | なし | 条件が成り立つ batch だけ送る（`"min(potential) < -10"`）。条件には格子を使う |
+| `points` | float[][] | なし | 格子を線形補間する位置の並び。格子専用 |
+| `line` | table | なし | `points` の代わりに、線上の等間隔の位置。格子専用 |
+| `dtype` | string | BEACH の型 | 送る型。`float64` / `float32` |
+| `delivery` | string | `"all"` | `all` は受け手が遅いと BEACH が待つ。`latest` は待たず、間に合わない batch を飛ばす |
+| `buffer_slots` | int | `2` | BEACH が待たずに置ける batch 数。`>=1`、`latest` と `trigger` では `>=2` |
+| `units` | string | 量の単位 | 受け手に伝える単位の表示。値は換算しない |
+| `time_unit` | string | `"s"` | 受け手に伝える時刻の単位の表示 |
+
+要素番号を軸にした格子では、隣り合う番号の要素が隣り合うとは限らないので、`points` と `line` の補間に物理的な意味はありません。
+
+##### `[export.connections.line]`
+
+| キー | 型 | 既定値 | 説明・条件 |
+|---|---|---:|---|
+| `from`, `to` | float[] | 必須 | 両端の位置（0 始まりの番号） |
+| `count` | int | 必須 | 両端を含む点数。`>=2` |
 
 ## 座標・配置の補助パラメータ
 

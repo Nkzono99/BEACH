@@ -16,6 +16,7 @@ module bem_app_config_parser
     ensure_authoring_group_capacity, normalize_high_level_config, lower_boundary_authoring
   use bem_string_utils, only: lower_ascii
   use bem_config_layout, only: normalize_config_layout
+  use bem_data_export_config, only: ctca_export, read_export_table
   use bem_config_toml, only: require_toml_success, get_toml_real, get_toml_int, get_toml_logical, &
                              get_toml_string, get_toml_string_array, get_toml_real_array, &
                              get_toml_real_scalar_or_array3, get_toml_particle_boundary_mode, &
@@ -223,14 +224,16 @@ contains
   !> `.toml` 拡張子の設定ファイルを読み込み、既存値へ上書き適用する。
   !! @param[in] path 読み込む設定ファイルパス（`.toml` 必須）。
   !! @param[inout] cfg 読み込み結果で上書きするアプリ設定。
-  subroutine load_app_config(path, cfg)
+  !! @param[inout] export_table `[export]` の接続の計画。省略時は、検査だけして捨てる。
+  subroutine load_app_config(path, cfg, export_table)
     character(len=*), intent(in) :: path
     type(app_config), intent(inout) :: cfg
+    type(ctca_export), intent(inout), optional :: export_table
 
     if (.not. has_suffix(lower_ascii(trim(path)), '.toml')) then
       error stop 'Only TOML config is supported. Please pass a .toml file.'
     end if
-    call load_toml_config(path, cfg)
+    call load_toml_config(path, cfg, export_table)
   end subroutine load_app_config
 
   !> 文字列が指定した接尾辞で終わるかを判定する。
@@ -252,9 +255,12 @@ contains
   !! 現在は `sim` / `mesh` / `output` / `[[mesh.parts]]` / `[[particles.species]]` を扱う。
   !! @param[in] path 読み込むTOMLファイルパス。
   !! @param[inout] cfg 読み込み結果で更新するアプリ設定。
-  subroutine load_toml_config(path, cfg)
+  !! @param[inout] export_table `[export]` の接続の計画。省略時は、検査だけして捨てる。
+  subroutine load_toml_config(path, cfg, export_table)
     character(len=*), intent(in) :: path
     type(app_config), intent(inout) :: cfg
+    type(ctca_export), intent(inout), optional :: export_table
+    type(ctca_export) :: unused_table
     integer :: u, ios
     type(config_toml_table), allocatable :: document
     type(toml_error), allocatable :: parse_error
@@ -279,6 +285,13 @@ contains
       error stop 'Failed to parse TOML config: '//parse_error%message
     end if
     if (.not. allocated(document)) error stop 'Failed to parse TOML config.'
+
+    if (present(export_table)) then
+      call read_export_table(document, export_table)
+    else
+      call read_export_table(document, unused_table)
+      call unused_table%release()
+    end if
 
     cfg%n_mesh_parts = 0_i32
     call normalize_config_layout(document)

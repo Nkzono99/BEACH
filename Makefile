@@ -131,6 +131,8 @@ FORTRAN_BENCHMARK_TARGETS ?= \
 FIELD_KERNEL_BENCHMARK_TARGET_COUNT ?= 2048
 KERNEL_FC ?= gfortran
 KERNEL_LIB ?= build/libbeach_field_kernel.so
+# The kernel takes only what its beach_* entry points need: [export] in the same archive refers to MPI.
+NM ?= nm
 # Internal procedures passed as arguments need trampolines. On the stack they mark the shared library as needing an
 # executable stack, which newer glibc refuses to dlopen; gfortran >= 14 can place them on the heap instead.
 KERNEL_TRAMPOLINE_FLAG := $(shell printf 'end\n' | $(KERNEL_FC) -ftrampoline-impl=heap -fsyntax-only -x f95 - >/dev/null 2>&1 && echo -ftrampoline-impl=heap)
@@ -215,9 +217,10 @@ build-kernel:
 		{ printf '%s\n' "$$targets" >&2; exit 1; }; \
 	lib=$$(printf '%s\n' "$$targets" | awk '$$NF ~ /\/beach_fortran\/libbeach_fortran[.]a$$/ {print $$NF}'); \
 	if [ ! -f "$$lib" ]; then echo "fpm did not identify one built BEACH archive for this configuration." >&2; exit 1; fi; \
+	entries=$$($(NM) -g --defined-only "$$lib" 2>/dev/null | awk '$$3 ~ /^beach_/ {print "-Wl,-u," $$3}'); \
+	if [ -z "$$entries" ]; then echo "$$lib has no beach_* entry points." >&2; exit 1; fi; \
 	mkdir -p "$$(dirname "$(KERNEL_LIB)")"; \
-	$(KERNEL_FC) -shared -o "$(KERNEL_LIB)" \
-		-Wl,--whole-archive "$$lib" -Wl,--no-whole-archive $(OPENMP_FLAG) -lstdc++; \
+	$(KERNEL_FC) -shared -o "$(KERNEL_LIB)" $$entries "$$lib" $(OPENMP_FLAG) -lstdc++; \
 	echo "built $(KERNEL_LIB)"
 
 run:
@@ -350,6 +353,9 @@ test-mpi:
 	BEACH_TEST_MPI_RANKS=$(MPI_NP) BEACH_VERSION_MODE=$(CHECK_VERSION_MODE) FPM=$(FPM) FPM_ACTION=test \
 		FPM_PROFILE=debug FPM_FC=$(MPI_FC) FPM_FFLAGS="$(MPI_TEST_FLAGS)" \
 		$(BUILD_SH) --target test_mpi_hybrid --runner "$(MPI_RUNNER)"
+	BEACH_VERSION_MODE=$(CHECK_VERSION_MODE) FPM=$(FPM) FPM_ACTION=test \
+		FPM_PROFILE=debug FPM_FC=$(MPI_FC) FPM_FFLAGS="$(MPI_TEST_FLAGS)" \
+		$(BUILD_SH) --target test_data_export_mpi --runner "$(MPI_RUNNER)"
 
 test-mpi-periodic-cache:
 	BEACH_VERSION_MODE=$(CHECK_VERSION_MODE) FPM=$(FPM) FPM_ACTION=test \
